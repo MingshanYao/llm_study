@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 · 阅读路线 — LLM 论文研究报告</title>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.7; font-size: 16px;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 80px; }
+  .back { font-size: 0.9em; margin-bottom: 20px; }
+  .back a { color: var(--accent); text-decoration: none; }
+  .back a:hover { text-decoration: underline; }
+  h1 { font-size: 1.7em; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 30px; font-size: 0.95em; }
+  h2.series {
+    font-size: 1.15em; margin: 36px 0 4px; padding-bottom: 6px; border-bottom: 2px solid var(--line);
+  }
+  .step {
+    display: flex; gap: 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px 22px; margin: 14px 0;
+  }
+  .step .no {
+    flex: none; width: 30px; height: 30px; border-radius: 999px; background: var(--accent-soft);
+    color: var(--accent); font-weight: 700; font-size: 0.95em;
+    display: flex; align-items: center; justify-content: center; margin-top: 2px;
+  }
+  .step h3 { font-size: 1.02em; margin: 0 0 6px; font-weight: 600; }
+  .step h3 a { color: var(--accent); text-decoration: none; }
+  .step h3 a:hover { text-decoration: underline; }
+  .step p { margin: 4px 0; color: var(--muted); font-size: 0.9em; }
+  ul.extend { padding-left: 22px; margin: 14px 0; }
+  ul.extend li { margin: 8px 0; font-size: 0.93em; color: #2a3040; }
+  ul.extend a { color: var(--accent); text-decoration: none; }
+  ul.extend a:hover { text-decoration: underline; }
+  .tag { color: var(--muted); font-size: 0.85em; }
+  .note {
+    background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 18px 0; font-size: 0.9em; color: #2a3040;
+  }
+  .note b { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <p class="back"><a href="../index.html">← 返回全部主题</a></p>
+  <h1>GPU 并行编程</h1>
+  <p class="sub">26 篇原创中文讲解，沿 PMPP 第 5 版 25 章骨架组织：架构与调度、内存与 tiling、并行模式、GEMM 优化与多卡通信</p>
+
+  <div class="note">
+    <b>这个系列是什么、不是什么。</b>它<b>不是</b>《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版（Hwu / Kirk / El Hajj，Morgan Kaufmann，2026）的翻译、摘要或复刻——<b>原书正文未获取</b>。它是沿该书 25 章骨架组织的<b>原创中文教学材料</b>，覆盖同样的概念，引用只到章级：不标页码、不摘逐字引文、不编小节号。每篇的小节划分与 A/B/C/D 阅读分组均为本系列自拟。<br>
+    <b>每篇的质量契约（四形态）：</b>2–4 张内联 SVG 图 + 小整数手算例题与 python3 数值验证 + 一个可拖的交互 demo + 真实 CUDA/Triton kernel 与工程侧栏；外加自查清单与习题参考答案。<br>
+    <b>口径声明：</b>本机无 CUDA 工具链与 NVIDIA GPU，所有 kernel 为教学简化示意、未编译未运行；性能数字一律由官方规格推算（标明输入）或归给论文/开源项目（标明出处），绝不声称实测。全部算术由 <code>scripts/pmpp_checks.py</code> 独立复核。
+  </div>
+
+  <h2 class="series">三条阅读路线</h2>
+  <ul class="extend">
+    <li><b>零基础顺读</b>：<a href="../pmpp/pmpp-t0-overview.html">0 全景图</a> → 1 → 2 → 3 → 4 → 5 → 6。这七篇是地基，之后任意跳。</li>
+    <li><b>写 kernel 急用</b>：<a href="../pmpp/pmpp-t0-overview.html">0</a> → <a href="../pmpp/pmpp-c04-arch-scheduling.html">4 占用率</a> → <a href="../pmpp/pmpp-c05-memory-locality.html">5 tiling</a> → <a href="../pmpp/pmpp-c06-performance.html">6 合并访存</a> → <a href="../pmpp/pmpp-c23-advanced-matmul.html">23 GEMM 深水区</a>。</li>
+    <li><b>做 LLM 推理</b>：<a href="../pmpp/pmpp-t0-overview.html">0</a> → <a href="../pmpp/pmpp-c05-memory-locality.html">5</a> → <a href="../pmpp/pmpp-c10-reduction.html">10 归约</a> → <a href="../pmpp/pmpp-c11-scan.html">11 前缀和</a> → <a href="../pmpp/pmpp-c18-deep-learning.html">18 深度学习</a> → <a href="../pmpp/pmpp-c19-multi-gpu.html">19 多卡</a> → <a href="../pmpp/pmpp-c23-advanced-matmul.html">23</a>。归约与 scan 是 softmax 与 SSD 的骨架。</li>
+  </ul>
+
+  <h2 class="series">开篇</h2>
+  <div class="step">
+    <span class="no">0</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-t0-overview.html">全景图：记号、硬件常数与 roofline 账本</a></h3>
+      <p>全系列的质量契约与单一事实来源。表 0-1 / 0-2 给出 A100 / H100 / RTX 4090 的官方规格，后面 25 章的工程侧栏都从这张表取数。含一个可拖的 roofline 计算器与五笔已复核的账（vecadd、GEMM、GEMV decode、attention flash vs naive、3D stencil）。<span class="tag">非书章，本系列自拟</span></p>
+    </div>
+  </div>
+
+  <h2 class="series">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</h2>
+  <div class="step">
+    <span class="no">1</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c01-introduction.html">Introduction：GPU 为什么长这样，Amdahl 给你判的死刑</a></h3>
+      <p>GPU 的渲染出身、吞吐优先于延迟的设计哲学，以及 Amdahl 定律如何给任何并行化努力封顶。含串行/并行时间线步进器与 CPU/GPU 算力带宽账。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">2</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c02-heterogeneous.html">Heterogeneous data parallel computing：一个 CUDA 程序怎么写怎么跑</a></h3>
+      <p>host/device 两套地址空间、kernel 启动语法、向上取整除法与边界守卫。含 grid 划分步进器与 PCIe 搬运 vs kernel 时间的账。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">3</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c03-grids-data.html">Multidimensional grids and data：多维索引怎么映射到数据</a></h3>
+      <p>dim3 与 2D/3D grid、row-major 线性化、为什么 x 必须对应内存连续方向。含可拖的 (row,col) 映射图与 NCHW/NHWC、cuBLAS col-major 的跨库陷阱。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">4</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c04-arch-scheduling.html">Compute architecture and scheduling：占用率怎么算，延迟怎么被掩盖</a></h3>
+      <p>SM、warp、SIMT、零开销 warp 切换，以及占用率的四资源取 min 模型。含占用率滑块计算器与 wave quantization 的尾部损失账。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">5</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c05-memory-locality.html">Memory architecture and data locality：tiling 为什么能减少访存</a></h3>
+      <p>全系列最承重的一章。内存层级、数据复用、tiled matmul 的两个 barrier 各自防什么、32 bank 冲突与 padding。含 tile 尺寸滑块与 CUTLASS 三级 tile、smem swizzle、FlashAttention 的同源账。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">6</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c06-performance.html">Performance considerations：合并访存与控制分歧的代价</a></h3>
+      <p>32 B sector 与 128 B cache line 的口径、stride 如何把利用率打到 12.5%、AoS→SoA 重构，以及一张「先测再改」的优化排查表。含 sector 利用率滑块。</p>
+    </div>
+  </div>
+
+  <h2 class="series">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</h2>
+  <div class="step">
+    <span class="no">7</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c07-convolution.html">Convolution：halo 与 constant memory</a></h3>
+      <p>输入共享类模式的第一个实例。卷积与 cross-correlation 的口径差异、valid/same/full 三种输出尺寸、2D halo 开销比、constant memory 的 broadcast 条件。含滑窗步进器与 cuDNN implicit GEMM 对 im2col 的显存账。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">8</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c08-stencil.html">Stencil：邻域计算的 tiling 收益与 halo 开销比</a></h3>
+      <p>7-point 3D Laplacian 为什么深度 memory bound，3D halo 的立方爆炸如何把 tile 边长硬卡在 smem 上限内，以及 2.5D blocking 与时间维 tiling 的绕法。含维度/T/r 滑块。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">9</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c09-histogram.html">Parallel histogram：原子操作冲突怎么消解</a></h3>
+      <p>输出冲突类模式的第一个实例。atomic 的代价取决于冲突度而非指令数、三级私有化、以及 bin 数大到 smem 放不下时私有化如何失效。含冲突步进器与 MoE 专家路由计数的落点。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">10</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c10-reduction.html">Reduction：树形归约怎样做到无分歧</a></h3>
+      <p>从分歧版到无分歧版的逐步改写、work efficiency、warp shuffle 与 cooperative groups 收尾。含两种归约的对照步进器与 softmax 的落点。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">11</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c11-scan.html">Prefix sum (scan)：Hillis-Steele 与 Blelloch 的 work/step 权衡</a></h3>
+      <p> inclusive/exclusive 口径、两种算法的加法次数与步数账、分段 scan 如何跨 block。含双算法对照步进器与 Mamba/SSD chunkwise 递推的幺半群视角。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">12</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c12-merge.html">Merge：co-rank 二分怎么找划分点</a></h3>
+      <p>为什么归并看似串行却可以并行、co-rank 的二分不变量、merge path 的几何直觉。含划分点搜索步进器与 split-K GEMM 的落点。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">13</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c13-sorting.html">Sorting：radix sort 为什么适合 GPU</a></h3>
+      <p>比较排序为什么不适合 GPU、radix 的 count→scan→scatter 三段式、位宽如何权衡 pass 数与 bin 数。含位宽步进器与 CUB DeviceRadixSort、top-k 路由的落点。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">14</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c14-filtering.html">Filtering：predicate → scan → scatter 三段式</a></h3>
+      <p>stream compaction 的通用骨架、选择率如何决定紧凑化收益、以及它与直方图/scan 的构件关系。含选择率计算器与 MoE token 丢弃的落点。<span class="tag">第 5 版新增章，主题依据出版社章节标题，展开为作者自有组织</span></p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">15</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c15-sparse.html">Sparse matrix computation：CSR/ELL/COO 的取舍</a></h3>
+      <p>三种压缩格式的访存与负载均衡账、行长度倾斜如何毁掉 warp 效率、以及格式正则化的代价。含格式切换滑块与稀疏注意力、2:4 结构化稀疏的落点。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">16</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c16-wavefront.html">Wavefront：对角线依赖怎么变成波前并行</a></h3>
+      <p>看似全串行的 DP 表如何按反对角线切出并行波前、并行度先升后降的曲线、以及波前粒度与同步开销的权衡。含波前推进步进器与 Smith-Waterman 的落点。<span class="tag">第 5 版新增章，主题依据出版社章节标题，展开为作者自有组织</span></p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">17</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c17-graph-traversal.html">Graph traversal：BFS 前沿的负载不均</a></h3>
+      <p>前沿扩张的两种分解（按顶点 / 按边）、幂律图的极端倾斜、以及 frontier 压缩与方向切换。含前沿步进器与图采样、GNN 聚合的落点。</p>
+    </div>
+  </div>
+
+  <h2 class="series">C 应用与系统（18–22）：把模式装进真实负载</h2>
+  <div class="step">
+    <span class="no">18</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c18-deep-learning.html">Deep learning：CNN 与 LLM 负载的 kernel 结构</a></h3>
+      <p>前向/反向的算子分解、im2col 与 implicit GEMM、attention 的 FLOPs 与 KV cache 访存账。含 im2col 展开与访存计算器，直接对接仓库的 FlashAttention 与 MHA prefill/decode 报告。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">19</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c19-multi-gpu.html">Multi-GPU API：NCCL / NVSHMEM 原语的通信量</a></h3>
+      <p>八个集合原语的编程接口与每卡线上量、ring 与 tree 的取舍、以及 NVSHMEM 的单边通信模型。含通信量计算器，与仓库《集合通信零基础指南》互为表里。<span class="tag">第 5 版新增章，主题依据出版社章节标题，展开为作者自有组织</span></p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">20</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c20-electrostatic.html">Electrostatic potential map：O(N·M) 负载怎么 tiling</a></h3>
+      <p>分子静电势的网格×原子双重循环、为什么它是「compute bound 的 tiling 范例」、以及长程力的截断与 Ewald 求和结构。含规模计算器。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">21</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c21-thinking.html">Computational thinking：问题分解策略与 Amdahl 上限</a></h3>
+      <p>任务/数据/流水线并行的取舍、分解粒度如何决定同步开销、以及「先算上限再动手」的决策流程。含分解策略计算器。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">22</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c22-cluster.html">Heterogeneous cluster：streams 与 MPI 怎么做异步重叠</a></h3>
+      <p>CUDA stream 与 event、pinned memory 为什么是真异步的前提、H2D/kernel/D2H 三段流水的稳态吞吐、以及 MPI+CUDA 混合的 halo 交换。含流水步进器。</p>
+    </div>
+  </div>
+
+  <h2 class="series">D 进阶与收尾（23–25）：GEMM 深水区与下一步</h2>
+  <div class="step">
+    <span class="no">23</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c23-advanced-matmul.html">Advanced matmul：三级 tile 与 Tensor Core 编程</a></h3>
+      <p>CUTLASS 的 ThreadblockShape / WarpShape / InstructionShape 三元组、mma 与 wgmma 的寄存器压力差异、多级流水与 swizzle。含 CTA/warp/instruction tile 分解器。<span class="tag">第 5 版新增章，主题依据出版社章节标题，展开为作者自有组织</span></p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">24</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c24-advanced-practices.html">Advanced practices：进阶实践与架构演进</a></h3>
+      <p>Hopper 的 TMA、thread block cluster、distributed shared memory 如何改变前面各章的结论，以及一张可交互的优化排查表。</p>
+    </div>
+  </div>
+  <div class="step">
+    <span class="no">25</span>
+    <div>
+      <h3><a href="../pmpp/pmpp-c25-conclusion.html">Conclusion：回顾与下一步读什么</a></h3>
+      <p>全系列能力自查评分卡，以及从本系列走向官方文档、CUTLASS 源码与真实 benchmark 的路线。</p>
+    </div>
+  </div>
+
+  <h2 class="series">跨主题延伸</h2>
+  <ul class="extend">
+    <li>逐算子的算术强度与 roofline 实例：<a href="../deepseek-v4/v4pro-ridge-point.html">V4-Pro 账本</a>（<a href="inference.html">推理与系统</a>）。本系列第 0 篇的计算器用的是同一套方法。</li>
+    <li>tiling 思想在 attention 上的完整展开：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a> 与 <a href="../misc/attention-ai-calculator.html">Attention 算术强度计算器</a>（<a href="hardware.html">硬件与底层</a>）。</li>
+    <li>把 memory bound 的 depthwise 卷积喂进 Tensor Core：<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC</a>（<a href="hardware.html">硬件与底层</a>）。本系列第 7、8 章给出它的 halo 与 Toeplitz 背景。</li>
+    <li>写 kernel 的三条工具链路线：<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS C++ / CuTe DSL 对比</a>。本系列第 23 章是 CUTLASS 那一档的概念地基。</li>
+    <li>多卡通信量的完整推导与八个原语：<a href="../misc/collective-communication.html">集合通信零基础指南</a>。本系列第 19 章讲它的编程接口，两篇互为表里。</li>
+    <li>推理侧的带宽瓶颈后果：<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a> 与 <a href="../misc/multi-gpu-attention-moe.html">多卡 attention 与 MoE</a>（<a href="inference.html">推理与系统</a>）。</li>
+    <li>硬件描述语言那一侧：<a href="../misc/verilog-crash-course.html">Verilog 速成</a>（<a href="hardware.html">硬件与底层</a>）——想知道 SM 里的 warp 调度器在 RTL 层面长什么样，从这里开始。</li>
+  </ul>
+</main>
+</body>
+</html>

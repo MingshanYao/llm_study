@@ -1,0 +1,1497 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 19 章：Multi-GPU API——每个原语搬多少字节，ring 与 tree 怎么选</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 19 章：Multi-GPU API——每个原语搬多少字节，ring 与 tree 怎么选</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">← 18 深度学习</a>
+  <a class="here">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a class="here">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 19 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 19 章 Multi-GPU API</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本篇小节划分与展开均为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表（<a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a>）、<a href="pmpp-c02-heterogeneous.html">第 2 章</a>的 host/device 与 stream 语义、<a href="pmpp-c10-reduction.html">第 10 章</a>的树形归约。读过仓库 <a href="../misc/collective-communication.html">集合通信零基础指南</a> 更好，但本章自带全部口径定义。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列的<b>多卡编程地基</b>。第 18 章把单卡 kernel 写对，本章回答「八张卡怎么协同」：三条 API 路径（P2P / NCCL / NVSHMEM）各自谁发起通信、八个原语各搬多少字节、ring 与 tree 在什么消息大小下互换胜负。第 22 章的集群重叠、第 24 章的 Hopper distributed shared memory 都建立在本章的口径之上。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 用两笔可复核的账说清<b>为什么必须多卡</b>——70B 模型 bf16 权重 140 GB 装不进 H100 的 80 GB，训练 1T token 单卡要 13.5 年；② 分清<b>三种编程模型</b>的根本差别不是「搬多少」而是<b>「谁发起」</b>：host 发起的 P2P / NCCL，与 device 发起的 NVSHMEM；③ 给出 NCCL 完整初始化骨架与八原语的 <b>API 口径</b>，并证明 <b>P=8 时 All-Reduce 系数 1.75、All-Gather 系数 0.875</b>；④ 手算 <b>P=4、S=8 单位</b>的 ring all-reduce 六步并用 python3 逐步复核；⑤ 讲透 <b>ring vs tree</b>：带宽项几乎与 P 无关、延迟项随 P 线性增长，故大消息选 ring、小消息选 tree；⑥ 交付一个<b>原语通信量计算器</b>，输入卡数与消息大小即得线上量、步数、理论时间与 ring/tree 判定。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">为什么必须多卡：显存账与算力账</a></li>
+  <li><a href="#models">三种编程模型：谁发起通信</a></li>
+  <li><a href="#nccl">NCCL：初始化骨架、八原语 API 与两条死锁规则</a></li>
+  <li><a href="#nvshmem">NVSHMEM：对称堆与 device 端发起</a></li>
+  <li><a href="#traffic">通信量口径与速查表（与 companion 页一致）</a></li>
+  <li><a href="#handcalc">手算：P=4、S=8 单位的 ring all-reduce 六步</a></li>
+  <li><a href="#ringtree">ring vs tree：延迟项与带宽项的分工</a></li>
+  <li><a href="#topo">拓扑与带宽：261 µs 与 3.67 ms 的 14 倍差距</a></li>
+  <li><a href="#overlap">通信与计算重叠：藏起来不等于消除</a></li>
+  <li><a href="#tp">张量并行的通信账：为什么 TP 通常不超过 8</a></li>
+  <li><a href="#demo">交互 demo：原语通信量计算器（ring vs tree）</a></li>
+  <li><a href="#eng">工程侧栏：companion 页、NCCL 调优、三维并行与 MoE</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<div class="infer">本章是《Programming Massively Parallel Processors》第 5 版的<b>新增章</b>之一（14 / 16 / 19 / 23）。我们<b>没有原书正文</b>，能拿到的只有出版社公布的章节标题「Multi-GPU API」与要点说明。因此：<b>本章主题依据出版社章节标题与要点说明，具体展开为作者自有组织，未与原书正文核对</b>。下面所有小节编号、例题、图、demo、习题均为本系列自拟，与原书小节无对应关系；引用只到章级，不标页码、不摘逐字引文、不编小节号。本章的通信量公式与数值口径以本仓库 <a href="../misc/collective-communication.html">集合通信零基础指南</a> §3.3 速查表和 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c19_collective()</code> 为准，并已用 python3 独立复核。</div>
+
+<h2 id="why">1. 为什么必须多卡：显存账与算力账</h2>
+
+<p>多卡不是「为了更快」这么笼统的理由。它有<b>两个互相独立的动机</b>，而这两个动机导向<b>完全不同的切分方式</b>。先把账算出来，再谈 API。</p>
+
+<h3>1.1 动机一：单卡显存装不下</h3>
+
+<p>取一个 70B（\(7\times10^{10}\) 参数）的稠密模型，bf16 存储：</p>
+
+<div class="formula">
+\[ \text{权重字节} = 70\times10^{9} \times 2\,\text{B} = 1.40\times10^{11}\,\text{B} = \mathbf{140\ GB} \]
+</div>
+
+<p>对照 <a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a> 的 H100 SXM5 <b>80 GB</b>：\(140/80 = 1.75\)，<b>光权重就要 2 张卡</b>。这还没算梯度、优化器状态和激活。把训练态全部摊开（混合精度 + Adam 的常见配置）：</p>
+
+<table>
+<tr><th>项目</th><th>每参数字节</th><th>70B 模型总量</th><th>需要几张 80 GB 卡</th></tr>
+<tr><td>bf16 权重</td><td>2</td><td>140 GB</td><td>2</td></tr>
+<tr><td>+ bf16 梯度</td><td>2 + 2 = 4</td><td>280 GB</td><td>4</td></tr>
+<tr><td>+ fp32 主权重 + Adam 一阶矩 + 二阶矩</td><td>2 + 2 + 4 + 4 + 4 = <b>16</b></td><td><b>1120 GB = 1.12 TB</b></td><td><b>14</b></td></tr>
+<tr><td>推理只留 bf16 权重，TP=8 切分后每卡</td><td>2 / 8</td><td>17.5 GB / 卡</td><td>1（但 KV cache 与激活另算）</td></tr>
+</table>
+
+<p class="cap"><b>口径</b>：这里 GB = \(10^9\) B（厂商显存标称口径），不是 GiB。140 GB = 130.4 GiB。卡数按 \(\lceil \text{总量}/80\,\text{GB}\rceil\) 向上取整，且<b>假设状态能被完美均分</b>（ZeRO-3 / FSDP 或张量并行）；实际还要留激活与碎片余量，所以 14 是下界不是配置建议。TP=2 时每卡 70 GB，只剩 10 GB 给激活和 KV cache——这就是「装得下」和「跑得动」的区别。</p>
+
+<h3>1.2 动机二：单卡算力不够</h3>
+
+<p>训练侧常用的 FLOPs 估算是 \(6ND\)（\(N\) 参数量、\(D\) 训练 token 数，前向 2 + 反向 4）。取 \(N=70\times10^9\)、\(D=10^{12}\)（1T token）：</p>
+
+<div class="formula">
+\[ F = 6ND = 4.20\times10^{23}\ \text{FLOP},\qquad t = \frac{F}{P\cdot \eta \cdot 989\,\text{TFLOPS}} \]
+</div>
+
+<table>
+<tr><th>卡数 P</th><th>100% 峰值（乐观下界）</th><th>40% MFU（现实量级）</th></tr>
+<tr><td>1</td><td>4915 天 ≈ <b>13.5 年</b></td><td>12288 天 ≈ 33.6 年</td></tr>
+<tr><td>8</td><td>614 天 ≈ 1.68 年</td><td>1536 天 ≈ <b>4.21 年</b></td></tr>
+<tr><td>64</td><td>76.8 天</td><td>192 天</td></tr>
+<tr><td>1024</td><td>4.80 天</td><td><b>12.0 天</b></td></tr>
+</table>
+
+<div class="infer">\(6ND\) 是<b>估算式</b>，忽略 attention 的 \(O(S^2)\) 项、重计算（activation checkpointing 会让反向多一次前向）、以及 embedding / loss 的开销；989 TFLOPS 取自表 0-1 的 H100 BF16 Tensor <b>稠密</b>峰值，100% 峰值是<b>不可能达到的乐观下界</b>，40% MFU 是本文选取的<b>假设值</b>而非实测。这张表的用途只有一个：说明「单卡不是慢，是根本做不完」，因此算力动机<b>必须</b>靠加卡解决，而加卡就必然引入通信。</div>
+
+<h3>1.3 两个动机 → 三种切分 → 三种通信原语</h3>
+
+<p><b>数据并行 DP</b> 切 batch，解决算力动机，主通信是梯度 <b>All-Reduce</b>（ZeRO/FSDP 则拆成 Reduce-Scatter + All-Gather），发生在反向之后、可与反向重叠。<b>张量并行 TP</b> 切算子内部的权重矩阵，同时解决显存与算力，主通信是激活 <b>All-Reduce</b>，发生在层内部、在关键路径上藏不住。<b>流水并行 PP</b> 切层，解决显存，相邻级之间只传激活，用 <b>Send/Recv</b> 点对点。<b>专家并行 EP</b> 切 MoE 专家，用两次 <b>All-to-All</b>（dispatch + combine）。四种维度的频率、可重叠性与典型取值范围见 <a href="#eng">§12.3</a> 的对照表。</p>
+
+<div class="keypoint"><b>本章的一句话主线：</b>切分方式决定了<b>用哪个原语</b>，原语决定了<b>每卡搬多少字节</b>，字节数除以链路带宽决定了<b>通信时间</b>，而通信时间能否被计算藏起来决定了<b>加卡到底有没有收益</b>。这条链上每一环都能算，本章把每一环的公式和口径都写死。</div>
+
+<h2 id="models">2. 三种编程模型：谁发起通信</h2>
+
+<p>CUDA 生态里跨卡搬数据有三条路径。它们的差别<b>不在于能搬多少字节</b>（最终都走同一批 NVLink / PCIe 链路），而在于<b>抽象层级</b>和<b>谁决定什么时候搬</b>。后者是本章最重要的区分。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三种多卡编程模型的层次图：框架层之下分为显式拷贝加 P2P、NCCL 集合通信、NVSHMEM 单边通信三条路径，最底层是 NVLink 与 PCIe 硬件，标注各自自由 host 还是 device 发起通信">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c19f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三种多卡编程模型：抽象层级与「谁发起通信」</text>
+
+  <rect x="40" y="48" width="800" height="44" rx="8" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="440" y="76" font-size="13" fill="#1a1f2e" text-anchor="middle">框架层：PyTorch DDP / FSDP · Megatron-LM · DeepSpeed（最终都落到下面三条路径之一）</text>
+
+  <line x1="165" y1="92" x2="165" y2="116" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+  <line x1="440" y1="92" x2="440" y2="116" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+  <line x1="715" y1="92" x2="715" y2="116" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+
+  <rect x="40" y="120" width="250" height="34" rx="6" fill="#dfe6f6" stroke="#163a86" stroke-width="1.1"/>
+  <text x="165" y="143" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">① 显式拷贝 + P2P</text>
+  <rect x="40" y="154" width="250" height="136" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <rect x="315" y="120" width="250" height="34" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1"/>
+  <text x="440" y="143" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">② NCCL 集合通信</text>
+  <rect x="315" y="154" width="250" height="136" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <rect x="590" y="120" width="250" height="34" rx="6" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.1"/>
+  <text x="715" y="143" font-size="13" font-weight="bold" fill="#8a4d10" text-anchor="middle">③ NVSHMEM 单边</text>
+  <rect x="590" y="154" width="250" height="136" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <g font-size="11.5" fill="#2a3040">
+    <text x="52" y="176">cudaMemcpyPeerAsync</text>
+    <text x="52" y="196">cudaDeviceEnablePeerAccess</text>
+    <text x="52" y="236">粒度：整块缓冲区</text>
+    <text x="52" y="256">适合：点对点、流水并行相邻级</text>
+    <text x="327" y="176">ncclAllReduce / ncclSend…</text>
+    <text x="327" y="216">粒度：一次集合调用（内部流水）</text>
+    <text x="327" y="236">库内部自动选 ring / tree</text>
+    <text x="327" y="256">适合：DP 梯度、TP 激活、ZeRO</text>
+    <text x="602" y="176">nvshmem_putmem / getmem</text>
+    <text x="602" y="216">粒度：任意字节，细粒度不规则</text>
+    <text x="602" y="236">对称堆：所有 PE 同址可寻</text>
+    <text x="602" y="256">适合：MoE dispatch、图遍历</text>
+  </g>
+  <g font-size="11.5" fill="#b3261e">
+    <text x="52" y="216">host 发起，每次拷贝一次调用</text>
+    <text x="327" y="196">host 发起，stream-ordered 异步</text>
+    <text x="602" y="196">device 发起：kernel 内写对端</text>
+  </g>
+  <g font-size="11.5" fill="#5a6272">
+    <text x="52" y="276">你自己管 rank、顺序、同步</text>
+    <text x="327" y="276">所有 rank 必须同序调用同原语</text>
+    <text x="602" y="276">不必回到 host 就能发起下一次</text>
+  </g>
+
+  <line x1="165" y1="290" x2="165" y2="312" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+  <line x1="440" y1="290" x2="440" y2="312" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+  <line x1="715" y1="290" x2="715" y2="312" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c19f1a)"/>
+
+  <rect x="40" y="316" width="800" height="44" rx="8" fill="#f6f8fa" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="440" y="344" font-size="13" fill="#1a1f2e" text-anchor="middle">硬件层：NVLink / NVSwitch（表 0-2：H100 900 GB/s 双向）· PCIe Gen4/Gen5 · InfiniBand</text>
+
+  <text x="440" y="392" font-size="11.5" fill="#5a6272" text-anchor="middle">关键差别不在「搬多少字节」，而在「谁决定什么时候搬」：host 发起要回到 CPU，device 发起不必。</text>
+  <text x="440" y="412" font-size="11.5" fill="#5a6272" text-anchor="middle">三条路径共用同一批物理链路，所以第 5 节的通信量公式对三者同样适用。</text>
+</svg>
+</div>
+<p class="cap"><b>图 19-1</b>｜红色行是每条路径的<b>发起方</b>——本章的核心区分。① ② 都由 host 代码发起：CPU 必须执行到那行调用，通信才开始；③ 由 GPU kernel 内的线程发起，CPU 可以已经在跑下一段逻辑。抽象层级越高，你要管的事越少（NCCL 帮你选算法、分块流水），但能表达的通信模式也越受限（只能是库预定义的原语）。NVSHMEM 反过来：表达力最强，代价是同步与一致性要你自己负责。</p>
+
+<h3>2.1 路径①：显式拷贝 + P2P</h3>
+
+<p>最底层。你直接告诉 CUDA「把设备 0 上的这块缓冲区搬到设备 1」。前提是两个设备之间<b>允许 peer access</b>——同一 NVSwitch 域内通常允许，跨 PCIe root complex 或跨机通常不允许（此时 CUDA 会静默退化成「经 host 内存中转」，带宽掉到 PCIe 量级）。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 CUDA 工具链，未编译未运行
+#include &lt;cuda_runtime.h&gt;
+
+// 0) 先问硬件答不答应，不要假设
+int can = 0;
+cudaDeviceCanAccessPeer(&amp;can, /*dev=*/0, /*peerDev=*/1);
+
+// 1) 在「发起方」设备上打开对 peer 的访问（只需一次，非 stream 语义）
+cudaSetDevice(0);
+if (can) cudaDeviceEnablePeerAccess(1, 0);   // 第二个参数必须为 0
+
+// 2) 异步拷贝：dst 在设备 1，src 在设备 0，走 stream
+cudaSetDevice(0);
+cudaMemcpyPeerAsync(dst_on_dev1, 1, src_on_dev0, 0, nbytes, stream);
+
+// 3) 返回不代表搬完。要么同步，要么让后续 kernel 排在同一 stream 上
+cudaStreamSynchronize(stream);</code></pre>
+
+<p>它的价值在于<b>精确控制</b>：流水并行里第 \(k\) 级只把激活发给第 \(k+1\) 级，这是一次点对点，用集合通信库反而别扭。它的代价是<b>你要自己负责所有语义</b>：谁先谁后、缓冲区什么时候可以复用、对端什么时候读完了。第 22 章会把这套东西装进多 stream 流水。</p>
+
+<h3>2.2 路径②与③</h3>
+
+<p>NCCL 与 NVSHMEM 分别在 <a href="#nccl">§3</a> 和 <a href="#nvshmem">§4</a> 展开完整骨架。选型规则一句话：<b>形状规整、大小已知、所有卡一起做同一件事 → NCCL</b>（库把分块、流水、算法选择、拓扑感知全做了）；<b>只有相邻两卡交换、时机由 host 决定 → P2P 拷贝或 <code>ncclSend/ncclRecv</code></b>；<b>通信目标与长度由 GPU 上刚算出的结果决定（MoE 路由、图的前沿），或每次只有几十字节到几 KB 的高频小消息 → NVSHMEM</b>（NCCL 每次调用的固定启动成本在小消息下摊不开，而 host 发起意味着一次 device→host 往返）。</p>
+
+<h2 id="nccl">3. NCCL：初始化骨架、八原语 API 与两条死锁规则</h2>
+
+<h3>3.1 完整初始化骨架</h3>
+
+<p>NCCL 的编程模型是「<b>每个 rank 一个进程（或一个线程），各自持有一个 communicator，所有 rank 以相同顺序调用相同的集合操作</b>」。下面是最常见的多进程骨架（用 MPI 做 bootstrap）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc / 无 NVIDIA GPU，未编译未运行。
+// 语义依据 NCCL 官方文档（github.com/NVIDIA/nccl）的 API 约定。
+#include &lt;nccl.h&gt;
+#include &lt;cuda_runtime.h&gt;
+#include &lt;mpi.h&gt;
+
+#define NCCL_CHECK(cmd) do {                                  \
+  ncclResult_t _r = (cmd);                                    \
+  if (_r != ncclSuccess) {                                    \
+    fprintf(stderr, "NCCL error: %s\n", ncclGetErrorString(_r)); \
+    exit(1);                                                  \
+  }                                                           \
+} while (0)
+
+int main(int argc, char** argv) {
+  MPI_Init(&amp;argc, &amp;argv);
+  int rank, nranks;
+  MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &amp;nranks);
+  cudaSetDevice(rank % 8);                 // 单机 8 卡：rank -> 本地设备号
+
+  // (1) ncclUniqueId 只在一个 rank 上生成，然后广播给所有 rank。
+  //     它是一次性的：一个 id 对应一次 ncclCommInitRank 集合操作。
+  ncclUniqueId id;
+  if (rank == 0) NCCL_CHECK(ncclGetUniqueId(&amp;id));
+  MPI_Bcast(&amp;id, sizeof(id), MPI_BYTE, 0, MPI_COMM_WORLD);
+
+  // (2) 建 communicator。这是阻塞式集合操作：所有 rank 都必须到齐。
+  ncclComm_t comm;
+  NCCL_CHECK(ncclCommInitRank(&amp;comm, nranks, id, rank));
+
+  // (3) 每卡自己的缓冲区与 stream。count 是「每卡元素数」，不是总数。
+  const size_t count = 16u * 1024 * 1024;  // 16M 个 float = 64 MiB
+  float *d_send, *d_recv;
+  cudaMalloc(&amp;d_send, count * sizeof(float));
+  cudaMalloc(&amp;d_recv, count * sizeof(float));
+  cudaStream_t stream;
+  cudaStreamCreate(&amp;stream);
+
+  // (4) 入队。异步 + stream-ordered：函数返回时通信还没发生。
+  NCCL_CHECK(ncclAllReduce(d_send, d_recv, count,
+                           ncclFloat, ncclSum, comm, stream));
+
+  // (5) 后续 kernel 排在同一 stream 上，天然看到 All-Reduce 的结果，
+  //     不需要额外同步——这是 stream 语义给你的免费顺序保证。
+  // myKernel&lt;&lt;&lt;grid, block, 0, stream&gt;&gt;&gt;(d_recv, count);
+
+  // (6) 只有这里才真正等到「通信 + 后续 kernel」都完成。
+  cudaStreamSynchronize(stream);
+
+  NCCL_CHECK(ncclCommDestroy(comm));
+  cudaFree(d_send); cudaFree(d_recv);
+  MPI_Finalize();
+  return 0;
+}</code></pre>
+
+<p>单进程管多卡时可以用便捷入口 <code>ncclCommInitAll(comms, ndev, devlist)</code> 一次建好所有 comm，再用 <code>ncclGroupStart() / ncclGroupEnd()</code> 把 P 次调用包成一组——否则单线程串行入队 P 个阻塞式集合操作会死锁。<b>group 语义是 NCCL 里最容易踩的坑之一</b>：group 内的多个操作被当作一次融合调用，库可以合并它们的启动开销。</p>
+
+<h3>3.2 八个原语的 API 与缓冲区口径</h3>
+
+<p>下表给出 NCCL 的函数签名与<b>每卡缓冲区大小</b>。注意 <code>count</code> 参数的含义在不同原语里<b>不一样</b>——这是 API 层最大的口径陷阱，比通信量公式本身更容易写错。</p>
+
+<table>
+<tr><th>原语</th><th>NCCL 调用（简化签名）</th><th><code>count</code> 指什么</th><th>每卡输入 → 输出</th></tr>
+<tr><td><b>All-Reduce</b></td><td><code>ncclAllReduce(send, recv, count, dt, op, comm, stream)</code></td><td>每卡元素数</td><td>\(S\) → \(S\)（人人拿到总和）</td></tr>
+<tr><td><b>Reduce</b></td><td><code>ncclReduce(send, recv, count, dt, op, root, comm, stream)</code></td><td>每卡元素数</td><td>\(S\) → 只有 root 得到 \(S\)</td></tr>
+<tr><td><b>Broadcast</b></td><td><code>ncclBroadcast(send, recv, count, dt, root, comm, stream)</code></td><td>每卡元素数</td><td>root 的 \(S\) → 人人 \(S\)</td></tr>
+<tr><td><b>Reduce-Scatter</b></td><td><code>ncclReduceScatter(send, recv, recvcount, dt, op, comm, stream)</code></td><td><b>recvcount = 每卡输出</b>元素数</td><td>\(S\) → \(S/P\)</td></tr>
+<tr><td><b>All-Gather</b></td><td><code>ncclAllGather(send, recv, sendcount, dt, comm, stream)</code></td><td><b>sendcount = 每卡输入</b>元素数</td><td>\(S/P\) → \(S\)</td></tr>
+<tr><td><b>All-to-All</b></td><td>用 <code>ncclSend</code>/<code>ncclRecv</code> 各 P 次，包在 group 里</td><td>每次 send/recv 的元素数</td><td>\(S\) → \(S\)（块置换）</td></tr>
+<tr><td><b>Scatter / Gather</b></td><td>同样用 group 内的 <code>ncclSend</code>/<code>ncclRecv</code> 组合</td><td>每份分片的元素数</td><td>root \(S\) → 各卡 \(S/P\) / 反向</td></tr>
+<tr><td><b>点对点</b></td><td><code>ncclSend(send, count, dt, peer, comm, stream)</code> + <code>ncclRecv(...)</code></td><td>本次传输元素数</td><td>任意</td></tr>
+</table>
+
+<div class="trap"><b>Reduce-Scatter 的 <code>recvcount</code> 与 All-Gather 的 <code>sendcount</code> 都是「分片」大小，不是「完整数组」大小。</b>而 <code>ncclAllReduce</code> 的 <code>count</code> 是完整数组。也就是说：同样一个 64 MiB 的完整数组，All-Reduce 传 <code>count = 16M</code>（float），All-Gather 传 <code>sendcount = 2M</code>，Reduce-Scatter 传 <code>recvcount = 2M</code>。而 nccl-tests 打印的 <code>size</code> 列<b>一律是完整数组字节数</b>。三套口径混在一起，差一个 P 倍是常事。本章 §5 的公式统一采用 nccl-tests 的 <code>size</code> 口径（完整数组），代 API 参数前请先除以 P。</div>
+
+<div class="trap"><b>NCCL 调用是 stream-ordered 的异步操作。</b><code>ncclAllReduce(...)</code> 返回 <code>ncclSuccess</code> 只意味着「已成功入队」，不意味着数据已经到达对端。此时读 <code>recv</code> 缓冲区会读到旧值。要拿到结果只有两条路：① <code>cudaStreamSynchronize(stream)</code>；② 把后续消费 kernel 排在<b>同一个 stream</b> 上（或用 <code>cudaEventRecord</code> + <code>cudaStreamWaitEvent</code> 跨 stream 建依赖）。另外 <code>send</code> 缓冲区在通信完成前<b>不能被覆写</b>——这是「为什么我的梯度偶尔是错的」这类 bug 的常见根因。</div>
+
+<div class="trap"><b>所有 rank 必须以相同顺序调用相同的原语，且 count / dtype / op 一致。</b>NCCL 的集合操作是按「第几次调用」匹配的，不是按名字匹配的。如果 rank 0 先调 AllReduce 再调 Broadcast，而 rank 1 反过来，两边会各自等一个永远不来的对端操作——<b>死锁，而且通常不报错，只是挂住</b>。同理，条件分支里调用集合操作（<code>if (rank == 0) ncclBroadcast(...)</code>）几乎总是错的：Broadcast 需要<b>所有</b> rank 都调用，root 只是数据来源。调试这类挂死先设 <code>NCCL_DEBUG=INFO</code> 看每个 rank 停在哪一次调用。</div>
+
+<h2 id="nvshmem">4. NVSHMEM：对称堆与 device 端发起</h2>
+
+<h3>4.1 对称堆：一条硬约束换一条快路径</h3>
+
+<p>NVSHMEM 把参与通信的进程叫 <b>PE</b>（processing element），概念上等价于 NCCL 的 rank。它的核心抽象是<b>对称堆</b>（symmetric heap）：所有 PE 用<b>相同的顺序、相同的大小</b>调用 <code>nvshmem_malloc</code>，于是这块缓冲区在<b>每个 PE 上都有相同的偏移地址</b>。有了这条约束，远端访问就不需要交换指针——「PE 5 的那个缓冲区」是一个可以直接算出来的地址。</p>
+
+<p>这就是「单边」（one-sided）的含义：<b>发起方不需要对端配合</b>。<code>put</code> 是「我写你的内存」，<code>get</code> 是「我读你的内存」，对端的 CPU 和 GPU 都不必执行任何通信调用。对比 NCCL：一次 AllReduce 需要 P 个 rank 都调用，是<b>双边/多边</b>语义。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 NVSHMEM / 无 NVIDIA GPU，未编译未运行。
+// 语义依据 NVSHMEM 官方文档的 API 约定。
+#include &lt;nvshmem.h&gt;
+#include &lt;nvshmemx.h&gt;
+#include &lt;cuda_runtime.h&gt;
+
+// device 端发起：kernel 内部的线程直接把数据写进对端 PE 的对称堆。
+// 注意 dest 与 source 都必须落在对称堆里。
+__global__ void push_kernel(float* sym_buf, int peer, size_t n) {
+  nvshmem_putmem_nbi(sym_buf, sym_buf, n * sizeof(float), peer);
+  nvshmem_quiet();          // 保证本线程此前发出的 put 全部落地
+}
+
+int main() {
+  nvshmem_init();
+  int mype = nvshmem_my_pe(), npes = nvshmem_n_pes();
+  cudaSetDevice(mype % 8);
+
+  // 对称堆分配是集合操作：所有 PE 必须同序、同大小调用
+  float* buf = (float*)nvshmem_malloc(1024 * sizeof(float));
+
+  cudaStream_t s;
+  cudaStreamCreate(&amp;s);
+  // 把本地 buf 推给环上下一个 PE。整个通信由 GPU 发起，host 只启动了一次 kernel
+  push_kernel&lt;&lt;&lt;1, 1, 0, s&gt;&gt;&gt;(buf, (mype + 1) % npes, 1024);
+  cudaStreamSynchronize(s);
+
+  nvshmem_barrier_all();    // host 端全局屏障：等所有 PE 都到齐
+  nvshmem_free(buf);        // 同样是集合操作
+  nvshmem_finalize();
+  return 0;
+}</code></pre>
+
+<h3>4.2 为什么 MoE 的 dispatch 适合 device 发起</h3>
+
+<p>MoE 的路由是<b>在 GPU 上算出来的</b>：top-k gating kernel 跑完才知道每个 token 要去哪个专家。如果用 host 发起的 NCCL All-to-All，流程必须是：</p>
+
+<ol>
+  <li>GPU 跑 gating kernel，得到路由表；</li>
+  <li><b>把路由表拷回 host</b>（或至少同步一次），因为 host 要据此决定每次 <code>ncclSend</code> 的 count 与 peer；</li>
+  <li>host 循环发起 P 组 send/recv；</li>
+  <li>GPU 才能开始算专家。</li>
+</ol>
+
+<p>第 2 步是一次 device→host 往返加一次 stream 同步。用 NVSHMEM，第 2、3 步可以<b>整个搬进 kernel</b>：gating 线程算出目标 PE 后直接 <code>nvshmem_putmem</code> 把 token 写过去，再用 signal 通知对端「你的第几个槽位到了」。省掉的不是带宽，是<b>控制流的往返延迟</b>与<b>host 侧的串行循环</b>。</p>
+
+<div class="infer">「省掉 host 往返」的收益量级取决于实现：一次 <code>cudaStreamSynchronize</code> + 一次小 D2H 拷贝的典型开销在<b>几 µs 到几十 µs</b>量级，这是本文的经验估计，<b>不是本机实测</b>（本机无 GPU）。只有当单层 MoE 通信本身仅几百 µs、且要跑几十层时，这个固定开销占比才显著；通信若是毫秒级，省几十 µs 意义不大。device 发起也并非免费：同步与一致性的责任交回给你（<code>quiet</code> / <code>fence</code> / signal 顺序写错就是数据竞争），而 NCCL 把这些封装好了。<b>选型结论：规整大消息用 NCCL，不规则细粒度且目标由 device 决定用 NVSHMEM。</b>更完整的 MoE 通信账见 <a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE 部署指南</a>。</div>
+
+<h2 id="traffic">5. 通信量口径与速查表（与 companion 页一致）</h2>
+
+<h3>5.1 先把三个口径钉死</h3>
+
+<p>「通信量」这个词至少有三种含义，混用会得出相反的结论。本章一律采用下面这套，与 <a href="../misc/collective-communication.html">集合通信零基础指南</a> §3.3 速查表<b>逐项一致</b>：</p>
+
+<table>
+<tr><th>记号</th><th>定义</th><th>本章取值</th></tr>
+<tr><td>\(P\)</td><td>参与的卡数（rank / PE 数）</td><td>2 … 64</td></tr>
+<tr><td>\(S\)</td><td><b>「完整数组」的字节数</b>，即 nccl-tests 的 <code>size</code> 列口径</td><td>见下方逐原语说明</td></tr>
+<tr><td>\(W\)</td><td><b>每卡实际发到线上的字节数</b>（wire volume），取最忙那张卡</td><td>本章说「通信量」默认指它</td></tr>
+<tr><td>\(k\)</td><td><b>步数</b>：无法并行掉的串行时间深度，不是 send 的总次数</td><td>ring 与 tree 不同</td></tr>
+<tr><td>\(B\)</td><td><b>单向</b>有效链路带宽（B/s）</td><td>表 0-2 双向值的一半，见 §8</td></tr>
+</table>
+
+<div class="trap"><b>\(S\) 对不同原语指的不是同一个缓冲区。</b>对 All-Reduce / Reduce-Scatter / All-to-All / Broadcast / Reduce / Scatter，\(S\) 等于<b>每卡输入</b>字节数；但对 <b>All-Gather 与 Gather，\(S\) 是输出总长</b>，每卡输入只有 \(S/P\)。这正是 §3.2 那个 API 陷阱的数学 counterpart：如果你把 All-Gather 的「每卡输入」当成 \(S\) 去套 \(W=\frac{P-1}{P}S\)，结果会小整整 P 倍。<b>本章所有公式里的 \(S\) 一律是完整数组字节数</b>；companion 页 §3.4 末尾那条 trap 的措辞（「每卡输入缓冲区大小」）与它自己 §3.3 表头的定义不一致，<b>以 §3.3 表为准</b>，本章沿用 §3.3。</div>
+
+<p>另外两个必须写明的口径：<b>①「每卡」不是「总量」</b>——全网总线上量是 \(P\cdot W\)，但决定耗时的是最忙那张卡的 \(W\)，因为 P 条链路是并行的；<b>②「单向」不是「双向」</b>——表 0-2 的 NVLink 900 GB/s 是双向合计，全双工下收发同时跑，算耗时用单向 450 GB/s（§8 详述）。</p>
+
+<h3>5.2 速查表：八个原语的 W 与步数</h3>
+
+<table>
+<tr><th>原语</th><th>每卡输入</th><th>每卡输出</th><th>每卡线上量 \(W\)</th><th>ring 步数</th><th>tree / 递归步数</th><th>busBw 系数</th></tr>
+<tr><td><b>All-Reduce</b></td><td>\(S\)</td><td>\(S\)</td><td>\(2\frac{P-1}{P}S\)</td><td>\(2(P-1)\)</td><td>\(2\lceil\log_2 P\rceil\)</td><td>\(2\frac{P-1}{P}\)</td></tr>
+<tr><td><b>Reduce-Scatter</b></td><td>\(S\)</td><td>\(S/P\)</td><td>\(\frac{P-1}{P}S\)</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>\(\frac{P-1}{P}\)</td></tr>
+<tr><td><b>All-Gather</b></td><td>\(S/P\)</td><td>\(S\)</td><td>\(\frac{P-1}{P}S\)</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>\(\frac{P-1}{P}\)</td></tr>
+<tr><td><b>All-to-All</b></td><td>\(S\)</td><td>\(S\)</td><td>\(\frac{P-1}{P}S\)</td><td>\(P-1\)</td><td>—（无通用树算法）</td><td>\(\frac{P-1}{P}\)</td></tr>
+<tr><td><b>Broadcast</b></td><td>\(S\)（root）/ 0</td><td>\(S\)</td><td>\(S\)</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>1</td></tr>
+<tr><td><b>Reduce</b></td><td>\(S\)</td><td>\(S\)（root）</td><td>\(S\)</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>1</td></tr>
+<tr><td><b>Scatter</b></td><td>\(S\)（root）/ 0</td><td>\(S/P\)</td><td>\(\frac{P-1}{P}S\)（root）</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>≈1</td></tr>
+<tr><td><b>Gather</b></td><td>\(S/P\)</td><td>\(S\)（root）</td><td>\(S/P\)</td><td>\(P-1\)</td><td>\(\lceil\log_2 P\rceil\)</td><td>≈1</td></tr>
+</table>
+
+<p class="cap"><b>表 19-1</b>｜与 companion 页 §3.3 与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c19_collective()</code> 完全一致。「ring 步数」指流水线步数，每步搬 \(S/P\)；「tree / 递归步数」指二叉树或递归折半/加倍的高度。<b>两类算法的 \(W\) 完全相同</b>——换算法改的是 \(k\)（延迟项），不是 \(W\)（带宽项）。Scatter / Gather 的 busBw 系数取 1 是 companion 页标注的推断（nccl-tests 官方只为前六个原语定义系数）。<b>All-to-All 没有通用树算法</b>：它是纯置换，NCCL 用 group 内的全连接 send/recv 实现，所以本章 demo 在选 All-to-All + tree 时会退化成 ring/P2P 模型并给出提示。</p>
+
+<h3>5.3 系数随 P 的变化：记住 1.75 与 0.875</h3>
+
+<table>
+<tr><th>\(P\)</th><th>All-Reduce 系数 \(2\frac{P-1}{P}\)</th><th>AG / RS / A2A 系数 \(\frac{P-1}{P}\)</th><th>Gather 系数 \(\frac1P\)</th><th>ring 步数（AR）</th><th>tree 步数（AR）</th></tr>
+<tr><td>2</td><td>1.0000</td><td>0.5000</td><td>0.5000</td><td>2</td><td>2</td></tr>
+<tr><td>4</td><td>1.5000</td><td>0.7500</td><td>0.2500</td><td>6</td><td>4</td></tr>
+<tr><td><b>8</b></td><td><b>1.7500</b></td><td><b>0.8750</b></td><td>0.1250</td><td><b>14</b></td><td><b>6</b></td></tr>
+<tr><td>16</td><td>1.8750</td><td>0.9375</td><td>0.0625</td><td>30</td><td>8</td></tr>
+<tr><td>64</td><td>1.9688</td><td>0.9844</td><td>0.0156</td><td>126</td><td>12</td></tr>
+<tr><td>1024</td><td>1.9980</td><td>0.9990</td><td>0.0010</td><td>2046</td><td>20</td></tr>
+</table>
+
+<div class="keypoint"><b>这张表里最重要的一列是「系数」，最不重要的一列也是它。</b>系数从 P=8 的 1.75 到 P=1024 的 1.998，只涨了 14%——<b>All-Reduce 的每卡线上量与卡数几乎无关，渐近 \(2S\)</b>。这就是数据并行能扩到上千卡的根本原因：加卡不会让每卡多搬字节。真正随 P 爆炸的是<b>步数</b>：14 → 2046，涨了 146 倍。所以「加卡不划算」这件事，在大消息下几乎从不因为带宽发生，只因为延迟发生。</div>
+
+<h2 id="handcalc">6. 手算：P=4、S=8 单位的 ring all-reduce 六步</h2>
+
+<p>现在把公式落到能在纸上算完的小整数。设 \(P=4\) 张卡排成环 \(r_0\to r_1\to r_2\to r_3\to r_0\)，每卡持有完整数组 \(S=8\) 个单位（可以是 8 个 float，也可以是 8 个「块」，口径不变）。切成 \(P=4\) 块，<b>每块 2 单位</b>。</p>
+
+<p>初始数据取最容易核对的构造：rank \(r\) 的第 \(j\) 个元素值为 \(8r+j+1\)。于是四张卡分别是 1…8、9…16、17…24、25…32，目标和为 \([52,56,60,64,68,72,76,80]\)（每个位置是 \(48+4j+4\)）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="P=4 的 ring all-reduce：左侧四节点环拓扑，中间两个四乘四网格分别显示 reduce-scatter 结束与全部完成时每卡持有的块，下方柱状图显示每卡累计发送量从 2 单位增长到 12 单位">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c19f2a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#2456c4"/>
+    </marker>
+  </defs>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">Ring All-Reduce（P=4，S=8 单位 → 每块 2 单位）：6 步，每卡共发 12 单位</text>
+
+  <line x1="176.3" y1="100.3" x2="219.7" y2="143.7" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c19f2a)"/>
+  <line x1="219.7" y1="176.3" x2="176.3" y2="219.7" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c19f2a)"/>
+  <line x1="143.7" y1="219.7" x2="100.3" y2="176.3" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c19f2a)"/>
+  <line x1="100.3" y1="143.7" x2="143.7" y2="100.3" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c19f2a)"/>
+  <circle cx="160" cy="84" r="23" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+  <circle cx="236" cy="160" r="23" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+  <circle cx="160" cy="236" r="23" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+  <circle cx="84" cy="160" r="23" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+  <text x="160" y="89" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">r0</text>
+  <text x="236" y="165" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">r1</text>
+  <text x="160" y="241" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">r2</text>
+  <text x="84" y="165" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">r3</text>
+  <text x="160" y="282" font-size="11.5" fill="#2a3040" text-anchor="middle">每步每卡发 1 块 = 2 单位</text>
+  <text x="160" y="300" font-size="11.5" fill="#5a6272" text-anchor="middle">方向 r → r+1（模 4）</text>
+
+  <text x="418" y="70" font-size="12.5" font-weight="bold" fill="#1a1f2e" text-anchor="middle">reduce-scatter 结束（3 步）</text>
+  <text x="668" y="70" font-size="12.5" font-weight="bold" fill="#1a1f2e" text-anchor="middle">all-gather 结束（6 步）</text>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="352" y="86">c0</text><text x="396" y="86">c1</text><text x="440" y="86">c2</text><text x="484" y="86">c3</text>
+    <text x="602" y="86">c0</text><text x="646" y="86">c1</text><text x="690" y="86">c2</text><text x="734" y="86">c3</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="322" y="111">r0</text><text x="322" y="141">r1</text><text x="322" y="171">r2</text><text x="322" y="201">r3</text>
+    <text x="572" y="111">r0</text><text x="572" y="141">r1</text><text x="572" y="171">r2</text><text x="572" y="201">r3</text>
+  </g>
+  <g fill="#f6f8fa" stroke="#e3e7ee">
+    <rect x="330" y="92" width="44" height="30"/><rect x="418" y="92" width="44" height="30"/><rect x="462" y="92" width="44" height="30"/>
+    <rect x="330" y="122" width="44" height="30"/><rect x="374" y="122" width="44" height="30"/><rect x="462" y="122" width="44" height="30"/>
+    <rect x="330" y="152" width="44" height="30"/><rect x="374" y="152" width="44" height="30"/><rect x="418" y="152" width="44" height="30"/>
+    <rect x="374" y="182" width="44" height="30"/><rect x="418" y="182" width="44" height="30"/><rect x="462" y="182" width="44" height="30"/>
+  </g>
+  <g fill="#d9f0e2" stroke="#2f9e63">
+    <rect x="374" y="92" width="44" height="30"/><rect x="418" y="122" width="44" height="30"/>
+    <rect x="462" y="152" width="44" height="30"/><rect x="330" y="182" width="44" height="30"/>
+    <rect x="580" y="92" width="44" height="30"/><rect x="624" y="92" width="44" height="30"/><rect x="668" y="92" width="44" height="30"/><rect x="712" y="92" width="44" height="30"/>
+    <rect x="580" y="122" width="44" height="30"/><rect x="624" y="122" width="44" height="30"/><rect x="668" y="122" width="44" height="30"/><rect x="712" y="122" width="44" height="30"/>
+    <rect x="580" y="152" width="44" height="30"/><rect x="624" y="152" width="44" height="30"/><rect x="668" y="152" width="44" height="30"/><rect x="712" y="152" width="44" height="30"/>
+    <rect x="580" y="182" width="44" height="30"/><rect x="624" y="182" width="44" height="30"/><rect x="668" y="182" width="44" height="30"/><rect x="712" y="182" width="44" height="30"/>
+  </g>
+  <g font-size="11" fill="#2a3040" text-anchor="middle">
+    <text x="352" y="111">1,2</text><text x="440" y="111">55,58</text><text x="484" y="111">38,40</text>
+    <text x="352" y="141">10,12</text><text x="396" y="141">11,12</text><text x="484" y="141">53,56</text>
+    <text x="352" y="171">27,30</text><text x="396" y="171">30,32</text><text x="440" y="171">21,22</text>
+    <text x="396" y="201">57,60</text><text x="440" y="201">50,52</text><text x="484" y="201">31,32</text>
+  </g>
+  <g font-size="11" font-weight="bold" fill="#1f7a49" text-anchor="middle">
+    <text x="396" y="111">60,64</text><text x="440" y="141">68,72</text><text x="484" y="171">76,80</text><text x="352" y="201">52,56</text>
+  </g>
+  <g font-size="11" fill="#1f7a49" text-anchor="middle">
+    <text x="602" y="111">52,56</text><text x="646" y="111">60,64</text><text x="690" y="111">68,72</text><text x="734" y="111">76,80</text>
+    <text x="602" y="141">52,56</text><text x="646" y="141">60,64</text><text x="690" y="141">68,72</text><text x="734" y="141">76,80</text>
+    <text x="602" y="171">52,56</text><text x="646" y="171">60,64</text><text x="690" y="171">68,72</text><text x="734" y="171">76,80</text>
+    <text x="602" y="201">52,56</text><text x="646" y="201">60,64</text><text x="690" y="201">68,72</text><text x="734" y="201">76,80</text>
+  </g>
+
+  <rect x="330" y="232" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="350" y="243" font-size="11" fill="#2a3040">完整块（已集齐 4 份）</text>
+  <rect x="580" y="232" width="14" height="14" fill="#f6f8fa" stroke="#e3e7ee"/>
+  <text x="600" y="243" font-size="11" fill="#2a3040">部分和（仍在累加）</text>
+
+  <text x="440" y="285" font-size="12.5" font-weight="bold" fill="#1a1f2e" text-anchor="middle">每卡累计发送量：6 步 × 2 单位 = 12 单位 = 1.5·S</text>
+  <line x1="70" y1="370" x2="830" y2="370" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="70" y="310" font-size="11" fill="#5a6272" text-anchor="end">累计发送</text>
+  <rect x="90" y="360" width="90" height="10" fill="#2456c4"/>
+  <rect x="210" y="350" width="90" height="20" fill="#2456c4"/>
+  <rect x="330" y="340" width="90" height="30" fill="#2456c4"/>
+  <rect x="450" y="330" width="90" height="40" fill="#2f9e63"/>
+  <rect x="570" y="320" width="90" height="50" fill="#2f9e63"/>
+  <rect x="690" y="310" width="90" height="60" fill="#2f9e63"/>
+  <text x="135" y="354" font-size="11" fill="#163a86" text-anchor="middle">2</text>
+  <text x="255" y="344" font-size="11" fill="#163a86" text-anchor="middle">4</text>
+  <text x="375" y="334" font-size="11" fill="#163a86" text-anchor="middle">6</text>
+  <text x="495" y="324" font-size="11" fill="#1f7a49" text-anchor="middle">8</text>
+  <text x="615" y="314" font-size="11" fill="#1f7a49" text-anchor="middle">10</text>
+  <text x="735" y="304" font-size="11" fill="#1f7a49" text-anchor="middle">12</text>
+  <text x="135" y="386" font-size="11" fill="#5a6272" text-anchor="middle">RS1</text>
+  <text x="255" y="386" font-size="11" fill="#5a6272" text-anchor="middle">RS2</text>
+  <text x="375" y="386" font-size="11" fill="#5a6272" text-anchor="middle">RS3</text>
+  <text x="495" y="386" font-size="11" fill="#5a6272" text-anchor="middle">AG1</text>
+  <text x="615" y="386" font-size="11" fill="#5a6272" text-anchor="middle">AG2</text>
+  <text x="735" y="386" font-size="11" fill="#5a6272" text-anchor="middle">AG3</text>
+  <text x="440" y="408" font-size="11.5" fill="#5a6272" text-anchor="middle">口径：S = 每卡完整数组 = 8 单位；W = 每卡累计发出 = 12 单位；2(P−1)/P·S = 1.5×8 = 12</text>
+</svg>
+</div>
+<p class="cap"><b>图 19-2</b>｜左：环拓扑与传输方向。中：两个 4×4 网格，行是 rank、列是 chunk 编号，绿色表示该块已集齐全部 4 份数据。<b>reduce-scatter 结束时每卡恰好有一个完整块，且四张卡的完整块互不相同</b>——这不是巧合，是环调度的全部技巧。右：all-gather 把完整块沿环复制，6 步后人人集齐。下：每卡累计发送量线性增长到 12 单位，蓝 = reduce-scatter 阶段，绿 = all-gather 阶段。注意<b>接收量与发送量对称</b>，全双工下不额外花时间，所以只画发送。</p>
+
+<h3>6.1 六步逐条列出</h3>
+
+<p>调度规则（本章约定，\(k\) 从 1 数起）：<b>reduce-scatter 第 \(k\) 步，rank \(r\) 发送 chunk \((r-k+1)\bmod P\) 给 \(r+1\)，接收方就地累加</b>；<b>all-gather 第 \(k\) 步，rank \(r\) 发送 chunk \((r-k+2)\bmod P\) 给 \(r+1\)，接收方直接覆盖</b>。两条规则的差别只在偏移 1，因为 all-gather 要发的是「上一步刚收到的那块」。</p>
+
+<table>
+<tr><th>阶段</th><th>步 k</th><th>r0 / r1 / r2 / r3 各发送哪个 chunk</th><th>接收方动作</th><th>每卡本步发送</th><th>每卡累计</th></tr>
+<tr><td rowspan="3"><b>Reduce-Scatter</b></td><td>1</td><td>c0 / c1 / c2 / c3</td><td>累加</td><td>2 单位</td><td>2</td></tr>
+<tr><td>2</td><td>c3 / c0 / c1 / c2</td><td>累加</td><td>2 单位</td><td>4</td></tr>
+<tr><td>3</td><td>c2 / c3 / c0 / c1</td><td>累加</td><td>2 单位</td><td><b>6</b></td></tr>
+<tr><td rowspan="3"><b>All-Gather</b></td><td>4</td><td>c1 / c2 / c3 / c0</td><td>覆盖</td><td>2 单位</td><td>8</td></tr>
+<tr><td>5</td><td>c0 / c1 / c2 / c3</td><td>覆盖</td><td>2 单位</td><td>10</td></tr>
+<tr><td>6</td><td>c3 / c0 / c1 / c2</td><td>覆盖</td><td>2 单位</td><td><b>12</b></td></tr>
+</table>
+
+<p>核对三件事：<b>①</b> 每步每卡发 \(S/P = 8/4 = 2\) 单位；<b>②</b> 共 \(2(P-1) = 6\) 步；<b>③</b> 每卡累计 \(W = 6\times 2 = 12\) 单位，而 \(2\frac{P-1}{P}S = 2\times\frac34\times 8 = 1.5\times 8 = 12\) ✓。reduce-scatter 阶段单独贡献 6 单位 \(= \frac{P-1}{P}S = 0.75\times 8\)，all-gather 阶段再贡献 6 单位——<b>All-Reduce = Reduce-Scatter + All-Gather</b>，系数正好是两倍关系，这就是表 19-1 里 1.75 与 0.875 的来源。</p>
+
+<h3>6.2 python3 镜像：逐步复核</h3>
+
+<pre><code class="language-python">import numpy as np
+
+P, S = 4, 8
+chunk = S // P                                  # 每块 2 单位
+data = np.array([[r*S + j + 1 for j in range(S)] for r in range(P)], dtype=np.int64)
+full = data.sum(axis=0)                         # 目标和
+st, sent = data.copy(), 0
+
+for phase in ("RS", "AG"):
+    for k in range(1, P):                       # 每阶段 P-1 = 3 步
+        off = 1 if phase == "RS" else 2         # 两条调度规则只差一个偏移
+        idx = [(r - k + off) % P for r in range(P)]
+        nxt = st.copy()
+        for r in range(P):
+            c, d = idx[r], (r + 1) % P
+            sl = slice(c*chunk, (c+1)*chunk)
+            if phase == "RS":
+                nxt[d, sl] += st[r, sl]         # 累加
+            else:
+                nxt[d, sl] = st[r, sl]          # 覆盖
+        st = nxt; sent += chunk
+        print(phase, "step", k, "send chunk", idx, "cum send/card", sent)
+
+print("target      =", full.tolist())
+print("final rank0 =", st[0].tolist())
+print("all ranks identical:", bool((st == st[0]).all()),
+      " equals target:", bool((st == full).all()))
+print("W per card =", sent, " 2(P-1)/P*S =", 2*(P-1)/P*S, " ratio =", sent/S)
+assert sent == 12 and 2*(P-1)/P*S == 12.0</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>RS step 1 send chunk [0, 1, 2, 3] cum send/card 2</code>；<code>RS step 2 … [3, 0, 1, 2] … 4</code>；<code>RS step 3 … [2, 3, 0, 1] … 6</code>；<code>AG step 1 … [1, 2, 3, 0] … 8</code>；<code>AG step 2 … [0, 1, 2, 3] … 10</code>；<code>AG step 3 … [3, 0, 1, 2] … 12</code>；<code>target = [52, 56, 60, 64, 68, 72, 76, 80]</code>；<code>final rank0 = [52, 56, 60, 64, 68, 72, 76, 80]</code>；<code>all ranks identical: True  equals target: True</code>；<code>W per card = 12  2(P-1)/P*S = 12.0  ratio = 1.5</code>。RS 结束时完整块的归属是 r0→c1、r1→c2、r2→c3、r3→c0（即 chunk \(c\) 停在 rank \((c+1)\bmod P\)），与图 19-2 的绿色格一致。</p>
+
+<h2 id="ringtree">7. ring vs tree：延迟项与带宽项的分工</h2>
+
+<h3>7.1 两项成本模型</h3>
+
+<p>业界通用的集合通信成本模型只有两项（companion 页 §3.1 用的就是它）：</p>
+
+<div class="formula">
+\[ T \;=\; \underbrace{k\cdot\alpha}_{\text{延迟项：与消息大小无关}} \;+\; \underbrace{W\cdot\beta}_{\text{带宽项}=\,W/B} \]
+</div>
+
+<p>\(\alpha\) 是<b>每一步</b>的固定开销（启动、同步、等对端就绪），\(\beta = 1/B\) 是每字节的传输时间。模型假设链路全双工、每卡一条带宽 \(B\) 的链路、所有链路同速。它不精确，但足以回答选型问题。</p>
+
+<table>
+<tr><th>算法</th><th>步数 \(k\)（All-Reduce）</th><th>每卡线上量 \(W\)</th><th>强项</th><th>弱项</th></tr>
+<tr><td><b>Ring</b></td><td>\(2(P-1)\)，<b>随 P 线性</b></td><td>\(2\frac{P-1}{P}S \approx 2S\)，<b>达到下界</b></td><td>每一步所有链路同时满载，无热点；大消息带宽最优</td><td>P 大时延迟项爆炸</td></tr>
+<tr><td><b>Tree</b>（双二叉树）</td><td>\(2\lceil\log_2 P\rceil\)，<b>随 P 对数</b></td><td>与 ring 同量级 \(\approx 2S\)</td><td>步数少，小消息延迟低</td><td>树上各节点负载不均，链路利用率不如 ring 满</td></tr>
+</table>
+
+<p><b>为什么 ring 带宽最优</b>：把 \(S\) 切成 P 块后，每一步 P 张卡<b>同时</b>各发一块给下家，P 条链路全部在忙，没有任何一张卡是热点。Patarasuk &amp; Yuan 证明了这是带宽下界（见参考文献）。<b>为什么 tree 延迟低</b>：二叉树高度是 \(\log_2 P\)，一次归约只需 \(\log_2 P\) 层接力，而不是绕环 \(P-1\) 站。</p>
+
+<p><b>NCCL 的 double binary tree</b> 是对朴素树的关键改进：构造<b>两棵</b>二叉树，让每张卡在一棵里是内部节点、在另一棵里是叶子，于是「收—算—发」的负载被摊平，带宽利用率接近 ring。这就是为什么现代 NCCL 的 tree 不再是「牺牲带宽换延迟」，而是「延迟大幅降低、带宽略有损失」。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="双对数坐标下 all-reduce 步数随卡数 P 的变化：ring 的 2(P-1) 呈指数上升，tree 的 2log2P 缓慢上升，P=1024 时相差约 100 倍">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">步数（延迟项）随 P 的增长：ring 线性，tree 对数</text>
+  <text x="94" y="52" font-size="11.5" fill="#5a6272">步数 k（对数轴）</text>
+
+  <line x1="90" y1="300" x2="830" y2="300" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="90" y1="300" x2="90" y2="60" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="90" y1="280" x2="830" y2="280" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="240" x2="830" y2="240" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="200" x2="830" y2="200" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="160" x2="830" y2="160" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="120" x2="830" y2="120" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="80" x2="830" y2="80" stroke="#f0f2f6" stroke-width="1"/>
+  <text x="82" y="284" font-size="11" fill="#5a6272" text-anchor="end">2</text>
+  <text x="82" y="244" font-size="11" fill="#5a6272" text-anchor="end">8</text>
+  <text x="82" y="204" font-size="11" fill="#5a6272" text-anchor="end">32</text>
+  <text x="82" y="164" font-size="11" fill="#5a6272" text-anchor="end">128</text>
+  <text x="82" y="124" font-size="11" fill="#5a6272" text-anchor="end">512</text>
+  <text x="82" y="84" font-size="11" fill="#5a6272" text-anchor="end">2048</text>
+
+  <polyline fill="none" stroke="#2456c4" stroke-width="2.6" points="90.0,280.0 172.2,248.3 254.4,223.9 336.7,201.9 418.9,180.9 501.1,160.5 583.3,140.2 665.6,120.1 747.8,100.1 830.0,80.0"/>
+  <polyline fill="none" stroke="#e8862a" stroke-width="2.6" points="90.0,280.0 172.2,260.0 254.4,248.3 336.7,240.0 418.9,233.6 501.1,228.3 583.3,223.9 665.6,220.0 747.8,216.6 830.0,213.6"/>
+  <text x="600" y="112" font-size="12" font-weight="bold" fill="#2456c4">ring：2(P−1) 步</text>
+  <text x="600" y="196" font-size="12" font-weight="bold" fill="#e8862a">tree：2⌈log₂P⌉ 步</text>
+
+  <text x="90" y="318" font-size="11" fill="#5a6272" text-anchor="middle">2</text>
+  <text x="172.2" y="318" font-size="11" fill="#5a6272" text-anchor="middle">4</text>
+  <text x="254.4" y="318" font-size="11" fill="#5a6272" text-anchor="middle">8</text>
+  <text x="336.7" y="318" font-size="11" fill="#5a6272" text-anchor="middle">16</text>
+  <text x="418.9" y="318" font-size="11" fill="#5a6272" text-anchor="middle">32</text>
+  <text x="501.1" y="318" font-size="11" fill="#5a6272" text-anchor="middle">64</text>
+  <text x="583.3" y="318" font-size="11" fill="#5a6272" text-anchor="middle">128</text>
+  <text x="665.6" y="318" font-size="11" fill="#5a6272" text-anchor="middle">256</text>
+  <text x="747.8" y="318" font-size="11" fill="#5a6272" text-anchor="middle">512</text>
+  <text x="830" y="318" font-size="11" fill="#5a6272" text-anchor="middle">1024</text>
+  <text x="830" y="346" font-size="11.5" fill="#5a6272" text-anchor="end">卡数 P（对数轴，每格翻倍）</text>
+  <text x="440" y="370" font-size="11.5" fill="#5a6272" text-anchor="middle">P=64 时 ring 要 126 步、tree 只要 12 步：小消息下这 114 步的延迟差就是全部胜负。</text>
+</svg>
+</div>
+<p class="cap"><b>图 19-3</b>｜两条曲线都是 All-Reduce 的步数 \(k\)，横轴 P 每格翻倍、纵轴 k 每格翻 4 倍（对数）。ring 呈直线上升（\(k\propto P\)），tree 趋于平缓（\(k\propto\log P\)）。P=1024 时 2046 vs 20，差 <b>102 倍</b>。这里画的是<b>步数</b>不是时间——时间还要加 \(W/B\)，而两者 \(W\) 几乎相同，所以小消息下步数比就直接是时间比。</p>
+
+<h3>7.2 crossover：两个不同的分界点，别混</h3>
+
+<p>有两个长得很像但含义完全不同的阈值，必须分开：</p>
+
+<h4>① ring 自身的「延迟主导 vs 带宽主导」分界 \(S^\ast_{\text{self}}\)</h4>
+
+<p>令 ring 的延迟项等于带宽项：\(2(P-1)\alpha = 2\frac{P-1}{P}S\beta\)，解得</p>
+
+<div class="formula">
+\[ S^\ast_{\text{self}} = P\,\alpha\,B \]
+</div>
+
+<p>代入 \(P=8\)、\(\alpha=1.5\,\mu s\)、\(B=450\) GB/s：\(S^\ast = 8\times1.5\times10^{-6}\times450\times10^{9} = 5.40\times10^{6}\) B = <b>5.15 MiB</b>（companion 页 §3.1 记作「约 5 MiB」）。小于它，ring 的时间主要花在等待上，<b>加带宽毫无帮助</b>；大于它，才轮到压线上量出场。</p>
+
+<h4>② ring 与 tree 互换胜负的分界 \(S^\ast_{\text{cross}}\)</h4>
+
+<p>令两者总时间相等。设 tree 的有效带宽利用率为 \(\eta\)（即 tree 的带宽项是 \(W/(\eta B)\)），则</p>
+
+<div class="formula">
+\[ k_{\text{ring}}\alpha + \frac{W}{B} = k_{\text{tree}}\alpha + \frac{W}{\eta B} \;\Longrightarrow\; S^\ast_{\text{cross}} = \frac{(k_{\text{ring}}-k_{\text{tree}})\,\alpha\,\eta\,B}{c\,(1-\eta)},\quad c = W/S \]
+</div>
+
+<p>代入 \(P=8\)（\(k_{\text{ring}}=14\)、\(k_{\text{tree}}=6\)、\(c=1.75\)）、\(\alpha=1.5\,\mu s\)、\(B=450\) GB/s、\(\eta=0.75\)：\(S^\ast_{\text{cross}} = 8\times1.5\times10^{-6}\times0.75\times450\times10^{9}/(1.75\times0.25) = 9.26\times10^{6}\) B = <b>8.83 MiB</b>。<b>小于它选 tree，大于它选 ring。</b></p>
+
+<div class="infer">\(\alpha=1.5\,\mu s\) 与 \(\eta=0.75\) 都是<b>本文选取的模型参数，不是实测值，也不是 NCCL 公布的常数</b>。\(\alpha\) 沿用 companion 页 §3.1 的假设；\(\eta\) 是「tree 链路利用率略低于 ring」的量化表达，真实值依 NCCL 版本、协议（LL / LL128 / Simple）、拓扑（NVSwitch 全连接 vs PCIe 树 vs 跨机 IB）而变，<b>双二叉树在理想拓扑下可以非常接近 1</b>。所以<b>不要背诵 8.83 MiB</b>，它只是这套假设下的算术结果；NCCL 的实际选择由内部 tuning 表决定（可用 <code>NCCL_ALGO=Ring</code> / <code>Tree</code> 强制），阈值随版本与拓扑漂移。demo 把 \(\alpha\) 与 \(\eta\) 做成可调输入，就是为了展示结论对参数的敏感性。</div>
+
+<div class="trap">\(S^\ast_{\text{self}}=5.15\) MiB 与 \(S^\ast_{\text{cross}}=8.83\) MiB <b>不是同一个东西</b>：前者是「ring 内部延迟项与带宽项谁大」，后者是「ring 与 tree 谁快」。混为一谈会得出「5 MiB 以下 NCCL 一定用 tree」的错误结论——5～9 MiB 之间 ring 虽然延迟主导，但 tree 的带宽损失还没补回来，仍可能选 ring。</div>
+
+<h3>7.3 定性选型规则</h3>
+
+<table>
+<tr><th>场景</th><th>消息大小</th><th>主导项</th><th>该选</th><th>该做什么优化</th></tr>
+<tr><td>DP 梯度同步（大 bucket）</td><td>数十 ～ 数百 MiB</td><td>带宽</td><td><b>ring</b></td><td>增大 bucket、提高链路利用率、跨机分层</td></tr>
+<tr><td>TP 激活（decode，batch 小）</td><td>几 KiB ～ 几 MiB</td><td>延迟</td><td><b>tree</b> / one-shot</td><td>减少调用次数（融合）、减少步数</td></tr>
+<tr><td>TP 激活（prefill，seq 长）</td><td>数十 MiB</td><td>带宽</td><td><b>ring</b></td><td>sequence parallel 把 All-Reduce 拆成 RS+AG</td></tr>
+<tr><td>大 P（≥64）小消息</td><td>&lt; 1 MiB</td><td>延迟（极端）</td><td><b>tree</b></td><td>分层：机内先归约，机间只让少数代表参与</td></tr>
+</table>
+
+<h2 id="topo">8. 拓扑与带宽：261 µs 与 3.67 ms 的 14 倍差距</h2>
+
+<p>硬件数字一律取自 <a href="pmpp-t0-overview.html#hw">表 0-2</a>，本章不重复声明，只使用。四条通路的原值、换算后的<b>单向</b>有效带宽 \(B\)、以及代入 §8.1 的 \(W=112\) MiB 后的耗时，合并在下面一张表里。</p>
+
+<h3>8.1 手算：8 卡、每卡 S = 64 MiB 的 All-Reduce</h3>
+
+<div class="formula">
+\[ W = 2\frac{P-1}{P}S = 2\times\frac78\times 64\,\text{MiB} = 1.75\times 64 = \mathbf{112\ MiB} = 117\,440\,512\ \text{B} \]
+</div>
+
+<div class="formula">
+\[ T_{\text{bw}} = \frac{W}{B} = \frac{117\,440\,512}{450\times10^{9}} = 2.6098\times10^{-4}\,\text{s} = \mathbf{261.0\ \mu s} \]
+</div>
+
+<table>
+<tr><th>通路</th><th>表 0-2 原值</th><th>单向 \(B\)</th><th>\(T_{\text{bw}}=W/B\)</th><th>相对 H100 NVLink</th></tr>
+<tr><td>NVLink · H100 SXM5</td><td>900 GB/s <b>双向</b>总带宽 / GPU</td><td><b>450 GB/s</b></td><td><b>261.0 µs</b></td><td>1.00×</td></tr>
+<tr><td>NVLink · A100 SXM4</td><td>600 GB/s <b>双向</b></td><td><b>300 GB/s</b></td><td>391.5 µs</td><td>1.50×</td></tr>
+<tr><td>PCIe Gen5 ×16</td><td>≈ 64 GB/s <b>单向</b></td><td><b>64 GB/s</b></td><td>1.835 ms</td><td>7.03×</td></tr>
+<tr><td>PCIe Gen4 ×16（RTX 4090 无 NVLink，只能走这条）</td><td>≈ 32 GB/s <b>单向</b></td><td><b>32 GB/s</b></td><td><b>3.670 ms</b></td><td><b>14.06×</b></td></tr>
+</table>
+
+<p>同样这 112 MiB 走 PCIe Gen4 要 <b>3.670 ms</b>，比值 \(450/32 = \mathbf{14.06}\)——<b>慢 14 倍</b>。这就是为什么多卡训练必须 NVLink / NVSwitch：不是「快一点」，是<b>一个数量级</b>。也解释了为什么 4090 多卡更适合<b>按层切分（PP）</b>而不是 TP：PP 每级只传一份激活，量小得多。</p>
+
+<div class="trap"><b>NVLink 的 900 与 PCIe 的 64 不是同一种口径。</b>表 0-2 里 NVLink 那一行写的是「双向总带宽」（全双工，收发同时各 450），PCIe 那一行写的已是「单向」。拿 900 直接除字节数会乐观一倍；把 64 再除 2 会悲观一倍。本章一律先换算成<b>单向</b>再代入 \(T=W/B\)。另外这些都是<b>理论峰值</b>：表 0-2 已注明 PCIe 实测通常打七到八折，NVLink 也要扣协议开销（§12.2 的 LL128 会量化这一项）。</div>
+
+<p class="cap"><b>口径</b>：上表是<b>纯带宽项</b> \(W/B\)，<b>不含</b>延迟项 \(k\alpha\)。加上 \(\alpha=1.5\,\mu s\)、ring 的 14 步后，H100 NVLink 的 α-β 模型总时间是 \(21 + 261.0 = 282.0\,\mu s\)，延迟项占 7.4%。两个数字都对但含义不同：261.0 µs 是「链路满载时的下界」，282.0 µs 是「这套模型下的预期耗时」。本章 headline 用 261.0 µs，与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c19_collective()</code> 一致。</p>
+
+<h3>8.2 algbw 与 busBw：为什么 261 µs 看起来「只用了一半带宽」</h3>
+
+<p>如果你拿 \(S/t\) 去和 450 GB/s 比，会得到 \(64\,\text{MiB}/261.0\,\mu s = 257.1\) GB/s，看着只有峰值的 57%，容易误判成硬件有问题。这正是 nccl-tests 要报两个带宽的原因：</p>
+
+<div class="formula">
+\[ \text{algbw} = \frac{S}{t},\qquad \text{busBw} = \text{algbw}\times c,\quad c = 2\tfrac{P-1}{P} \]
+</div>
+
+<p>\(257.1\times1.75 = 450.0\) GB/s —— <b>100% 利用率</b>，因为我们代入的本来就是峰值。companion 页 §3.4 举了一个<b>别人报告的实测例子</b>：8 卡 64 MiB all-reduce 耗时 282 µs → algbw 238.0 GB/s、busBw 416.5 GB/s，达单向峰值的 92.5%，属正常。<b>那个 282 µs 是 companion 页引用的测量值，不是本机实测</b>（本机无 GPU）；有趣的是它与本文 α-β 模型给出的 282.0 µs 数值巧合，但这只是巧合，不构成对模型的验证。</p>
+
+<h3>8.3 python3 复核</h3>
+
+<pre><code class="language-python">MiB = 1024 * 1024
+P, S = 8, 64 * MiB
+c = 2 * (P - 1) / P
+W = c * S
+print("coef =", c, " S =", S, "B  W =", W, "B =", W / MiB, "MiB")
+for name, B in (("NVLink H100", 450e9), ("NVLink A100", 300e9),
+                ("PCIe Gen5", 64e9), ("PCIe Gen4", 32e9)):
+    print("%-12s %8.1f us = %7.4f ms" % (name, W / B * 1e6, W / B * 1e3))
+print("slowdown 450/32 =", 450 / 32)
+alpha = 1.5e-6
+print("ring total (alpha-beta) =", (2*(P-1)*alpha + W/450e9) * 1e6, "us")
+print("algbw =", S / (W/450e9) / 1e9, "GB/s   busBw =", S / (W/450e9) / 1e9 * c)
+print("S*_self = P*alpha*B =", P*alpha*450e9 / MiB, "MiB")
+eta = 0.75
+Sx = (2*(P-1) - 2*3) * alpha * eta * 450e9 / (c * (1 - eta))
+print("S*_cross(ring vs tree) =", Sx / MiB, "MiB")</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>coef = 1.75  S = 67108864 B  W = 117440512.0 B = 112.0 MiB</code>；<code>NVLink H100   261.0 us =  0.2610 ms</code>；<code>NVLink A100   391.5 us =  0.3915 ms</code>；<code>PCIe Gen5    1835.0 us =  1.8350 ms</code>；<code>PCIe Gen4    3670.0 us =  3.6700 ms</code>；<code>slowdown 450/32 = 14.0625</code>；<code>ring total (alpha-beta) = 281.9789155555556 us</code>；<code>algbw = 257.14285714285717 GB/s   busBw = 450.00000000000006</code>；<code>S*_self = P*alpha*B = 5.14984130859375 MiB</code>；<code>S*_cross(ring vs tree) = 8.828299386160714 MiB</code>。</p>
+
+<h2 id="overlap">9. 通信与计算重叠：藏起来不等于消除</h2>
+
+<p>DP 的梯度 All-Reduce 发生在反向<b>之后</b>，但反向是<b>逐层</b>进行的：第 80 层的梯度算完时，第 1 层还没开始。于是可以把梯度按层分桶（bucketing / gradient fusion），<b>第 80 层的桶一边通信、第 79 层一边继续反向</b>。PyTorch DDP 默认就是这么做的。</p>
+
+<p>重叠后的<b>暴露</b>通信时间有一个干净口径：</p>
+
+<div class="formula">
+\[ T_{\text{exposed}} = \max\!\big(0,\ T_{\text{comm}} - T_{\text{compute}}\big) \]
+</div>
+
+<table>
+<tr><th>桶的反向计算 \(T_{\text{compute}}\)</th><th>桶的通信 \(T_{\text{comm}}\)</th><th>暴露时间</th><th>结论</th></tr>
+<tr><td>400 µs</td><td>282.0 µs</td><td><b>0</b></td><td>完全藏住，通信「免费」</td></tr>
+<tr><td>282 µs</td><td>282.0 µs</td><td>0</td><td>刚好打平</td></tr>
+<tr><td>150 µs</td><td>282.0 µs</td><td><b>132 µs</b></td><td>藏不住，仍有 47% 暴露</td></tr>
+</table>
+
+<div class="trap"><b>重叠不是消除通信，只是把它藏到计算的影子里。</b>字节一个都没少搬，链路一样被占用，功耗一样在烧。若 \(T_{\text{comm}} > T_{\text{compute}}\)，超出部分<b>仍然暴露</b>在关键路径上。所以「我们做了 overlap」不等于「通信不是瓶颈」——必须比较两个时间的<b>绝对值</b>。另外桶太小会让每次通信落入延迟主导区（§7.2 的 \(S^\ast_{\text{self}}\)），桶太大则最后一个桶没有计算可重叠：<b>bucket 大小是一个有最优值的权衡，不是越大越好</b>。</div>
+
+<h3>9.1 为什么 TP 的 All-Reduce 藏不住</h3>
+
+<p>这是 DP 与 TP 的<b>结构性差别</b>，不是工程努力能弥补的：</p>
+
+<ul>
+  <li><b>DP 梯度 All-Reduce</b>：第 \(l\) 层的梯度算完后，下一步优化器更新在<b>所有层都算完之后</b>才发生。所以第 \(l\) 层的通信与第 \(l-1\) 层的计算<b>没有数据依赖</b>，可以并行。</li>
+  <li><b>TP 激活 All-Reduce</b>：行切并行的输出必须求和之后，<b>下一层的输入才存在</b>。通信在关键路径上，本层没有任何独立计算可以拿来重叠。</li>
+</ul>
+
+<div class="infer">TP 想「藏」通信只能靠<b>换依赖结构</b>，而不是靠 overlap 同层计算：例如 sequence parallel 把 All-Reduce 拆成 Reduce-Scatter + All-Gather 并与 LayerNorm / Dropout 交错；或者用不同 micro-batch 的计算去填另一个 micro-batch 的通信空隙（这已经接近流水并行）。这些手段的具体收益依实现与形状而变，本文不给数字。第 22 章 <a href="pmpp-c22-cluster.html">异构集群</a> 会把 streams + 事件的异步重叠做成可步进的 demo，本章只给口径。</div>
+
+<h2 id="tp">10. 张量并行的通信账：为什么 TP 通常不超过 8</h2>
+
+<h3>10.1 列切 + 行切：为什么这样配对</h3>
+
+<p>Megatron 风格的 MLP 有两个 GEMM：\(Y = XW_1\)（\(h\to 4h\)）与 \(Z = YW_2\)（\(4h\to h\)）。切法不是随便选的：</p>
+
+<ul>
+  <li>\(W_1\) <b>按列切</b>：每卡拿 \(4h/P\) 列，输入 \(X\) 全量复制。输出 \(Y\) 天然就是分片的，<b>不需要通信</b>。</li>
+  <li>\(W_2\) <b>按行切</b>：每卡拿 \(4h/P\) 行，正好吃下上一步的分片 \(Y\)。输出 \(Z\) 是部分和，<b>需要一次 All-Reduce</b>。</li>
+</ul>
+
+<p>「列切 → 行切」配对让两个 GEMM 之间<b>零通信</b>，只在末尾付一次 All-Reduce。反过来（行切 → 列切）会在中间多付一次。Attention 块同理：QKV 投影列切、输出投影行切。所以<b>一个 Transformer 层 = attention 块 + MLP 块 = 前向 2 次 All-Reduce、反向 2 次，共 4 次</b>。</p>
+
+<h3>10.2 每层通信账</h3>
+
+<p>取 hidden \(h=8192\)、seq \(=4096\)、batch \(=1\)、bf16。每次 All-Reduce 的完整数组是激活张量 \([\text{seq}, h]\)：</p>
+
+<div class="formula">
+\[ S = 4096\times 8192\times 2\,\text{B} = 67\,108\,864\,\text{B} = 67.1\ \text{MB} = \mathbf{64\ MiB} \]
+</div>
+
+<div class="formula">
+\[ W = 1.75\,S = 117\,440\,512\,\text{B} = 117.4\ \text{MB} = \mathbf{112\ MiB},\qquad T_{\text{bw}} = \frac{W}{450\,\text{GB/s}} = \mathbf{261.0\ \mu s} \]
+</div>
+
+<p>每层 4 次 → \(4\times261.0 = 1043.9\,\mu s = \mathbf{1.044\ ms}\)；80 层 → \(\mathbf{83.5\ ms}\) <b>纯通信</b>（纯带宽项口径；含延迟项则是每层 1.128 ms、80 层 90.2 ms）。</p>
+
+<div class="trap"><b>MB 与 MiB 混用会让这笔账偏 4.8%。</b>\(S = 67\,108\,864\) B 既是 67.1 MB（\(10^6\)）也是 64 MiB（\(2^{20}\)），<b>两个写法指同一个数</b>。但如果把「117.4 MB」误当成「117.4 MiB」再乘 \(2^{20}\)，会得到 \(123\,102\,003\) B → \(273.6\,\mu s\)，比正确的 261.0 µs <b>偏高 4.82%</b>，每层变成 1.094 ms、80 层变成 87.5 ms。全系列口径（第 0 篇 §3）：<b>带宽用 GB/s = \(10^9\) B/s，容量用 KB/MB 时注明是 \(10^3\) 还是 \(2^{10}\)</b>。本章一律在字节数旁边同时给出两种单位，就是为了堵这个洞。</div>
+
+<h3>10.3 与计算账对照：TP 为什么只在机内做</h3>
+
+<p>同一层的计算量（前向 + 反向，含 attention 的 \(O(S^2)\) 项，\(H=64\) 头、\(d=128\)）：</p>
+
+<table>
+<tr><th>部件</th><th>前向 FLOPs</th></tr>
+<tr><td>QKV 投影 \(2\cdot b\cdot s\cdot h\cdot 3h\)</td><td>\(1.649\times10^{12}\)</td></tr>
+<tr><td>Attention \(4\cdot b\cdot H\cdot s^2\cdot d\)</td><td>\(5.498\times10^{11}\)</td></tr>
+<tr><td>输出投影 \(2\cdot b\cdot s\cdot h\cdot h\)</td><td>\(5.498\times10^{11}\)</td></tr>
+<tr><td>MLP 两个 GEMM \(2\times(2\cdot b\cdot s\cdot h\cdot 4h)\)</td><td>\(4.398\times10^{12}\)</td></tr>
+<tr><td><b>前向合计</b></td><td><b>\(7.147\times10^{12}\)</b></td></tr>
+<tr><td><b>前向 + 反向（≈3×）</b></td><td><b>\(2.144\times10^{13}\)</b></td></tr>
+<tr><td>TP=8 每卡每层</td><td>\(2.680\times10^{12}\)</td></tr>
+</table>
+
+<p>按表 0-1 的 H100 BF16 稠密峰值 989 TFLOPS：100% 峰值下每卡每层 <b>2.710 ms</b>（不可能达到的乐观下界），50% MFU 下 <b>5.420 ms</b>。对照通信：</p>
+
+<table>
+<tr><th>互联</th><th>每层通信（4 次 AR，带宽项）</th><th>通信 / 计算（50% MFU）</th><th>80 层通信</th></tr>
+<tr><td>NVLink H100（450 GB/s 单向）</td><td><b>1.044 ms</b></td><td><b>19.3%</b></td><td>83.5 ms</td></tr>
+<tr><td>PCIe Gen4 ×16（32 GB/s）</td><td><b>14.680 ms</b></td><td><b>271%</b></td><td>1174 ms = 1.17 s</td></tr>
+</table>
+
+<div class="keypoint"><b>这就是「TP ≤ 8」的量化理由。</b>机内 NVLink 下通信只占计算的约 19%，而且 TP 把每卡权重降到 1/8；一旦跨机走 PCIe 或 IB，通信变成计算的 <b>2.7 倍</b>，加卡带来的算力收益被通信彻底吃掉。所以工程上的标准组合是：<b>TP 限制在单机 NVLink 域内（通常 ≤8），跨机用 PP 切层、用 DP 切 batch</b>——PP 每级只传一份激活（点对点，量小），DP 的梯度通信可以与反向重叠（§9）。完整的三维并行与 MoE 部署账见仓库 <a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE 部署指南</a> 与 <a href="../hub/training.html">训练主题</a>。</div>
+
+<h3>10.4 python3 复核</h3>
+
+<pre><code class="language-python">h, sq, b, H, d, L, TP = 8192, 4096, 1, 64, 128, 80, 8
+S = h * sq * b * 2                      # 每次 All-Reduce 的完整数组字节数
+W = 2 * (TP - 1) / TP * S
+print("S =", S, "B =", S/1e6, "MB =", S/2**20, "MiB")
+print("W =", W, "B =", W/1e6, "MB =", W/2**20, "MiB")
+t = W / 450e9
+print("per call us =", t*1e6, " per layer ms =", 4*t*1e3, " 80 layers ms =", 80*4*t*1e3)
+print("MB/MiB confusion ->", 117.4*2**20/450e9*1e6, "us  (+%.2f%%)" % ((117.4*2**20)/W*100-100))
+
+fwd = 2*b*sq*h*3*h + 4*b*H*sq*sq*d + 2*b*sq*h*h + 2*(2*b*sq*h*4*h)
+per_gpu = 3 * fwd / TP
+for mfu in (1.0, 0.5):
+    comp = per_gpu / (989e12 * mfu)
+    print("MFU %.0f%%: compute %.4f ms | NVLink comm/compute %.1f%% | PCIe4 %.1f%%"
+          % (mfu*100, comp*1e3, 4*t/comp*100, 4*(W/32e9)/comp*100))
+print("PCIe4 per layer ms =", 4*W/32e9*1e3, " 80 layers ms =", 80*4*W/32e9*1e3)</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>S = 67108864 B = 67.108864 MB = 64.0 MiB</code>；<code>W = 117440512.0 B = 117.440512 MB = 112.0 MiB</code>；<code>per call us = 260.97891555555555  per layer ms = 1.0439156622222223  80 layers ms = 83.51325297777778</code>；<code>MB/MiB confusion -&gt; 273.56182755555557 us  (+4.82%)</code>；<code>MFU 100%: compute 2.7099 ms | NVLink comm/compute 38.5% | PCIe4 541.7%</code>；<code>MFU 50%: compute 5.4197 ms | NVLink comm/compute 19.3% | PCIe4 270.9%</code>；<code>PCIe4 per layer ms = 14.680064  80 layers ms = 1174.4051200000001</code>。</p>
+
+<h2 id="demo">11. 交互 demo：原语通信量计算器（ring vs tree）</h2>
+
+<p>这是第 0 篇 §6 定的「计算器 → 输出卡片」原型。填卡数与消息大小，选原语、算法、互联，立刻得到<b>每卡线上量、步数、单向有效带宽、带宽项时间、α-β 总时间</b>，以及<b>该消息大小下 ring 与 tree 谁更优</b>。下方动态图把两条时间曲线画在双对数坐标上，红点是你当前的输入，红虚线是 crossover。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c19p-1" data-p="ar64">8 卡 64MiB All-Reduce NVLink</button>
+    <button type="button" id="c19p-2" data-p="small">8 卡 1MiB 小消息（tree 胜）</button>
+    <button type="button" id="c19p-3" data-p="tp">TP=8 hidden 8192 每层</button>
+    <button type="button" id="c19p-4" data-p="pcie">跨机 PCIe 对照</button>
+    <button type="button" id="c19p-5" data-p="bigp">64 卡大 P 延迟暴露</button>
+    <button type="button" id="c19p-6" data-p="moe">MoE All-to-All</button>
+  </div>
+  <fieldset>
+    <legend>问题规模与互联</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c19s-p">卡数 P（2–64）</label><input id="c19s-p" type="number" value="8" step="1" min="2" max="64"></span>
+      <span class="field"><label for="c19s-mib">S：完整数组（MiB）</label><input id="c19s-mib" type="number" value="64" step="any" min="0.001" max="16384"></span>
+      <span class="field"><label for="c19s-prim">原语</label>
+        <select id="c19s-prim">
+          <option value="allreduce" selected>All-Reduce</option>
+          <option value="reducescatter">Reduce-Scatter</option>
+          <option value="allgather">All-Gather</option>
+          <option value="alltoall">All-to-All</option>
+          <option value="broadcast">Broadcast</option>
+          <option value="reduce">Reduce</option>
+          <option value="scatter">Scatter</option>
+          <option value="gather">Gather</option>
+        </select>
+      </span>
+      <span class="field"><label for="c19s-algo">算法</label>
+        <select id="c19s-algo">
+          <option value="ring" selected>ring</option>
+          <option value="tree">double-tree</option>
+        </select>
+      </span>
+      <span class="field"><label for="c19s-link">互联（表 0-2）</label>
+        <select id="c19s-link">
+          <option value="h100" selected>NVLink H100 900 双向 → 450 单向</option>
+          <option value="a100">NVLink A100 600 双向 → 300 单向</option>
+          <option value="pcie5">PCIe Gen5 ×16 ≈ 64 单向</option>
+          <option value="pcie4">PCIe Gen4 ×16 ≈ 32 单向</option>
+        </select>
+      </span>
+    </div>
+    <div class="calc-row">
+      <span class="field"><label for="c19s-dtype">精度（元素↔字节换算）</label>
+        <select id="c19s-dtype">
+          <option value="4">fp32（4 B）</option>
+          <option value="2" selected>bf16 / fp16（2 B）</option>
+          <option value="1">fp8 / int8（1 B）</option>
+        </select>
+      </span>
+      <span class="field"><label for="c19s-elems">或按元素数填（百万，0=用 MiB）</label><input id="c19s-elems" type="number" value="0" step="any" min="0"></span>
+      <span class="field"><label for="c19s-alpha">α：每步延迟（µs）</label><input id="c19s-alpha" type="number" value="1.5" step="0.1" min="0.1" max="100"></span>
+      <span class="field"><label for="c19s-eta">η：tree 带宽利用率</label><input id="c19s-eta" type="number" value="0.75" step="0.05" min="0.1" max="1"></span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c19dm-out"></div>
+  <p class="dnote" id="c19dm-note"></p>
+</div>
+
+<div class="infer">demo 里的 \(\alpha\)（每步延迟）与 \(\eta\)（tree 相对 ring 的带宽利用率）是<b>模型参数，不是实测常数</b>，默认 1.5 µs / 0.75 沿用 §7.2 的假设。真实 NCCL 的算法选择由内部 tuning 表决定，随版本、协议（LL / LL128 / Simple）、拓扑而变，<b>本章不声称任何具体阈值是 NCCL 的实际行为</b>。把 α 拖大或把 η 拖到 1，你会看到 crossover 剧烈移动甚至消失——这正是「不要背阈值」的直观演示。另外本模型假设每卡一条同速链路、全双工、无跨机分层，<b>跨机场景请改用 companion 页 §6 的分层模型</b>。</div>
+
+<div class="fig">
+<svg id="c19dm-svg" viewBox="0 0 880 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="双对数坐标下集合通信耗时随消息大小变化的两条曲线：ring 与 tree，标出当前输入点与 crossover 位置">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">耗时 vs 消息大小（双对数）：ring 与 tree 的交叉点</text>
+  <text x="94" y="52" font-size="11.5" fill="#5a6272">耗时 T（对数轴）</text>
+  <rect x="600" y="44" width="12" height="12" fill="#2456c4"/>
+  <text x="618" y="54" font-size="11.5" fill="#2456c4">ring</text>
+  <rect x="676" y="44" width="12" height="12" fill="#e8862a"/>
+  <text x="694" y="54" font-size="11.5" fill="#e8862a">tree</text>
+
+  <line x1="90" y1="300" x2="830" y2="300" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="90" y1="300" x2="90" y2="60" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="195.7" y1="60" x2="195.7" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="301.4" y1="60" x2="301.4" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="407.1" y1="60" x2="407.1" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="512.9" y1="60" x2="512.9" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="618.6" y1="60" x2="618.6" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="724.3" y1="60" x2="724.3" y2="300" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="270" x2="830" y2="270" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="240" x2="830" y2="240" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="210" x2="830" y2="210" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="180" x2="830" y2="180" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="150" x2="830" y2="150" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="120" x2="830" y2="120" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="90" x2="830" y2="90" stroke="#f0f2f6" stroke-width="1"/>
+  <line x1="90" y1="60" x2="830" y2="60" stroke="#f0f2f6" stroke-width="1"/>
+  <text x="82" y="304" font-size="11" fill="#5a6272" text-anchor="end">0.1 µs</text>
+  <text x="82" y="274" font-size="11" fill="#5a6272" text-anchor="end">1 µs</text>
+  <text x="82" y="244" font-size="11" fill="#5a6272" text-anchor="end">10 µs</text>
+  <text x="82" y="214" font-size="11" fill="#5a6272" text-anchor="end">100 µs</text>
+  <text x="82" y="184" font-size="11" fill="#5a6272" text-anchor="end">1 ms</text>
+  <text x="82" y="154" font-size="11" fill="#5a6272" text-anchor="end">10 ms</text>
+  <text x="82" y="124" font-size="11" fill="#5a6272" text-anchor="end">100 ms</text>
+  <text x="82" y="94" font-size="11" fill="#5a6272" text-anchor="end">1 s</text>
+  <text x="82" y="64" font-size="11" fill="#5a6272" text-anchor="end">10 s</text>
+  <text x="90" y="318" font-size="11" fill="#5a6272" text-anchor="middle">1 KB</text>
+  <text x="195.7" y="318" font-size="11" fill="#5a6272" text-anchor="middle">10 KB</text>
+  <text x="301.4" y="318" font-size="11" fill="#5a6272" text-anchor="middle">100 KB</text>
+  <text x="407.1" y="318" font-size="11" fill="#5a6272" text-anchor="middle">1 MB</text>
+  <text x="512.9" y="318" font-size="11" fill="#5a6272" text-anchor="middle">10 MB</text>
+  <text x="618.6" y="318" font-size="11" fill="#5a6272" text-anchor="middle">100 MB</text>
+  <text x="724.3" y="318" font-size="11" fill="#5a6272" text-anchor="middle">1 GB</text>
+  <text x="830" y="318" font-size="11" fill="#5a6272" text-anchor="middle">10 GB</text>
+
+  <polyline id="c19dm-ring" fill="none" stroke="#2456c4" stroke-width="2.4" points="90.0,230.3 120.8,230.3 151.7,230.3 182.5,230.3 213.3,230.3 244.2,230.3 275.0,230.2 305.8,230.1 336.7,229.8 367.5,229.4 398.3,228.5 429.2,226.9 460.0,224.3 490.8,220.4 521.7,215.0 552.5,208.4 583.3,200.9 614.2,192.8 645.0,184.4 675.8,175.9 706.7,167.2 737.5,158.5 768.3,149.8 799.2,141.0 830.0,132.3"/>
+  <polyline id="c19dm-tree" fill="none" stroke="#e8862a" stroke-width="2.4" points="90.0,241.4 120.8,241.4 151.7,241.3 182.5,241.3 213.3,241.3 244.2,241.2 275.0,241.0 305.8,240.6 336.7,239.8 367.5,238.5 398.3,236.3 429.2,232.8 460.0,227.9 490.8,221.6 521.7,214.3 552.5,206.4 583.3,198.1 614.2,189.6 645.0,180.9 675.8,172.2 706.7,163.5 737.5,154.8 768.3,146.0 799.2,137.3 830.0,128.6"/>
+  <line id="c19dm-xline" x1="509.3" y1="60" x2="509.3" y2="300" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text id="c19dm-xtxt" x="515.3" y="76" font-size="11" fill="#b3261e">S* ≈ 8.83 MiB</text>
+  <circle id="c19dm-dot" cx="600.3" cy="196.5" r="6" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="c19dm-dottxt" x="612" y="188" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">S=64 MiB · ring 282.0 µs</text>
+  <text x="830" y="346" font-size="11.5" fill="#5a6272" text-anchor="end">每卡消息 S（完整数组字节数，对数轴）</text>
+  <text id="c19dm-curve" x="90" y="372" font-size="11.5" fill="#5a6272">P=8 · All-Reduce · NVLink H100（450 GB/s 单向）</text>
+  <text id="c19dm-win" x="830" y="372" font-size="11.5" font-weight="bold" fill="#1f7a49" text-anchor="end">当前：ring 更优</text>
+</svg>
+</div>
+<p class="cap"><b>图 19-4</b>｜动态曲线。横轴是完整数组字节数 \(S\)（对数），纵轴是 α-β 模型总时间 \(T\)（对数）。<b>水平段 = 延迟主导</b>（时间几乎不随 S 变，此时选步数少的 tree），<b>斜线段 = 带宽主导</b>（斜率由 \(W/B\) 决定，此时选带宽利用率高的 ring）。红虚线是两条曲线的交点 \(S^\ast_{\text{cross}}\)，红点是你当前输入在所选算法下的位置。选 All-to-All 时 tree 线会退化成与 ring 同形（无通用树算法），图上会标注。坐标范围固定为 1 KB…10 GB / 0.1 µs…10 s，超出范围的点会被夹到边界。</p>
+
+<h3>11.1 六个预置的账，先手算一遍</h3>
+
+<table>
+<tr><th>预置</th><th>输入</th><th>\(W\)</th><th>ring \(T\)</th><th>tree \(T\)</th><th>胜者</th></tr>
+<tr><td>8 卡 64MiB AR NVLink</td><td>P=8, S=64 MiB, AR, h100</td><td>112 MiB</td><td>282.0 µs</td><td>357.0 µs</td><td><b>ring</b></td></tr>
+<tr><td>8 卡 1MiB 小消息</td><td>P=8, S=1 MiB, AR, h100</td><td>1.75 MiB</td><td>25.08 µs</td><td>14.44 µs</td><td><b>tree</b>（1.74×）</td></tr>
+<tr><td>TP=8 hidden 8192</td><td>P=8, S=64 MiB（=4096×8192×2 B）, AR</td><td>112 MiB</td><td>282.0 µs</td><td>357.0 µs</td><td><b>ring</b>；每层 ×4 = 1.128 ms</td></tr>
+<tr><td>跨机 PCIe 对照</td><td>P=8, S=64 MiB, AR, pcie4</td><td>112 MiB</td><td>3.691 ms</td><td>4.902 ms</td><td><b>ring</b>；比 NVLink 慢 13.1×</td></tr>
+<tr><td>64 卡大 P 延迟暴露</td><td>P=64, S=1 MiB, AR, h100</td><td>1.969 MiB</td><td>193.6 µs</td><td>24.12 µs</td><td><b>tree</b>（8.03×）；ring 延迟占 97.6%</td></tr>
+<tr><td>MoE All-to-All</td><td>P=8, S=128 MiB, A2A, h100</td><td>112 MiB</td><td>271.5 µs</td><td>（无树，退化）</td><td><b>ring</b>；dispatch+combine ×2 = 543 µs</td></tr>
+</table>
+
+<p class="cap"><b>口径</b>：表中 \(T\) 是 α-β 模型总时间（\(\alpha=1.5\,\mu s\)、\(\eta=0.75\)），不是纯带宽项。「跨机 PCIe 对照」的 13.1× 是<b>含延迟项</b>的总时间比（3.691 ms / 0.282 ms）；纯带宽项之比是 14.06×（§8.1）。「MoE」预置的 S=128 MiB 来自 4096 token × top-2 × hidden 8192 × 2 B（§12.4）。全部数字由下方 JS 与 python3 双向复核。</p>
+
+<h2 id="eng">12. 工程侧栏</h2>
+
+<div class="eng">
+
+<h3>12.1 先读仓库的 companion 页，本章不重复它</h3>
+
+<p>本仓库已有 <a href="../misc/collective-communication.html">集合通信零基础指南</a>（约 2100 行），覆盖八原语的<b>完整下界推导</b>、递归折半/加倍、双二叉树、2D torus、one-shot / two-shot、分层跨机网络与多个交互计算器。<b>本章定位是 API / 编程模型层</b>：怎么从 CUDA 里调用、语义与死锁规则、口径陷阱、ring/tree 选型；通信量只给<b>验证过的摘要</b>（表 19-1）。要推导过程去它的 §3.2，要跨机分层账去它的 §6。两页的 \(W\) 与步数<b>逐项一致</b>，也都与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c19_collective()</code> 一致。</p>
+
+<h3>12.2 NCCL 的环境变量与调优</h3>
+
+<table>
+<tr><th>变量</th><th>作用</th><th>典型取值</th><th>什么时候动它</th></tr>
+<tr><td><code>NCCL_ALGO</code></td><td>强制算法</td><td><code>Ring</code> / <code>Tree</code> / <code>CollNet</code> / <code>NVLS</code></td><td>做 A/B 对照、或怀疑自动选择选错时。<b>生产环境一般让它自动选</b></td></tr>
+<tr><td><code>NCCL_PROTO</code></td><td>强制传输协议</td><td><code>LL</code> / <code>LL128</code> / <code>Simple</code></td><td>小消息延迟异常、或 NVLink 上带宽打不满时</td></tr>
+<tr><td><code>NCCL_P2P_LEVEL</code></td><td>允许 P2P 的拓扑距离上限</td><td><code>LOC</code> / <code>NVL</code> / <code>PIX</code> / <code>PXB</code> / <code>PHB</code> / <code>SYS</code></td><td>跨 PCIe switch / 跨 NUMA 时决定是否走 P2P 还是经 host 中转</td></tr>
+<tr><td><code>NCCL_IB_HCA</code></td><td>指定用哪些 IB 网卡</td><td>如 <code>mlx5_0,mlx5_1</code></td><td>多网卡机器上避免选到管理网口或慢口</td></tr>
+<tr><td><code>NCCL_DEBUG</code></td><td>日志级别</td><td><code>INFO</code> / <code>WARN</code> / <code>TRACE</code></td><td><b>排查挂死第一步</b>：看每个 rank 停在哪次调用、选了哪条拓扑</td></tr>
+<tr><td><code>NCCL_SOCKET_IFNAME</code></td><td>bootstrap / 带外通信走哪个网口</td><td>如 <code>eth0</code></td><td>多网口机器上 <code>ncclCommInitRank</code> 卡住时</td></tr>
+</table>
+
+<p><b>三种协议的带宽利用率</b>可以从它们的包布局直接算出来。LL（low latency）每 8 字节里 4 字节是数据、4 字节是 flag；LL128 每 128 字节里 120 字节是数据、8 字节是 flag：</p>
+
+<div class="formula">
+\[ \eta_{\text{LL}} = \frac{4}{8} = 50\%,\qquad \eta_{\text{LL128}} = \frac{120}{128} = 93.75\%,\qquad \eta_{\text{Simple}} \approx 100\% \]
+</div>
+
+<p>LL / LL128 用「数据与 flag 交织」代替显式的内存屏障与同步，所以<b>延迟低</b>；代价是带宽被 flag 吃掉一块。Simple 协议不浪费字节，但需要更重的同步，<b>延迟高</b>。这就是「小消息用 LL/LL128、大消息用 Simple」的由来。</p>
+
+<div class="infer">LL128 的 93.75% 是<b>从 120/128 这个包布局算出来的算术结果</b>，不是实测链路利用率；真实利用率还要扣掉 NVLink 协议头、对齐、以及 kernel 启动开销。LL128 依赖「128 字节写入的原子可见性」，因此<b>只在能提供该保证的链路上启用</b>（典型是 NVLink；PCIe 上通常退回 LL 或 Simple）——这条适用性判断是本文基于 NCCL 文档描述的理解，具体启用条件随版本与平台而变，请以 <code>NCCL_DEBUG=INFO</code> 打印的实际选择为准。<b>调优建议：先不要动任何变量</b>，用 <code>NCCL_DEBUG=INFO</code> 看清库选了什么，再用 <code>NCCL_ALGO</code> / <code>NCCL_PROTO</code> 做单变量 A/B；同时改两个变量得到的结论不可归因。</div>
+
+<h3>12.3 Megatron-LM / DeepSpeed 的三维并行</h3>
+
+<p>真实大模型训练是 <b>TP × PP × DP</b> 的三维切分（MoE 再加一维 EP）。总卡数 \(= \text{TP}\times\text{PP}\times\text{DP}\)。每一维用不同原语、落在不同路径上：</p>
+
+<table>
+<tr><th>维度</th><th>切什么</th><th>通信原语</th><th>通信频率</th><th>能否重叠</th><th>典型范围</th></tr>
+<tr><td><b>TP</b></td><td>算子内权重矩阵</td><td>All-Reduce（或 RS+AG 的 sequence parallel）</td><td>每层 4 次</td><td><b>否</b>（关键路径）</td><td>机内 NVLink，≤8</td></tr>
+<tr><td><b>PP</b></td><td>连续的层</td><td>Send / Recv（点对点激活）</td><td>每 micro-batch 每级边界 1 次</td><td>靠 1F1B 流水填气泡</td><td>跨机，几 ～ 几十</td></tr>
+<tr><td><b>DP</b></td><td>batch</td><td>梯度 All-Reduce / ZeRO 的 RS+AG</td><td>每 step 1 次（分桶后多次）</td><td><b>是</b>（与反向重叠）</td><td>跨机，几十 ～ 几千</td></tr>
+<tr><td><b>EP</b></td><td>MoE 专家</td><td>All-to-All ×2（dispatch + combine）</td><td>每个 MoE 层 2 次</td><td>难（长度依赖路由）</td><td>机内优先，可跨机</td></tr>
+</table>
+
+<p>排列顺序有讲究：<b>TP 放最内层</b>（同一 NVSwitch 域内的 8 张卡），<b>PP 放中间</b>（相邻级尽量落在同一机架 / 同一 IB 子网），<b>DP 放最外层</b>（它的通信最能被重叠，也最能容忍慢链路）。这个顺序不是审美，是 §10.3 那张表的直接推论：把通信最密集、最藏不住的维度放在带宽最高的域里。详见 <a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE 部署指南</a>、<a href="../hub/training.html">训练主题</a>，以及第 18 章 <a href="pmpp-c18-deep-learning.html">Deep learning</a> 的负载结构分析。</p>
+
+<h3>12.4 MoE 的 All-to-All：为什么它比 All-Reduce 更难重叠</h3>
+
+<p>一个 MoE 层要两次 All-to-All：<b>dispatch</b>（把 token 按路由送到持有对应专家的卡）与 <b>combine</b>（把专家输出送回原卡加权求和）。字节账：设 token 数 \(T\)、top-\(k\)、hidden \(h\)、bf16，则每次的完整数组</p>
+
+<div class="formula">
+\[ S = T\cdot k\cdot h\cdot 2\,\text{B} \]
+</div>
+
+<p>取 \(T=4096\)、\(k=2\)、\(h=8192\)：\(S = 4096\times2\times8192\times2 = 134\,217\,728\) B = <b>128 MiB</b>。P=8 时 \(W = 0.875\times128 = \mathbf{112\ MiB}\)，带宽项 <b>261.0 µs</b>；dispatch + combine 两次 = <b>522.0 µs</b>（含延迟项则每次 271.5 µs、两次 543.0 µs）。注意这个 \(W\) 与 §10.2 的 TP All-Reduce <b>数值相同但来源不同</b>：一个是 \(1.75\times64\) MiB，一个是 \(0.875\times128\) MiB。</p>
+
+<p>它比 All-Reduce 难重叠，有三个结构性原因：</p>
+
+<ol>
+  <li><b>长度不规则</b>：路由结果决定每张卡收到多少 token，热门专家可能收到远超平均的量。All-Reduce 的每卡字节数是<b>编译期已知</b>的，All-to-All 是<b>运行时才知道</b>的——这直接导致 §4.2 的 host 往返问题，也导致负载不均。</li>
+  <li><b>依赖链紧</b>：dispatch 的结果是专家 GEMM 的输入，combine 的结果是下一层的输入。两次通信<b>都在关键路径上</b>，中间夹的计算量还随路由波动。</li>
+  <li><b>无树算法可选</b>：All-to-All 是纯置换，不能靠归约树减步数（表 19-1 那一格是「—」）。小消息下你连「换 tree」这条退路都没有，只能靠 device 发起省启动开销、或靠容量因子（capacity factor）截断来压量。</li>
+</ol>
+
+<p>相关接续阅读：第 14 章 <a href="pmpp-c14-filtering.html">Filtering</a>（predicate → scan → scatter 三段式正是 token compaction 的骨架）、第 22 章 <a href="pmpp-c22-cluster.html">异构集群</a>（streams 与异步重叠）、<a href="../hub/inference.html">推理主题</a>（decode 阶段的小消息 TP 通信）、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>（为什么 prefill 与 decode 的通信主导项完全不同）、<a href="../hub/hardware.html">硬件主题</a>。</p>
+
+</div>
+
+<h2 id="check">13. 自查清单</h2>
+
+<ul class="checklist">
+  <li>70B 模型 bf16 权重多少字节？为什么单张 H100 装不下？加满训练态要几张卡？<span class="ans">→ 140 GB &gt; 80 GB（1.75×），光权重就要 2 张；权重+梯度 280 GB 要 4 张；16 B/param 的完整训练态 1120 GB 要 14 张（§1.1，假设完美均分）。</span></li>
+  <li>三种编程模型的根本差别是什么？为什么 MoE dispatch 更适合第三种？<span class="ans">→ <b>谁发起通信</b>：P2P 与 NCCL 是 host 发起，NVSHMEM 是 device 发起。MoE 路由目标在 GPU 上才算出来，host 发起要付一次 D2H 往返 + 同步 + host 循环（§2、§4.2）。</span></li>
+  <li>写出 P=8 时 All-Reduce 与 All-Gather 的每卡线上量系数与 ring 步数。<span class="ans">→ AR：\(2\times7/8=1.75\)，14 步；AG：\(7/8=0.875\)，7 步。AR = RS + AG，系数正好两倍（表 19-1、§6.1）。</span></li>
+  <li>公式里的 \(S\) 对 All-Gather 和 All-Reduce 指同一个缓冲区吗？<span class="ans">→ 都是「完整数组字节数」，但 AR 的完整数组 = 每卡输入，AG 的完整数组 = <b>输出总长</b>，每卡输入只有 \(S/P\)；API 上表现为 <code>sendcount</code> 是分片大小（§3.2、§5.1）。</span></li>
+  <li><code>ncclAllReduce</code> 返回成功后能立刻读 recv 吗？两个 rank 调用顺序相反会怎样？<span class="ans">→ 不能，只是入队，须 <code>cudaStreamSynchronize</code> 或把消费 kernel 排在同一 stream；顺序相反会<b>死锁且通常不报错</b>，集合操作按调用序号匹配（§3.2）。</span></li>
+  <li>8 卡 S=64 MiB 的 All-Reduce，H100 NVLink 与 PCIe Gen4 各要多久（纯带宽项）？差几倍？<span class="ans">→ W=112 MiB=117440512 B；450 GB/s → <b>261.0 µs</b>；32 GB/s → <b>3.670 ms</b>；差 <b>14.06 倍</b>（§8.1）。</span></li>
+  <li>ring 与 tree 各自的强项？为什么大消息选 ring、小消息选 tree？<span class="ans">→ 两者 \(W\) 几乎相同，差别全在步数：ring \(2(P-1)\) 线性、tree \(2\lceil\log_2 P\rceil\) 对数。大消息带宽项主导 → ring；小消息延迟项主导 → tree（§7）。</span></li>
+  <li>\(S^\ast_{\text{self}}=P\alpha B\) 与 ring/tree 的 crossover 是同一个阈值吗？<span class="ans">→ 不是。前者是 ring 内部延迟项=带宽项的分界（P=8 时 5.15 MiB），后者是两者总时间相等的分界（本文假设下 8.83 MiB），公式与含义都不同（§7.2）。</span></li>
+  <li>重叠之后通信「免费」了吗？TP 的 All-Reduce 为什么藏不住？<span class="ans">→ 没有，暴露 = \(\max(0, T_{\text{comm}}-T_{\text{compute}})\)，字节一个没少搬。DP 梯度通信与下一层反向无依赖；TP 通信的结果<b>就是</b>下一层输入，在关键路径上（§9）。</span></li>
+  <li>为什么 TP 通常 ≤8 而跨机用 PP/DP？给量化理由。<span class="ans">→ h=8192/seq=4096/bf16 时每层 4 次 AR：NVLink 1.044 ms（占 50% MFU 计算 5.420 ms 的 19.3%），PCIe Gen4 14.680 ms（占 271%）。跨机 TP 通信是计算的 2.7 倍（§10.3）。</span></li>
+</ul>
+
+<h2 id="ex">14. 习题</h2>
+
+<ol>
+  <li><b>口径换算。</b>nccl-tests 跑 <code>all_gather</code>，P=8，打印的 <code>size</code> 列是 512 MiB。(a) 每卡输入缓冲区多大？(b) 每卡线上量 \(W\) 多少？(c) 走 H100 NVLink（450 GB/s 单向）的纯带宽时间？(d) 如果误把 <code>size</code> 当成「每卡输入」，会算出多大的 \(W\) 与时间？偏差几倍？(e) 对应的 <code>ncclAllGather</code> 的 <code>sendcount</code>（float）该填多少？</li>
+  <li><b>ring vs tree 选型。</b>P=64、All-Reduce、S=256 KiB、H100 NVLink，取 \(\alpha=1.5\,\mu s\)、\(\eta=0.75\)。(a) 求 \(W\)。(b) 求 ring 与 tree 的步数与总时间。(c) ring 的延迟项占比多少？(d) 求本文假设下的 crossover \(S^\ast_{\text{cross}}\)。(e) 若把 \(\eta\) 改成 1.0，结论怎么变？这说明什么？</li>
+  <li><b>TP 能不能跨机。</b>沿用 §10 的形状（h=8192、seq=4096、batch=1、bf16、80 层、TP=8）。(a) 每层 4 次 All-Reduce 在 PCIe Gen4 ×16 上的纯带宽时间是多少？80 层呢？(b) 若每卡每层计算在 50% MFU 下是 5.420 ms，通信是计算的几倍？(c) 换成 PP=8（每卡 10 层，相邻级只传一份 \([\text{seq},h]\) 激活，点对点）后，每个 micro-batch 每级边界的通信量与时间是多少？(d) 据此说明为什么跨机用 PP 而不是 TP。</li>
+  <li><b>重叠与暴露。</b>某 DP 训练把梯度分成 8 个桶，每桶通信的 α-β 模型时间是 282.0 µs。(a) 若每桶对应的反向计算是 400 µs，暴露多少？(b) 若是 150 µs 呢？(c) 若把桶数从 8 改成 64（每桶字节数降到 1/8，仍用 ring、P=8、\(\alpha=1.5\,\mu s\)、S 原为 64 MiB），每桶通信时间变成多少？暴露情况如何变化？(d) 这说明了 bucket 大小的什么权衡？</li>
+  <li><b>诚实性与口径辨析。</b>本章同时出现 261.0 µs 与 282.0 µs 两个「8 卡 64 MiB All-Reduce 的时间」。(a) 各自的口径是什么？(b) 为什么两个都对？(c) §10.2 的 trap 里 273.6 µs 是怎么来的，错在哪一步？(d) 如果要把 \(\eta=0.75\) 这个数的 <code>.infer</code> 标注去掉，需要补充什么？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) All-Gather 的 <code>size</code> 是<b>输出总长</b>，所以每卡输入 = \(512/8 = \mathbf{64}\) MiB。(b) \(W = \frac{P-1}{P}S = 0.875\times512 = \mathbf{448}\) MiB \(= 469\,762\,048\) B。(c) \(469\,762\,048/450\times10^9 = 1.0439\times10^{-3}\) s = <b>1043.9 µs</b>。(d) 误把 512 MiB 当每卡输入 → 认为完整数组是 \(8\times512 = 4096\) MiB → \(W = 0.875\times4096 = \mathbf{3584}\) MiB，时间 \(3584\times2^{20}/450\times10^9 = \mathbf{8351.3}\) µs，<b>偏差正好 8 倍 = P</b>。(e) <code>sendcount</code> 是每卡输入元素数 = \(64\times2^{20}/4 = \mathbf{16\,777\,216}\)（16M 个 float）。<b>教训：先确定 \(S\) 的口径，再套公式，再换 API 参数——三步都不能跳。</b></li>
+  <li>(a) \(c = 2\times63/64 = 1.96875\)，\(S = 256\times1024 = 262\,144\) B → \(W = 516\,096\) B = <b>504 KiB</b>。(b) ring \(k = 2\times63 = \mathbf{126}\)，\(T = 126\times1.5 + 516096/450000\ \mu s = 189 + 1.147 = \mathbf{190.15}\) µs；tree \(k = 2\lceil\log_2 64\rceil = \mathbf{12}\)，\(T = 18 + 516096/(0.75\times450000) = 18 + 1.529 = \mathbf{19.53}\) µs。<b>tree 快 9.74 倍</b>。(c) \(189/190.15 = \mathbf{99.40\%}\)——几乎全是等待，一个字节都还没搬完。(d) \(S^\ast = (126-12)\times1.5\times10^{-6}\times0.75\times450\times10^9/(1.96875\times0.25) = 1.173\times10^8\) B = <b>111.8 MiB</b>。256 KiB 远小于它，所以 tree 胜。(e) \(\eta=1\) 时分母 \(c(1-\eta)=0\)，\(S^\ast\to\infty\)：tree 的带宽项与 ring 相同而步数更少，<b>tree 恒优</b>。这说明结论对 \(\eta\) 极度敏感，而 \(\eta\) 是版本/拓扑相关的未知量——<b>所以不要背阈值，要理解两项的分工</b>。</li>
+  <li>(a) 每次 \(W = 112\) MiB \(=117\,440\,512\) B，\(117440512/32\times10^9 = 3.670\) ms；每层 4 次 = <b>14.680 ms</b>；80 层 = <b>1174.4 ms = 1.174 s</b>。(b) \(14.680/5.420 = \mathbf{2.71}\) 倍。(c) PP 每级边界只传一份激活 \([\text{seq},h]\) bf16 = \(4096\times8192\times2 = 67\,108\,864\) B = 64 MiB，点对点<b>没有集合通信的倍数</b>，\(W = S = 64\) MiB → \(67108864/32\times10^9 = \mathbf{2.097}\) ms。而且它是 send/recv，步数 1，延迟项只有一个 \(\alpha\)。(d) 同样跨机走 32 GB/s：TP 每层要付 4 次 1.75 倍放大的集合通信（14.68 ms），PP 每级边界只付 1 次 1 倍的点对点（2.097 ms），<b>差 7 倍</b>；再算上 PP 只有 7 个边界而 TP 有 80 层 ×4 次，总差距是 \(1174.4\) ms vs \(7\times2.097 = 14.68\) ms，<b>80 倍</b>。所以跨机必须用 PP/DP，把 TP 关在 NVLink 域内。</li>
+  <li>(a) \(\max(0, 282.0-400) = \mathbf{0}\)，完全藏住。(b) \(\max(0, 282.0-150) = \mathbf{132.0}\) µs，暴露 46.8%。(c) 每桶 \(S = 64/8 = 8\) MiB → \(W = 1.75\times8 = 14\) MiB \(=14\,680\,064\) B，带宽项 \(14680064/450\times10^9 = 32.62\) µs，加 14 步延迟 21 µs → <b>53.62 µs</b>。若每桶计算也降到 1/8（400/8 = 50 µs），则 \(\max(0, 53.62-50) = \mathbf{3.62}\) µs 暴露——<b>原本完全藏住的通信现在藏不住了</b>。原因：延迟项 21 µs <b>不随桶变小而减少</b>，它在小桶里占比从 7.4% 涨到 39.2%。(d) bucket 太小 → 每次调用落入延迟主导区，固定的 \(k\alpha\) 摊不开；bucket 太大 → 最后一个桶没有后续计算可重叠，且首桶要等很久才开始。<b>存在最优桶大小</b>，它由 \(S^\ast_{\text{self}}=P\alpha B\)（本题 5.15 MiB）与反向计算的粒度共同决定：桶应显著大于 5 MiB，但又要留出足够多的桶来填满反向的时间。</li>
+  <li>(a) <b>261.0 µs 是纯带宽项</b> \(W/B\)，即「链路满载、忽略一切启动与同步开销」的下界；<b>282.0 µs 是 α-β 模型总时间</b> \(k\alpha + W/B = 14\times1.5 + 261.0\)。(b) 两个都对，因为它们是<b>同一个模型的不同项</b>，不是互相矛盾的测量。headline 用 261.0 µs 是为了与 <code>scripts/pmpp_checks.py</code> 的口径一致（该脚本只算 \(W/B\)）；讨论 ring/tree 选型时必须用 282.0 µs，因为延迟项正是选型的关键。(c) 273.6 µs 来自把「117.4 <b>MB</b>」误当成「117.4 <b>MiB</b>」：\(117.4\times2^{20} = 123\,102\,003\) B，除以 \(450\times10^9\) 得 273.56 µs。错在<b>单位换算那一步</b>——\(S=67\,108\,864\) B 本来就是 64 MiB，\(W=117\,440\,512\) B 本来就是 112 MiB，不需要再乘 \(2^{20}\)。偏高 4.82%。(d) 需要：① 一个<b>具体 NCCL 版本 + 具体拓扑 + 具体协议</b>下的可复现测量或官方公布数据；② 说明测量口径（是 busBw 还是 algbw、单向还是双向、含不含延迟项）；③ 说明该 \(\eta\) 是否随消息大小变化。<b>在拿到这些之前，\(\eta=0.75\) 只能是标注过的模型假设</b>——这是全系列统一的诚实性纪律（第 0 篇 §6）。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 19 章 Multi-GPU API</b>（第 5 版新增章；<b>仅有出版社章节标题与要点说明，原书正文未获取</b>；本章内容为原创中文教学，小节划分与展开均为本系列自拟，引用只到章级）。</li>
+  <li>NVIDIA. <i>NCCL Documentation</i> 与源码 — communicator 初始化、八原语签名、group 语义、<code>NCCL_ALGO</code> / <code>NCCL_PROTO</code> / <code>NCCL_P2P_LEVEL</code> / <code>NCCL_IB_HCA</code>。<a href="https://github.com/NVIDIA/nccl">github.com/NVIDIA/nccl</a>、<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/">NCCL User Guide</a>。</li>
+  <li>NVIDIA. <i>NVSHMEM Documentation</i> — 对称堆、PE、<code>nvshmem_malloc</code> / <code>putmem</code> / <code>quiet</code> / <code>barrier_all</code>、host 与 device 端发起。<a href="https://docs.nvidia.com/nvshmem/api/index.html">docs.nvidia.com/nvshmem/api</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Peer-to-Peer Memory Access 与 Streams / Events 的 stream-ordered 语义。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>Patarasuk, P. &amp; Yuan, X. <i>Bandwidth Optimal All-reduce Algorithms for Clusters of Workstations</i>. JPDC, 2009 — ring all-reduce 每卡 \(2\frac{P-1}{P}S\) 带宽下界的证明出处。</li>
+  <li>Shoeybi, M. et al. <i>Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</i>. <a href="https://arxiv.org/abs/1909.08053">arXiv:1909.08053</a> — 列切 + 行切配对、每层前向 2 次 / 反向 2 次 All-Reduce。</li>
+  <li>NVIDIA. <i>nccl-tests</i> — <code>size</code> 列口径、algbw 与 busBw 的定义与系数。<a href="https://github.com/NVIDIA/nccl-tests">github.com/NVIDIA/nccl-tests</a>。</li>
+  <li>本仓库 <a href="../misc/collective-communication.html">集合通信零基础指南</a> — 完整下界推导、递归折半/加倍、双二叉树、分层跨机网络。<b>本章表 19-1 与其 §3.3 速查表逐项一致</b>；§8.2 引用的 282 µs / busBw 416.5 GB/s 出自其 §3.4（该页引用的测量值，非本机实测）。</li>
+  <li>本仓库接续阅读：<a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE 部署指南</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../hub/training.html">训练</a>、<a href="../hub/inference.html">推理</a>、<a href="../hub/hardware.html">硬件</a>、<a href="../hub/gpu.html">GPU 主题</a>。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html">第 0 篇</a>（<a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a> 是本章全部硬件数字的单一事实来源）、<a href="pmpp-c10-reduction.html">第 10 章归约</a>、<a href="pmpp-c18-deep-learning.html">第 18 章深度学习</a>、<a href="pmpp-c22-cluster.html">第 22 章异构集群</a>。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c19_collective()</code> — 系数表、112 MiB 与 261.0 µs 的独立复核来源。其余算术（显存账、6ND、P=4 手算、TP/MoE 账、crossover、习题）均由作者用 python3 + numpy 2.0.2 在本机实跑复核，输出贴在对应片段下方。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c20-electrostatic.html">第 20 章 Electrostatic potential map</a>——回到单卡深水区：\(O(N\cdot M)\) 的长程力负载怎么 tiling，原子网格怎么复用，以及为什么它的算术强度结构与本章的通信账恰好相反（一个拼命减少搬运，一个拼命减少计算）。本章的口径会在第 22 章 <a href="pmpp-c22-cluster.html">异构集群</a> 里继续用到：那里把 streams + 事件的多卡异步重叠做成可步进的 demo。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 19 章（第 5 版新增章，主题依据出版社章节标题与要点说明；原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var MiB = 1048576;
+
+  /*MODEL-BEGIN*/
+  var C19 = {
+    coef: function (p, P) {
+      if (p === 'allreduce') return 2 * (P - 1) / P;
+      if (p === 'gather') return 1 / P;
+      if (p === 'broadcast' || p === 'reduce') return 1;
+      return (P - 1) / P;
+    },
+    kring: function (p, P) { return p === 'allreduce' ? 2 * (P - 1) : P - 1; },
+    ktree: function (p, P) {
+      var h = 0, v = 1;
+      while (v < P) { v *= 2; h++; }
+      return p === 'allreduce' ? 2 * h : h;
+    },
+    bw: function (link) {
+      if (link === 'h100') return 450e9;
+      if (link === 'a100') return 300e9;
+      if (link === 'pcie5') return 64e9;
+      return 32e9;
+    },
+    model: function (P, S, p, algo, link, alpha, eta) {
+      var c = this.coef(p, P), W = c * S, B = this.bw(link);
+      var noTree = (p === 'alltoall');
+      var kr = this.kring(p, P);
+      var kt = noTree ? kr : this.ktree(p, P);
+      var k = (algo === 'ring') ? kr : kt;
+      var Beff = (algo === 'ring' || noTree) ? B : eta * B;
+      var Tbw = W / Beff, Tlat = k * alpha;
+      var dk = kr - kt, Sx;
+      if (noTree || dk <= 0) Sx = 0;
+      else if (eta >= 1) Sx = Infinity;
+      else Sx = dk * alpha * eta * B / (c * (1 - eta));
+      return {
+        coef: c, W: W, B: B, Beff: Beff, k: k, kr: kr, kt: kt,
+        T: Tlat + Tbw, Tbw: Tbw, Tlat: Tlat, Sx: Sx, noTree: noTree,
+        Tring: kr * alpha + W / B,
+        Ttree: kt * alpha + W / (noTree ? B : eta * B)
+      };
+    }
+  };
+  /*MODEL-END*/
+
+  var NAMES = {
+    allreduce: 'All-Reduce', reducescatter: 'Reduce-Scatter', allgather: 'All-Gather',
+    alltoall: 'All-to-All', broadcast: 'Broadcast', reduce: 'Reduce',
+    scatter: 'Scatter', gather: 'Gather'
+  };
+  var LINKS = {
+    h100: 'NVLink H100（450 GB/s 单向）', a100: 'NVLink A100（300 GB/s 单向）',
+    pcie5: 'PCIe Gen5（64 GB/s 单向）', pcie4: 'PCIe Gen4（32 GB/s 单向）'
+  };
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function num(id, d) {
+    var e = g(id); if (!e) return d;
+    var v = parseFloat(e.value);
+    return isFinite(v) ? v : d;
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function bytes(x) {
+    if (!isFinite(x)) return '∞';
+    if (x >= 1073741824) return (x / 1073741824).toFixed(2) + ' GiB';
+    if (x >= MiB) return (x / MiB).toFixed(2) + ' MiB';
+    if (x >= 1024) return (x / 1024).toFixed(2) + ' KiB';
+    return x.toFixed(0) + ' B';
+  }
+  function secs(t) {
+    if (!isFinite(t)) return '∞';
+    if (t >= 1) return t.toFixed(3) + ' s';
+    if (t >= 1e-3) return (t * 1e3).toFixed(3) + ' ms';
+    return (t * 1e6).toFixed(2) + ' µs';
+  }
+
+  function params() {
+    var P = Math.round(num('c19s-p', 8));
+    if (P < 2) P = 2; if (P > 64) P = 64;
+    var dsize = num('c19s-dtype', 2);
+    var elems = num('c19s-elems', 0);
+    var S;
+    if (elems > 0) S = elems * 1e6 * dsize;
+    else {
+      var mib = num('c19s-mib', 64);
+      if (mib < 0.001) mib = 0.001; if (mib > 16384) mib = 16384;
+      S = mib * MiB;
+    }
+    var alpha = num('c19s-alpha', 1.5) * 1e-6;
+    if (alpha < 1e-7) alpha = 1e-7;
+    var eta = num('c19s-eta', 0.75);
+    if (eta < 0.1) eta = 0.1; if (eta > 1) eta = 1;
+    return {
+      P: P, S: S, dsize: dsize, elems: elems, alpha: alpha, eta: eta,
+      prim: g('c19s-prim').value, algo: g('c19s-algo').value, link: g('c19s-link').value
+    };
+  }
+
+  // 图 19-4 坐标映射：x = log10(S) 3..10 -> 90..830 ; y = log10(T) -7..1 -> 300..60
+  function X(S) { return 90 + (Math.log(S) / Math.LN10 - 3) * (740 / 7); }
+  function Y(T) {
+    var y = 300 - (Math.log(T) / Math.LN10 + 7) * (240 / 8);
+    if (y < 60) y = 60; if (y > 300) y = 300;
+    return y;
+  }
+
+  function curve(P, p, algo, link, alpha, eta) {
+    var pts = [], i, S, m;
+    for (i = 0; i <= 24; i++) {
+      S = Math.pow(10, 3 + 7 * i / 24);
+      m = C19.model(P, S, p, algo, link, alpha, eta);
+      pts.push(X(S).toFixed(1) + ',' + Y(m.T).toFixed(1));
+    }
+    return pts.join(' ');
+  }
+
+  function render() {
+    var q = params();
+    var m = C19.model(q.P, q.S, q.prim, q.algo, q.link, q.alpha, q.eta);
+    var mr = C19.model(q.P, q.S, q.prim, 'ring', q.link, q.alpha, q.eta);
+    var mt = C19.model(q.P, q.S, q.prim, 'tree', q.link, q.alpha, q.eta);
+    var ringWins = mr.T <= mt.T;
+    var winner = m.noTree ? 'ring（无树算法）' : (ringWins ? 'ring' : 'tree');
+
+    var html = '';
+    html += card('每卡线上量 W', bytes(m.W), Math.round(m.W).toLocaleString('en-US') + ' B（最忙那张卡）');
+    html += card('系数 c = W/S', m.coef.toFixed(4), NAMES[q.prim] + ' · P=' + q.P, 'okv');
+    html += card('步数 k（' + q.algo + '）', String(m.k), 'ring ' + m.kr + ' 步 / tree ' + m.kt + ' 步');
+    html += card('单向有效带宽', (m.Beff / 1e9).toFixed(1) + ' GB/s',
+      q.algo === 'ring' ? LINKS[q.link] : LINKS[q.link] + ' × η=' + q.eta.toFixed(2));
+    html += card('带宽项 W/B', secs(m.Tbw), '链路满载下界，不含延迟');
+    html += card('α-β 总时间 T', secs(m.T), 'k·α = ' + secs(m.Tlat) + ' + W/B', ringWins ? 'okv' : 'warnv');
+    html += card('延迟项占比', (m.Tlat / m.T * 100).toFixed(1) + '%',
+      m.Tlat / m.T > 0.5 ? '延迟主导：该减步数' : '带宽主导：该压线上量',
+      m.Tlat / m.T > 0.5 ? 'warnv' : '');
+    html += card('ring vs tree', winner,
+      'ring ' + secs(mr.T) + ' / tree ' + secs(mt.T), ringWins ? 'okv' : 'warnv');
+    html += card('crossover S*', m.Sx === 0 ? '0（ring 恒优）' : (isFinite(m.Sx) ? bytes(m.Sx) : '∞（tree 恒优）'),
+      '小于它选 tree，大于它选 ring');
+    html += card('等价元素数', (q.S / q.dsize / 1e6).toFixed(3) + ' M',
+      'S / ' + q.dsize + ' B（' + (q.dsize === 4 ? 'fp32' : (q.dsize === 2 ? 'bf16/fp16' : 'fp8/int8')) + '）');
+    g('c19dm-out').innerHTML = html;
+
+    var note = 'S = ' + bytes(q.S) + '（完整数组口径，nccl-tests 的 size 列）。';
+    if (q.elems > 0) note += ' 由元素数 ' + q.elems + ' M × ' + q.dsize + ' B 换算而来，MiB 输入被忽略。';
+    if (q.prim === 'allgather' || q.prim === 'gather') note += ' 注意：本原语的 S 是输出总长，每卡输入只有 ' + bytes(q.S / q.P) + '。';
+    if (q.prim === 'reducescatter') note += ' 每卡输出只有 ' + bytes(q.S / q.P) + '。';
+    if (m.noTree) note += ' All-to-All 是纯置换，无通用树算法：tree 选项已退化为 ring/P2P 模型。';
+    if (q.prim === 'broadcast' || q.prim === 'reduce' || q.prim === 'scatter' || q.prim === 'gather') note += ' 该原语受 root 出入口限制，W 取最忙那张卡。';
+    note += ' α=' + (q.alpha * 1e6).toFixed(2) + ' µs、η=' + q.eta.toFixed(2) + ' 均为模型假设（见上方推断框），非实测。';
+    txt('c19dm-note', note);
+
+    set('c19dm-ring', 'points', curve(q.P, q.prim, 'ring', q.link, q.alpha, q.eta));
+    set('c19dm-tree', 'points', curve(q.P, q.prim, 'tree', q.link, q.alpha, q.eta));
+
+    var cx = X(q.S), cy = Y(m.T);
+    if (cx < 90) cx = 90; if (cx > 830) cx = 830;
+    set('c19dm-dot', 'cx', cx.toFixed(1));
+    set('c19dm-dot', 'cy', cy.toFixed(1));
+    var label = 'S=' + bytes(q.S) + ' · ' + q.algo + ' ' + secs(m.T);
+    txt('c19dm-dottxt', label);
+    if (cx > 560) { set('c19dm-dottxt', 'text-anchor', 'end'); set('c19dm-dottxt', 'x', (cx - 10).toFixed(1)); }
+    else { set('c19dm-dottxt', 'text-anchor', 'start'); set('c19dm-dottxt', 'x', (cx + 10).toFixed(1)); }
+    set('c19dm-dottxt', 'y', Math.max(cy - 9, 72).toFixed(1));
+
+    var sx = m.Sx;
+    if (!isFinite(sx)) {
+      set('c19dm-xline', 'x1', '830'); set('c19dm-xline', 'x2', '830');
+      txt('c19dm-xtxt', 'S* = ∞：tree 恒优');
+      set('c19dm-xtxt', 'text-anchor', 'end'); set('c19dm-xtxt', 'x', '824');
+    } else if (sx <= 0) {
+      set('c19dm-xline', 'x1', '90'); set('c19dm-xline', 'x2', '90');
+      txt('c19dm-xtxt', 'S* = 0：ring 恒优');
+      set('c19dm-xtxt', 'text-anchor', 'start'); set('c19dm-xtxt', 'x', '96');
+    } else {
+      var xx = X(sx);
+      if (xx < 90) xx = 90; if (xx > 830) xx = 830;
+      set('c19dm-xline', 'x1', xx.toFixed(1)); set('c19dm-xline', 'x2', xx.toFixed(1));
+      txt('c19dm-xtxt', 'S* ≈ ' + bytes(sx));
+      if (xx > 620) { set('c19dm-xtxt', 'text-anchor', 'end'); set('c19dm-xtxt', 'x', (xx - 6).toFixed(1)); }
+      else { set('c19dm-xtxt', 'text-anchor', 'start'); set('c19dm-xtxt', 'x', (xx + 6).toFixed(1)); }
+    }
+    set('c19dm-xtxt', 'y', '76');
+
+    txt('c19dm-curve', 'P=' + q.P + ' · ' + NAMES[q.prim] + ' · ' + LINKS[q.link]);
+    txt('c19dm-win', '当前：' + winner + ' 更优');
+    set('c19dm-win', 'fill', ringWins ? '#1f7a49' : '#b3261e');
+  }
+
+  var PRE = {
+    ar64:  { p: 8,  mib: 64,  prim: 'allreduce',     algo: 'ring', link: 'h100',  elems: 0 },
+    small: { p: 8,  mib: 1,   prim: 'allreduce',     algo: 'tree', link: 'h100',  elems: 0 },
+    tp:    { p: 8,  mib: 64,  prim: 'allreduce',     algo: 'ring', link: 'h100',  elems: 0 },
+    pcie:  { p: 8,  mib: 64,  prim: 'allreduce',     algo: 'ring', link: 'pcie4', elems: 0 },
+    bigp:  { p: 64, mib: 1,   prim: 'allreduce',     algo: 'ring', link: 'h100',  elems: 0 },
+    moe:   { p: 8,  mib: 128, prim: 'alltoall',      algo: 'ring', link: 'h100',  elems: 0 }
+  };
+
+  var ids = ['c19s-p', 'c19s-mib', 'c19s-elems', 'c19s-alpha', 'c19s-eta'];
+  for (var i = 0; i < ids.length; i++) {
+    g(ids[i]).addEventListener('input', render);
+    g(ids[i]).addEventListener('change', render);
+  }
+  var sels = ['c19s-prim', 'c19s-algo', 'c19s-link', 'c19s-dtype'];
+  for (var j = 0; j < sels.length; j++) g(sels[j]).addEventListener('change', render);
+
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (!v) return;
+      g('c19s-p').value = v.p;
+      g('c19s-mib').value = v.mib;
+      g('c19s-elems').value = v.elems;
+      g('c19s-prim').value = v.prim;
+      g('c19s-algo').value = v.algo;
+      g('c19s-link').value = v.link;
+      g('c19s-alpha').value = 1.5;
+      g('c19s-eta').value = 0.75;
+      render();
+    });
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

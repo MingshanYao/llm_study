@@ -1,0 +1,1620 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 15 章：Sparse matrix computation——CSR/ELL/COO 怎么取舍，负载不均怎么处理</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 15 章：Sparse matrix computation——CSR/ELL/COO 怎么取舍，负载不均怎么处理</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c14-filtering.html">← 14 过滤</a>
+  <a class="here">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a class="here">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 15 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 15 章 Sparse matrix computation</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表；<a href="pmpp-c06-performance.html">第 6 章</a>的合并访存与 warp 分歧；<a href="pmpp-c10-reduction.html">第 10 章</a>归约、<a href="pmpp-c11-scan.html">第 11 章</a> scan、<a href="pmpp-c13-sorting.html">第 13 章</a>排序、<a href="pmpp-c14-filtering.html">第 14 章</a>过滤（COO 常常就是过滤的输出）。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>从「规整负载」跨进「不规则负载」的第一章。中心张力一句话：<b>稀疏格式把存储从 O(n²) 降到 O(nnz)，代价是索引开销、间接访存与负载不均</b>。格式选择与并行分解是同一枚硬币的两面；第 17 章图遍历会把这里的倾斜问题放大成前沿问题。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 算清「为什么稀疏」的存储账：n=10⁶ 的稠密 fp32 矩阵是 4 TB，而 nnz=10⁷ 的 CSR 只要约 84 MB；② 用一个 4×4 小矩阵手算 COO/CSR/CSC/ELL 四种格式的全部数组，并用 numpy 验证四种 SpMV 结果一致；③ 掌握 SpMV 的三种并行分解（thread-per-row / warp-per-row / thread-per-nnz），能把行长度倾斜导致的 warp 空转算成百分比——幂律 8 行例子里 thread-per-row 效率只有 6.25%；④ 理解格式正则化（ELL+COO、SELL-C-σ、CSR5）与硬件约束的 2:4 结构化稀疏为什么能拿到通用稀疏拿不到的 2 倍算力；⑤ 交互 demo：拖行长度分布与格式，实时看存储、压缩比、填充浪费、warp 效率与 roofline 账。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">为什么稀疏：O(n²) 的存储悬崖</a></li>
+  <li><a href="#formats">四种格式：定义、手算与数值验证</a></li>
+  <li><a href="#storage">存储量账与盈亏平衡密度</a></li>
+  <li><a href="#decomp">SpMV 的三种并行分解（本章核心）</a></li>
+  <li><a href="#skew">倾斜的定量账：6.25% 是怎么来的</a></li>
+  <li><a href="#memory">访存合并度：连续的索引与间接的 x</a></li>
+  <li><a href="#regular">格式正则化与混合：ELL+COO、CSR5、SELL-C-σ</a></li>
+  <li><a href="#s24">2:4 结构化稀疏：硬件约束换来的 2 倍算力</a></li>
+  <li><a href="#demo">交互 demo：格式 × 分解 → 存储与 warp 负载</a></li>
+  <li><a href="#eng">工程侧栏：cuSPARSE、稀疏注意力、剪枝与 GNN</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="why">1. 为什么稀疏：O(n²) 的存储悬崖</h2>
+
+<p>先算一笔让人清醒的账。一个 \(n \times n\) 的稠密矩阵，fp32 存储要 \(4n^2\) 字节。取 \(n = 10^6\)（一百万维的线性系统，图拉普拉斯、有限元、推荐系统里都是寻常规模）：</p>
+
+<div class="formula">
+\[ 4n^2 = 4 \times (10^6)^2 = 4 \times 10^{12}\ \text{B} = 4\ \text{TB} \]
+</div>
+
+<p>而这类矩阵的真实非零元往往只有 \(nnz = 10^7\) 个（密度 \(10^{-5}\)，即 0.001%）——每行平均 10 个非零。只存非零元及其坐标，CSR 格式约 <b>84 MB</b>（§3 逐项算）。<b>47619 倍</b>的差距不是优化，是「装得下」与「装不下」的区别：4 TB 放不进任何单卡显存（表 0-1 里最大的也只有 80 GB），84 MB 连 L2 的一半都不到。</p>
+
+<p>稀疏性从哪来？凡是「每个实体只与少数其他实体交互」的问题，矩阵天然稀疏：</p>
+
+<table>
+<tr><th>负载</th><th>矩阵含义</th><th>为什么稀疏</th></tr>
+<tr><td>图 / GNN</td><td>邻接矩阵 × 特征</td><td>每个节点只连少数邻居；社交图是幂律度分布</td></tr>
+<tr><td>有限元 / 偏微分方程</td><td>刚度矩阵</td><td>网格节点只与几何邻居耦合（带状稀疏）</td></tr>
+<tr><td>推荐系统</td><td>用户 × 物品评分</td><td>一个用户只评过极少数物品</td></tr>
+<tr><td>注意力掩码</td><td>token × token</td><td>局部窗口 / 块选择掩码（§10 稀疏注意力）</td></tr>
+<tr><td>剪枝后的权重</td><td>层权重</td><td>训练后把小权重置零（§8 的 2:4 是它的硬件友好版）</td></tr>
+</table>
+
+<p>但天下没有免费的午餐。稀疏格式省下的每一个零元素，都用三样东西去换：</p>
+
+<ol>
+  <li><b>索引开销</b>：每个非零元要额外存列号（int32 又是 4 B），CSR 里索引字节甚至超过数值字节（§3 算出 52.4%）。</li>
+  <li><b>不规则访存</b>：计算 \(y_r = \sum_j A_{rj} x_j\) 时，<code>x[col_idx[j]]</code> 是间接 gather，地址由数据决定，硬件预取与合并访存都失效（§6）。</li>
+  <li><b>负载不均</b>：行长度可以差几个数量级。按行分线程时，一条 warp 的完成时间被最长行决定，其余线程干等（§4、§5）。</li>
+</ol>
+
+<div class="keypoint"><b>本章中心张力：</b>稀疏格式把存储与计算量从 O(n²) 降到 O(nnz)，但把「规整」换成了「不规则」。本章所有技术——格式选择、并行分解、正则化、2:4 约束——都是在<b>把不规则重新变规整</b>，能变回多少，就能拿回多少性能。</div>
+
+<div class="trap">本页所有 MB/GB/TB 一律是<b>十进制</b>（10⁶/10⁹/10¹² B，厂商口径，见第 0 篇单位约定）。「4 TB」是 4×10¹² B，不是 4×2⁴⁰ B；后者约 4.4 TB，混用会在盈亏平衡点上差出 10%。硬件片上容量（L2、smem）则沿用表 0-1 的 KB=1024 B 口径，两处不混。</div>
+
+<h2 id="formats">2. 四种格式：定义、手算与数值验证</h2>
+
+<p>贯穿本章的手算例子（小整数，纸上可算）：</p>
+
+<div class="formula">
+\[ A = \begin{bmatrix} 1&0&2&0\\ 0&3&0&0\\ 4&0&5&6\\ 0&0&0&7 \end{bmatrix},\qquad x = \begin{bmatrix}1\\2\\3\\4\end{bmatrix},\qquad nnz = 7 \]
+</div>
+
+<p>非零元的值恰好是 1..7，按行优先扫描的顺序就是它们的 natural order。手算目标 \(y = Ax\)：第 0 行 \(1\cdot1 + 2\cdot3 = 7\)；第 1 行 \(3\cdot2 = 6\)；第 2 行 \(4\cdot1 + 5\cdot3 + 6\cdot4 = 43\)；第 3 行 \(7\cdot4 = 28\)。即 \(y = [7, 6, 43, 28]\)。下面逐格式列出数组，并验证每种格式算出的都是同一个 y。</p>
+
+<h3>2.1 COO：坐标列表，构造期的通用语</h3>
+
+<p>三个等长数组，第 k 个非零元就是三元组 <code>(row[k], col[k], val[k])</code>：</p>
+
+<table>
+<tr><th>数组</th><th>内容（nnz=7）</th></tr>
+<tr><td><code>row[7]</code></td><td>[0, 0, 1, 2, 2, 2, 3]</td></tr>
+<tr><td><code>col[7]</code></td><td>[0, 2, 1, 0, 2, 3, 3]</td></tr>
+<tr><td><code>val[7]</code></td><td>[1, 2, 3, 4, 5, 6, 7]</td></tr>
+</table>
+
+<p>COO 的存在理由：<b>它是唯一允许乱序、允许重复坐标的格式</b>。重复坐标按求和语义处理（同一个 (r,c) 出现两次就把两个 val 相加）——这正是有限元组装与 <a href="pmpp-c14-filtering.html">第 14 章</a>过滤输出的天然形态：每个线程随手 append 自己的非零元，不需要任何全局协调。代价是 SpMV 时要按 row 做 scatter/原子加（§4 分解③），且每个非零元要存两份坐标（12 B/nnz，最贵）。</p>
+
+<h3>2.2 CSR：行压缩，SpMV 的标准格式</h3>
+
+<p>把 COO 按行排序后，行坐标就不必逐元素存了——只存每行的起点：</p>
+
+<table>
+<tr><th>数组</th><th>内容</th></tr>
+<tr><td><code>row_ptr[5]</code></td><td>[0, 2, 3, 6, 7]（长度 n+1，末位 = nnz）</td></tr>
+<tr><td><code>col_idx[7]</code></td><td>[0, 2, 1, 0, 2, 3, 3]</td></tr>
+<tr><td><code>val[7]</code></td><td>[1, 2, 3, 4, 5, 6, 7]</td></tr>
+</table>
+
+<p>第 r 行的非零元是半开区间 <code>[row_ptr[r], row_ptr[r+1])</code>。行长度 = 区间长度：[2, 1, 3, 1]。空行也合法——相邻两个指针相等即可（习题里会用到）。CSR 是 cuSPARSE 与几乎所有稀疏库的默认格式，因为「一行一段连续内存」与 thread-per-row / warp-per-row 两种分解天然对齐。</p>
+
+<h3>2.3 CSC：列压缩，Aᵀx 与列访问</h3>
+
+<p>把 COO 按<b>列</b>排序，完全对称：</p>
+
+<table>
+<tr><th>数组</th><th>内容</th></tr>
+<tr><td><code>col_ptr[5]</code></td><td>[0, 2, 3, 5, 7]</td></tr>
+<tr><td><code>row_idx[7]</code></td><td>[0, 2, 1, 0, 2, 2, 3]</td></tr>
+<tr><td><code>val[7]</code></td><td>[1, 4, 3, 2, 5, 6, 7]</td></tr>
+</table>
+
+<p>CSC 的存在理由：计算 \(A^{\mathsf T} x\) 时，CSC 就是「转置矩阵的 CSR」，不用真的转置。手算验证：\(A^{\mathsf T} x = [1{+}12,\ 6,\ 2{+}15,\ 18{+}28] = [13, 6, 17, 46]\)。另外按列访问矩阵（例如稀疏 LU 分解）时 CSC 是连续的那一侧。用 CSC 算 \(Ax\) 则变成 scatter：每列把贡献加进不同的 y[r]，需要原子操作——这是它不如 CSR 适合 SpMV 的原因。</p>
+
+<h3>2.4 ELL：补齐成矩形，用浪费换规整</h3>
+
+<p>取每行最大非零数 \(K = \max_r nnz_r = 3\)，把<b>每一行</b>都补齐到 K 个槽位，存成两个 n×K 的矩形数组（不足处 col 填 −1、val 填 0）：</p>
+
+<table>
+<tr><th>行</th><th>col[4][3]</th><th>val[4][3]</th></tr>
+<tr><td>r0</td><td>[0, 2, −1]</td><td>[1, 2, 0]</td></tr>
+<tr><td>r1</td><td>[1, −1, −1]</td><td>[3, 0, 0]</td></tr>
+<tr><td>r2</td><td>[0, 2, 3]</td><td>[4, 5, 6]</td></tr>
+<tr><td>r3</td><td>[3, −1, −1]</td><td>[7, 0, 0]</td></tr>
+</table>
+
+<p>ELL 的存在理由：<b>每行工作量完全相同</b>，thread-per-row 时 warp 零分歧、零空转，而且不需要 row_ptr 的间接层。代价是填充：12 个槽位只装 7 个非零元，浪费 5/12 ≈ 41.7%。行长度一旦倾斜，浪费会爆炸（§3 算出 99%）。所以 ELL 只适合行长度接近均匀的矩阵——带状矩阵、固定模板离散化是它的主场。</p>
+
+<div class="fig">
+<svg id="c15f1" viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同一个 4×4 矩阵的 COO、CSR、CSC、ELL 四种格式数组对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一个 4×4 矩阵（nnz=7）：四种格式的数组布局</text>
+
+  <g font-size="11" fill="#5a6272">
+    <g text-anchor="middle">
+      <text x="67" y="66">c0</text><text x="105" y="66">c1</text><text x="143" y="66">c2</text><text x="181" y="66">c3</text>
+    </g>
+    <g text-anchor="end">
+      <text x="36" y="100">r0</text><text x="36" y="138">r1</text><text x="36" y="176">r2</text><text x="36" y="214">r3</text>
+      <text x="300" y="362">r0</text><text x="300" y="388">r1</text><text x="300" y="414">r2</text><text x="300" y="440">r3</text>
+    </g>
+    <text x="250" y="94">row</text><text x="250" y="122">col</text><text x="250" y="150">val</text>
+    <text x="530" y="94">允许重复坐标（求和语义）</text>
+    <text x="530" y="122">构造期 / 过滤输出的天然形态</text>
+    <text x="530" y="150">12 B / 非零元，最贵</text>
+    <text x="250" y="218">row_ptr</text><text x="250" y="248">col_idx</text><text x="250" y="278">val</text>
+    <text x="250" y="302">行 r = 区间 [ptr[r], ptr[r+1])</text>
+    <text x="560" y="218">col_ptr</text><text x="560" y="248">row_idx</text><text x="560" y="278">val</text>
+    <text x="560" y="302">算 Aᵀx 免转置：[13, 6, 17, 46]</text>
+    <text x="124" y="272" text-anchor="middle">x = [1, 2, 3, 4]</text>
+    <text x="700" y="370">12 槽位只装 7 个非零元</text>
+    <text x="700" y="410">n·max·8 = 96 B</text>
+    <text x="363" y="464" text-anchor="middle">col[4][3]</text>
+    <text x="611" y="464" text-anchor="middle">val[4][3]</text>
+  </g>
+
+  <g fill="#eef3fc" stroke="#2456c4">
+    <rect x="48" y="76" width="38" height="38"/><rect x="124" y="76" width="38" height="38"/>
+    <rect x="86" y="114" width="38" height="38"/><rect x="48" y="152" width="38" height="38"/>
+    <rect x="124" y="152" width="38" height="38"/><rect x="162" y="152" width="38" height="38"/>
+    <rect x="162" y="190" width="38" height="38"/>
+  </g>
+  <g fill="#ffffff" stroke="#e3e7ee">
+    <rect x="86" y="76" width="38" height="38"/><rect x="162" y="76" width="38" height="38"/>
+    <rect x="48" y="114" width="38" height="38"/><rect x="124" y="114" width="38" height="38"/>
+    <rect x="162" y="114" width="38" height="38"/><rect x="86" y="152" width="38" height="38"/>
+    <rect x="48" y="190" width="38" height="38"/><rect x="86" y="190" width="38" height="38"/>
+    <rect x="124" y="190" width="38" height="38"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <g fill="#1a1f2e">
+      <text x="67" y="100">1</text><text x="143" y="100">2</text><text x="105" y="138">3</text>
+      <text x="67" y="176">4</text><text x="143" y="176">5</text><text x="181" y="176">6</text>
+      <text x="181" y="214">7</text>
+    </g>
+    <g fill="#b8bec9">
+      <text x="105" y="100">0</text><text x="181" y="100">0</text><text x="67" y="138">0</text>
+      <text x="143" y="138">0</text><text x="181" y="138">0</text><text x="105" y="176">0</text>
+      <text x="67" y="214">0</text><text x="105" y="214">0</text><text x="143" y="214">0</text>
+    </g>
+  </g>
+  <text x="124" y="252" font-size="12" fill="#1a1f2e" text-anchor="middle">A（nnz = 7）</text>
+  <text x="124" y="292" font-size="11" font-weight="bold" fill="#2456c4" text-anchor="middle">y = Ax = [7, 6, 43, 28]</text>
+
+  <text x="250" y="66" font-size="13" font-weight="bold" fill="#e8862a">COO — 坐标列表</text>
+  <g fill="#fbe3cc" stroke="#e8862a">
+    <rect x="300" y="78" width="30" height="22"/><rect x="330" y="78" width="30" height="22"/><rect x="360" y="78" width="30" height="22"/><rect x="390" y="78" width="30" height="22"/><rect x="420" y="78" width="30" height="22"/><rect x="450" y="78" width="30" height="22"/><rect x="480" y="78" width="30" height="22"/>
+    <rect x="300" y="106" width="30" height="22"/><rect x="330" y="106" width="30" height="22"/><rect x="360" y="106" width="30" height="22"/><rect x="390" y="106" width="30" height="22"/><rect x="420" y="106" width="30" height="22"/><rect x="450" y="106" width="30" height="22"/><rect x="480" y="106" width="30" height="22"/>
+    <rect x="300" y="134" width="30" height="22"/><rect x="330" y="134" width="30" height="22"/><rect x="360" y="134" width="30" height="22"/><rect x="390" y="134" width="30" height="22"/><rect x="420" y="134" width="30" height="22"/><rect x="450" y="134" width="30" height="22"/><rect x="480" y="134" width="30" height="22"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e" text-anchor="middle">
+    <text x="315" y="94">0</text><text x="345" y="94">0</text><text x="375" y="94">1</text><text x="405" y="94">2</text><text x="435" y="94">2</text><text x="465" y="94">2</text><text x="495" y="94">3</text>
+    <text x="315" y="122">0</text><text x="345" y="122">2</text><text x="375" y="122">1</text><text x="405" y="122">0</text><text x="435" y="122">2</text><text x="465" y="122">3</text><text x="495" y="122">3</text>
+    <text x="315" y="150">1</text><text x="345" y="150">2</text><text x="375" y="150">3</text><text x="405" y="150">4</text><text x="435" y="150">5</text><text x="465" y="150">6</text><text x="495" y="150">7</text>
+  </g>
+  <text x="250" y="190" font-size="13" font-weight="bold" fill="#2456c4">CSR — 行压缩</text>
+  <g fill="#eef3fc" stroke="#2456c4">
+    <rect x="312" y="202" width="28" height="22"/><rect x="340" y="202" width="28" height="22"/><rect x="368" y="202" width="28" height="22"/><rect x="396" y="202" width="28" height="22"/><rect x="424" y="202" width="28" height="22"/>
+    <rect x="312" y="232" width="28" height="22"/><rect x="340" y="232" width="28" height="22"/><rect x="368" y="232" width="28" height="22"/><rect x="396" y="232" width="28" height="22"/><rect x="424" y="232" width="28" height="22"/><rect x="452" y="232" width="28" height="22"/><rect x="480" y="232" width="28" height="22"/>
+    <rect x="312" y="262" width="28" height="22"/><rect x="340" y="262" width="28" height="22"/><rect x="368" y="262" width="28" height="22"/><rect x="396" y="262" width="28" height="22"/><rect x="424" y="262" width="28" height="22"/><rect x="452" y="262" width="28" height="22"/><rect x="480" y="262" width="28" height="22"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e" text-anchor="middle">
+    <text x="326" y="218">0</text><text x="354" y="218">2</text><text x="382" y="218">3</text><text x="410" y="218">6</text><text x="438" y="218">7</text>
+    <text x="326" y="248">0</text><text x="354" y="248">2</text><text x="382" y="248">1</text><text x="410" y="248">0</text><text x="438" y="248">2</text><text x="466" y="248">3</text><text x="494" y="248">3</text>
+    <text x="326" y="278">1</text><text x="354" y="278">2</text><text x="382" y="278">3</text><text x="410" y="278">4</text><text x="438" y="278">5</text><text x="466" y="278">6</text><text x="494" y="278">7</text>
+  </g>
+  <text x="560" y="190" font-size="13" font-weight="bold" fill="#2f9e63">CSC — 列压缩</text>
+  <g fill="#d9f0e2" stroke="#2f9e63">
+    <rect x="622" y="202" width="28" height="22"/><rect x="650" y="202" width="28" height="22"/><rect x="678" y="202" width="28" height="22"/><rect x="706" y="202" width="28" height="22"/><rect x="734" y="202" width="28" height="22"/>
+    <rect x="622" y="232" width="28" height="22"/><rect x="650" y="232" width="28" height="22"/><rect x="678" y="232" width="28" height="22"/><rect x="706" y="232" width="28" height="22"/><rect x="734" y="232" width="28" height="22"/><rect x="762" y="232" width="28" height="22"/><rect x="790" y="232" width="28" height="22"/>
+    <rect x="622" y="262" width="28" height="22"/><rect x="650" y="262" width="28" height="22"/><rect x="678" y="262" width="28" height="22"/><rect x="706" y="262" width="28" height="22"/><rect x="734" y="262" width="28" height="22"/><rect x="762" y="262" width="28" height="22"/><rect x="790" y="262" width="28" height="22"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e" text-anchor="middle">
+    <text x="636" y="218">0</text><text x="664" y="218">2</text><text x="692" y="218">3</text><text x="720" y="218">5</text><text x="748" y="218">7</text>
+    <text x="636" y="248">0</text><text x="664" y="248">2</text><text x="692" y="248">1</text><text x="720" y="248">0</text><text x="748" y="248">2</text><text x="776" y="248">2</text><text x="804" y="248">3</text>
+    <text x="636" y="278">1</text><text x="664" y="278">4</text><text x="692" y="278">3</text><text x="720" y="278">2</text><text x="748" y="278">5</text><text x="776" y="278">6</text><text x="804" y="278">7</text>
+  </g>
+  <text x="250" y="330" font-size="13" font-weight="bold" fill="#163a86">ELL — 每行补齐到 max=3（灰色 = 填充）</text>
+  <g fill="#dfe6f6" stroke="#163a86">
+    <rect x="312" y="344" width="34" height="26"/><rect x="346" y="344" width="34" height="26"/>
+    <rect x="312" y="370" width="34" height="26"/><rect x="312" y="396" width="34" height="26"/>
+    <rect x="346" y="396" width="34" height="26"/><rect x="380" y="396" width="34" height="26"/>
+    <rect x="312" y="422" width="34" height="26"/>
+    <rect x="560" y="344" width="34" height="26"/><rect x="594" y="344" width="34" height="26"/>
+    <rect x="560" y="370" width="34" height="26"/><rect x="560" y="396" width="34" height="26"/>
+    <rect x="594" y="396" width="34" height="26"/><rect x="628" y="396" width="34" height="26"/>
+    <rect x="560" y="422" width="34" height="26"/>
+  </g>
+  <g fill="#f0f2f7" stroke="#c9ced8">
+    <rect x="380" y="344" width="34" height="26"/><rect x="346" y="370" width="34" height="26"/>
+    <rect x="380" y="370" width="34" height="26"/><rect x="346" y="422" width="34" height="26"/>
+    <rect x="380" y="422" width="34" height="26"/>
+    <rect x="628" y="344" width="34" height="26"/><rect x="594" y="370" width="34" height="26"/>
+    <rect x="628" y="370" width="34" height="26"/><rect x="594" y="422" width="34" height="26"/>
+    <rect x="628" y="422" width="34" height="26"/>
+  </g>
+  <g font-size="12" text-anchor="middle">
+    <g fill="#1a1f2e">
+      <text x="329" y="362">0</text><text x="363" y="362">2</text><text x="329" y="388">1</text>
+      <text x="329" y="414">0</text><text x="363" y="414">2</text><text x="397" y="414">3</text>
+      <text x="329" y="440">3</text>
+      <text x="577" y="362">1</text><text x="611" y="362">2</text><text x="577" y="388">3</text>
+      <text x="577" y="414">4</text><text x="611" y="414">5</text><text x="645" y="414">6</text>
+      <text x="577" y="440">7</text>
+    </g>
+    <g fill="#8a91a0">
+      <text x="397" y="362">−1</text><text x="363" y="388">−1</text><text x="397" y="388">−1</text>
+      <text x="363" y="440">−1</text><text x="397" y="440">−1</text>
+      <text x="645" y="362">0</text><text x="611" y="388">0</text><text x="645" y="388">0</text>
+      <text x="611" y="440">0</text><text x="645" y="440">0</text>
+    </g>
+  </g>
+  <text x="700" y="390" font-size="11" font-weight="bold" fill="#b3261e">填充浪费 41.7%</text>
+</svg>
+</div>
+<p class="cap"><b>图 15-1</b>｜同一个矩阵的四种数组布局。COO 逐元素存坐标；CSR/CSC 把一维坐标压缩成指针（长度 n+1）；ELL 补齐成矩形。注意本例 n 太小，<b>稠密反而最省</b>（64 B &lt; CSR 76 B &lt; COO 84 B &lt; ELL 96 B）——稀疏格式的盈亏平衡在规模与密度上，见 §3。ELL 的 −1/0 是填充标记，kernel 里要跳过。</p>
+
+<h3>2.5 numpy 镜像：四种格式独立实现 SpMV，结果必须一致</h3>
+
+<pre><code class="language-python">import numpy as np
+
+A = np.array([[1,0,2,0],
+              [0,3,0,0],
+              [4,0,5,6],
+              [0,0,0,7]])
+x = np.array([1,2,3,4])
+n = 4
+
+rows, cols = np.nonzero(A)          # 行优先扫描
+vals = A[rows, cols]
+print("COO  row:", rows.tolist())
+print("COO  col:", cols.tolist())
+print("COO  val:", vals.tolist())
+
+row_ptr = [0]
+for r in range(n):
+    row_ptr.append(row_ptr[-1] + int((rows == r).sum()))
+print("CSR  row_ptr:", row_ptr)
+print("CSR  col_idx:", cols.tolist(), " val:", vals.tolist())
+
+order = np.lexsort((rows, cols))    # 按列排序，列内按行
+col_ptr = [0]
+for c in range(n):
+    col_ptr.append(col_ptr[-1] + int((cols == c).sum()))
+print("CSC  col_ptr:", col_ptr)
+print("CSC  row_idx:", rows[order].tolist(), " val:", vals[order].tolist())
+
+lens = [int((rows == r).sum()) for r in range(n)]
+K = max(lens)                        # 每行最大非零数 = 3
+ell_col = np.full((n, K), -1)
+ell_val = np.zeros((n, K), dtype=int)
+for r in range(n):
+    j = np.where(rows == r)[0]
+    ell_col[r, :len(j)] = cols[j]
+    ell_val[r, :len(j)] = vals[j]
+print("ELL  col:", ell_col.tolist())
+print("ELL  val:", ell_val.tolist())
+
+def spmv_csr(ptr, idx, val, x):
+    return [sum(val[j]*x[idx[j]] for j in range(ptr[r], ptr[r+1]))
+            for r in range(len(ptr)-1)]
+
+def spmv_coo(rows, cols, vals, x, n):
+    y = np.zeros(n, dtype=int)
+    for r, c, v in zip(rows, cols, vals):
+        y[r] += v * x[c]             # 重复坐标累加：求和语义
+    return y
+
+def spmv_csc(ptr, ridx, val, x, n):
+    y = np.zeros(n, dtype=int)
+    for c in range(n):
+        for j in range(ptr[c], ptr[c+1]):
+            y[ridx[j]] += val[j] * x[c]
+    return y
+
+def spmv_ell(ec, ev, x):
+    y = np.zeros(len(ec), dtype=int)
+    for r in range(len(ec)):
+        for k in range(ec.shape[1]):
+            if ec[r, k] >= 0:
+                y[r] += ev[r, k] * x[ec[r, k]]
+    return y
+
+ref = A @ x
+y1 = spmv_coo(rows, cols, vals, x, n)
+y2 = spmv_csr(row_ptr, cols.tolist(), vals.tolist(), x)
+y3 = spmv_csc(col_ptr, rows[order].tolist(), vals[order].tolist(), x, n)
+y4 = spmv_ell(ell_col, ell_val, x)
+print("A@x =", ref.tolist())
+print("four formats agree:", all(np.array_equal(y, ref) for y in (y1,y2,y3,y4)))
+print("CSC gives A^T@x =", (A.T @ x).tolist())
+nnz = len(vals)
+print("bytes: dense", 4*n*n, " COO", 12*nnz, " CSR", 8*nnz+4*(n+1), " ELL", n*K*8)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：</p>
+<pre><code class="language-plaintext">COO  row: [0, 0, 1, 2, 2, 2, 3]
+COO  col: [0, 2, 1, 0, 2, 3, 3]
+COO  val: [1, 2, 3, 4, 5, 6, 7]
+CSR  row_ptr: [0, 2, 3, 6, 7]
+CSR  col_idx: [0, 2, 1, 0, 2, 3, 3]  val: [1, 2, 3, 4, 5, 6, 7]
+CSC  col_ptr: [0, 2, 3, 5, 7]
+CSC  row_idx: [0, 2, 1, 0, 2, 2, 3]  val: [1, 4, 3, 2, 5, 6, 7]
+ELL  col: [[0, 2, -1], [1, -1, -1], [0, 2, 3], [3, -1, -1]]
+ELL  val: [[1, 2, 0], [3, 0, 0], [4, 5, 6], [7, 0, 0]]
+A@x = [7, 6, 43, 28]
+four formats agree: True
+CSC gives A^T@x = [13, 6, 17, 46]
+bytes: dense 64  COO 84  CSR 76  ELL 96
+</code></pre>
+
+<h2 id="storage">3. 存储量账与盈亏平衡密度</h2>
+
+<p>统一口径：fp32 val（4 B）+ int32 索引（4 B），n×n 矩阵、nnz 个非零、每行最大非零数 max。四种格式的字节数闭式：</p>
+
+<table>
+<tr><th>格式</th><th>字节数</th><th>每个非零元的边际成本</th><th>固定开销</th></tr>
+<tr><td>稠密</td><td>\(4n^2\)</td><td>—（零也要存）</td><td>0</td></tr>
+<tr><td>COO</td><td>\(12 \cdot nnz\)</td><td>12 B（row+col+val）</td><td>0</td></tr>
+<tr><td>CSR</td><td>\(8 \cdot nnz + 4(n{+}1)\)</td><td>8 B（col_idx+val）</td><td>row_ptr：4(n+1)</td></tr>
+<tr><td>CSC</td><td>\(8 \cdot nnz + 4(n{+}1)\)</td><td>8 B（row_idx+val）</td><td>col_ptr：4(n+1)</td></tr>
+<tr><td>ELL</td><td>\(8 \cdot n \cdot max\)</td><td>8 B × <b>填充放大</b></td><td>无指针，但槽位 = n·max</td></tr>
+</table>
+
+<p><b>盈亏平衡密度</b>：CSR 比稠密省，当且仅当 \(8\,nnz + 4(n{+}1) < 4n^2\)，即</p>
+
+<div class="formula">
+\[ nnz < \frac{n^2 - n - 1}{2} \quad\Longleftrightarrow\quad \text{密度} < \frac{1}{2} - \frac{1}{2n} - \frac{1}{2n^2} \approx 50\% \]
+</div>
+
+<p>COO 的平衡点是 \(12\,nnz < 4n^2\)，密度 &lt; 1/3 ≈ 33.3%。ELL 是 \(8n\cdot max < 4n^2\)，即 max &lt; n/2。<b>存储上</b>稀疏格式能赢到很高的密度——但注意这只是存储账，不是性能账（下面的推断）。</p>
+
+<pre><code class="language-python">n, nnz = 10**6, 10**7
+dense = 4 * n * n                    # fp32 稠密
+coo   = 12 * nnz                     # row4 + col4 + val4
+csr   = 8 * nnz + 4 * (n + 1)        # col_idx4 + val4 + row_ptr
+print("dense:", dense/1e12, "TB")
+print("COO:  ", coo/1e6, "MB")
+print("CSR:  ", csr/1e6, "MB   compression ratio", round(dense/csr))
+print("density:", nnz/n**2)
+print("index share of CSR:", round((4*nnz+4*(n+1))/csr, 4))
+print("CSR break-even density <", (n*n-n-1)/2/n**2)
+print("COO break-even density < 1/3 =", round(1/3, 4))
+# ELL 在倾斜下：max_nnz=1000，平均 nnz/row=10
+ell = n * 1000 * 8
+print("ELL:", ell/1e9, "GB   ELL/CSR =", round(ell/csr, 1))
+print("ELL fill rate:", nnz/(n*1000), " waste:", 1-nnz/(n*1000))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：</p>
+<pre><code class="language-plaintext">dense: 4.0 TB
+COO:   120.0 MB
+CSR:   84.000004 MB   compression ratio 47619
+density: 1e-05
+index share of CSR: 0.5238
+CSR break-even density < 0.4999994999995
+COO break-even density < 1/3 = 0.3333
+ELL: 8.0 GB   ELL/CSR = 95.2
+ELL fill rate: 0.01  waste: 0.99
+</code></pre>
+
+<p>三个值得记住的数字：</p>
+
+<ul>
+  <li><b>84 MB vs 4 TB</b>：n=10⁶、nnz=10⁷ 时 CSR 压缩 47619 倍。这就是「稀疏不是优化，是可行性」。</li>
+  <li><b>索引占 CSR 的 52.4%</b>：4·nnz + 4(n+1) = 44 MB 索引 vs 40 MB 数值。稀疏格式里<b>搬坐标比搬数据还多</b>——这是 §6 访存账里 12 B/nnz 的来源，也是 2:4 结构化稀疏（§8，索引只要 2 bit/值）的动机。</li>
+  <li><b>ELL 在倾斜下爆炸</b>：max=1000 而平均行长 10 时，ELL 要 8 GB，是 CSR 的 <b>95.2 倍</b>（约 100 倍），填充率只有 1%。ELL 的存储由<b>最长的那一行</b>决定，一行长尾毁掉全矩阵。</li>
+</ul>
+
+<div class="infer">「密度 &lt; 50% 就该用稀疏」只对<b>存储</b>成立。性能上的交叉点低得多：稠密 GEMV/GEMM 访存完全规整、能吃满带宽甚至上 Tensor Core，而稀疏 kernel 背着索引流量与 gather。经验上密度超过百分之几（量级 1%）稠密实现就反超，具体交叉点取决于矩阵结构与硬件——这是经验推断，不是可查的常数，本页不给出精确阈值。</div>
+
+<h2 id="decomp">4. SpMV 的三种并行分解（本章核心）</h2>
+
+<p>SpMV \(y = Ax\) 的总工作量是 nnz 次 FMA（2·nnz FLOPs），与格式无关。但<b>怎么把这 nnz 个工作分给线程</b>，决定了负载均衡与访存形态。三种标准分解（Bell &amp; Garland, SC 2009 系统比较过）：</p>
+
+<h3>4.1 分解①：thread-per-row（CSR scalar）</h3>
+
+<p>每线程负责一行，串行扫完该行的所有非零元。映射最简单、无需任何线程间通信，行内求和天然串行正确。问题：<b>行长度倾斜直接变成 warp 内工作量倾斜</b>——warp 的完成时间 = 最长行，短行线程干等。行长度差 100 倍，效率就掉到 1% 量级（§5 实算 6.25%）。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：CSR scalar SpMV（thread-per-row），本机未编译未运行
+// 数值行为由 §4.4 的 python 镜像独立验证
+__global__ void spmv_csr_scalar(int n, const int* row_ptr,
+                                const int* col_idx, const float* val,
+                                const float* x, float* y) {
+  int row = blockIdx.x * blockDim.x + threadIdx.x;
+  if (row < n) {                       // 边界守卫（第 1 章）
+    float sum = 0.f;
+    int start = row_ptr[row], end = row_ptr[row + 1];
+    for (int j = start; j < end; ++j)  // 行长决定循环次数 -> 倾斜之源
+      sum += val[j] * x[col_idx[j]];   // x 是间接 gather
+    y[row] = sum;
+  }
+}
+// 启动：spmv_csr_scalar<<<(n+255)/256, 256>>>(...)
+</code></pre>
+
+<h3>4.2 分解②：warp-per-row / vector-per-row（CSR vector）</h3>
+
+<p>一条 warp（或 32/16/8 线程的 vector）协作扫一行：lane l 处理下标 start+l, start+l+32, …，再用 warp shuffle 归约（第 10 章）。长行被 32 路分摊，倾斜被压平；代价是<b>短行浪费 lane</b>——行长 1 时 32 条 lane 只有 1 条干活，还白付 5 步 shuffle。vector 宽度可选 8/16 来折中（习题 3 实算）。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：CSR vector SpMV（warp-per-row），本机未编译未运行
+__global__ void spmv_csr_vector(int n, const int* row_ptr,
+                                const int* col_idx, const float* val,
+                                const float* x, float* y) {
+  int tid  = blockIdx.x * blockDim.x + threadIdx.x;
+  int row  = tid / 32;                 // 一条 warp 负责一行
+  int lane = tid % 32;
+  if (row >= n) return;
+  int start = row_ptr[row], end = row_ptr[row + 1];
+  float sum = 0.f;
+  for (int j = start + lane; j < end; j += 32)  // lane 间 stride=32
+    sum += val[j] * x[col_idx[j]];              // 同 warp 的 val/col 访问连续
+  // warp 内归约：__shfl_down_sync 树，5 步（第 10 章）
+  for (int off = 16; off > 0; off >>= 1)
+    sum += __shfl_down_sync(0xffffffffu, sum, off);
+  if (lane == 0) y[row] = sum;
+}
+// 启动：spmv_csr_vector<<<(n*32+255)/256, 256>>>(...)，blockDim 须为 32 的倍数
+</code></pre>
+
+<h3>4.3 分解③：thread-per-nonzero + 分段归约</h3>
+
+<p>每线程处理<b>一个非零元</b>：先算乘积 val[j]·x[col_idx[j]]，再按行把乘积加起来。乘法阶段负载<b>完美均衡</b>（每线程恰好 1 个 FMA），与行长度分布完全无关。代价在第二段：按 row_ptr 的分段归约（segmented reduction，第 10/11 章的 scan 骨架），或者干脆 atomicAdd 到 y[row]（第 9 章的原子冲突问题回来了）。COO 格式天然就是这个分解。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：thread-per-nnz 两段式，本机未编译未运行
+// 第一段：每线程一个乘积，负载完美均衡
+__global__ void spmv_nnz_prod(int nnz, const int* col_idx, const float* val,
+                              const float* x, float* prod) {
+  int j = blockIdx.x * blockDim.x + threadIdx.x;
+  if (j < nnz) prod[j] = val[j] * x[col_idx[j]];
+}
+// 第二段（示意）：按行分段归约 prod -> y。两条路线：
+// (a) atomicAdd：每线程 atomicAdd(&y[row_of(j)], prod[j])，
+//     实现一行，但长行上原子冲突严重（第 9 章）；
+// (b) segmented sum：对 row_ptr 做分段 scan/归约（第 10/11 章），
+//     无原子，但多一遍 O(nnz) 读写与 kernel 启动。
+__global__ void spmv_nnz_atomic(int nnz, const int* row_of_nnz,
+                                const float* prod, float* y) {
+  int j = blockIdx.x * blockDim.x + threadIdx.x;
+  if (j < nnz) atomicAdd(&y[row_of_nnz[j]], prod[j]);
+}
+</code></pre>
+
+<h3>4.4 三种分解对照表与数值验证</h3>
+
+<table>
+<tr><th>维度</th><th>① thread-per-row</th><th>② warp-per-row</th><th>③ thread-per-nnz</th></tr>
+<tr><td>负载均衡</td><td class="warnv">差：warp 等最长行</td><td>中：长行被 32 路分摊，短行浪费 lane</td><td class="okv">乘法段完美；归约段另有开销</td></tr>
+<tr><td>访存合并</td><td class="warnv">差：相邻线程读不同行的流，跨步跳跃</td><td class="okv">好：同 warp 读同一行的连续 val/col</td><td class="okv">好：val/col 完全连续；x 仍是 gather</td></tr>
+<tr><td>额外开销</td><td class="okv">零通信</td><td>5 步 shuffle / 行</td><td>分段归约或原子 + prod 中间数组 O(nnz)</td></tr>
+<tr><td>适用矩阵</td><td>行长均匀（带状、ELL 类）</td><td>行长中等倾斜、平均行长 ≳ 32</td><td>极端倾斜（幂律图）、COO 输入</td></tr>
+<tr><td>典型出处</td><td>CSR scalar 基线</td><td>Bell &amp; Garland 的 CSR vector</td><td>COO / segmented reduction 路线</td></tr>
+</table>
+
+<div class="fig">
+<svg id="c15f2" viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三种 SpMV 分解的线程到数据映射与倾斜导致的 warp 空转">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三种分解：行长度 [64,32,16,8,4,2,1,1] 时的线程↔数据映射</text>
+
+  <text x="30" y="56" font-size="13" font-weight="bold" fill="#2456c4">① thread-per-row（scalar）</text>
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="56" y="88">t0</text><text x="56" y="112">t1</text><text x="56" y="136">t2</text><text x="56" y="160">t3</text>
+    <text x="56" y="184">t4</text><text x="56" y="208">t5</text><text x="56" y="232">t6</text><text x="56" y="256">t7</text>
+  </g>
+  <g fill="#2456c4">
+    <rect x="60" y="76" width="192" height="16"/><rect x="60" y="100" width="96" height="16"/>
+    <rect x="60" y="124" width="48" height="16"/><rect x="60" y="148" width="24" height="16"/>
+    <rect x="60" y="172" width="12" height="16"/><rect x="60" y="196" width="6" height="16"/>
+    <rect x="60" y="220" width="3" height="16"/><rect x="60" y="244" width="3" height="16"/>
+  </g>
+  <line x1="252" y1="70" x2="252" y2="266" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <g font-size="11" fill="#5a6272">
+    <text x="252" y="284" fill="#b3261e" text-anchor="middle">makespan=64</text>
+    <text x="60" y="308">warp 其余 24 条 lane 无行可领</text>
+    <text x="60" y="328" font-weight="bold" fill="#b3261e">效率 = 128/(32·64) = 6.25%</text>
+    <text x="60" y="348">整个 warp 等最慢的那条线程</text>
+  </g>
+
+  <text x="320" y="56" font-size="13" font-weight="bold" fill="#e8862a">② warp-per-row（vector）</text>
+  <rect x="320" y="90" width="52" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <g fill="#eef3fc" stroke="#2456c4">
+    <rect x="372" y="90" width="26" height="30"/><rect x="424" y="90" width="26" height="30"/><rect x="476" y="90" width="26" height="30"/><rect x="528" y="90" width="26" height="30"/>
+  </g>
+  <g fill="#d9f0e2" stroke="#2f9e63">
+    <rect x="398" y="90" width="26" height="30"/><rect x="450" y="90" width="26" height="30"/><rect x="502" y="90" width="26" height="30"/>
+  </g>
+  <g font-size="11" fill="#1a1f2e" text-anchor="middle">
+    <text x="346" y="110">r0</text><text x="385" y="110">r1</text><text x="411" y="110">r2</text><text x="437" y="110">r3</text>
+    <text x="463" y="110">r4</text><text x="489" y="110">r5</text><text x="515" y="110">r6</text><text x="541" y="110">r7</text>
+  </g>
+  <g font-size="11" fill="#5a6272">
+    <text x="320" y="140">每格 = 1 个 warp-step（32 lane 协作）</text>
+    <text x="320" y="168">行内 32 lane 跨步 + shuffle 归约</text>
+    <text x="320" y="188">steps = Σceil(len/32) = 9</text>
+    <text x="320" y="208" font-weight="bold" fill="#1f7a49">效率 = 128/(32·9) = 44.4%</text>
+    <text x="320" y="228">makespan 64 → 9，快 7.1 倍</text>
+    <text x="320" y="248">短行仍浪费：len=1 只用 1/32 lane</text>
+  </g>
+  <g fill="#2f9e63">
+    <rect x="320" y="268" width="6" height="12"/><rect x="327" y="268" width="6" height="12"/>
+    <rect x="334" y="268" width="6" height="12"/><rect x="341" y="268" width="6" height="12"/>
+  </g>
+  <g fill="#f0f2f7">
+    <rect x="348" y="268" width="6" height="12"/><rect x="355" y="268" width="6" height="12"/><rect x="362" y="268" width="6" height="12"/><rect x="369" y="268" width="6" height="12"/>
+    <rect x="376" y="268" width="6" height="12"/><rect x="383" y="268" width="6" height="12"/><rect x="390" y="268" width="6" height="12"/><rect x="397" y="268" width="6" height="12"/>
+    <rect x="404" y="268" width="6" height="12"/><rect x="411" y="268" width="6" height="12"/><rect x="418" y="268" width="6" height="12"/><rect x="425" y="268" width="6" height="12"/>
+    <rect x="432" y="268" width="6" height="12"/><rect x="439" y="268" width="6" height="12"/><rect x="446" y="268" width="6" height="12"/><rect x="453" y="268" width="6" height="12"/>
+    <rect x="460" y="268" width="6" height="12"/><rect x="467" y="268" width="6" height="12"/><rect x="474" y="268" width="6" height="12"/><rect x="481" y="268" width="6" height="12"/>
+    <rect x="488" y="268" width="6" height="12"/><rect x="495" y="268" width="6" height="12"/><rect x="502" y="268" width="6" height="12"/><rect x="509" y="268" width="6" height="12"/>
+    <rect x="516" y="268" width="6" height="12"/><rect x="523" y="268" width="6" height="12"/><rect x="530" y="268" width="6" height="12"/><rect x="537" y="268" width="6" height="12"/>
+  </g>
+  <text x="320" y="300" font-size="11" fill="#5a6272">行 r4（len=4）：32 lane 只有 4 个有活</text>
+
+  <text x="620" y="56" font-size="13" font-weight="bold" fill="#2f9e63">③ thread-per-nnz + 分段归约</text>
+  <g fill="#2f9e63">
+    <rect x="620" y="132" width="6" height="48"/><rect x="628" y="132" width="6" height="48"/><rect x="636" y="132" width="6" height="48"/><rect x="644" y="132" width="6" height="48"/>
+    <rect x="652" y="132" width="6" height="48"/><rect x="660" y="132" width="6" height="48"/><rect x="668" y="132" width="6" height="48"/><rect x="676" y="132" width="6" height="48"/>
+    <rect x="684" y="132" width="6" height="48"/><rect x="692" y="132" width="6" height="48"/><rect x="700" y="132" width="6" height="48"/><rect x="708" y="132" width="6" height="48"/>
+    <rect x="716" y="132" width="6" height="48"/><rect x="724" y="132" width="6" height="48"/><rect x="732" y="132" width="6" height="48"/><rect x="740" y="132" width="6" height="48"/>
+    <rect x="748" y="132" width="6" height="48"/><rect x="756" y="132" width="6" height="48"/><rect x="764" y="132" width="6" height="48"/><rect x="772" y="132" width="6" height="48"/>
+    <rect x="780" y="132" width="6" height="48"/><rect x="788" y="132" width="6" height="48"/><rect x="796" y="132" width="6" height="48"/><rect x="804" y="132" width="6" height="48"/>
+    <rect x="812" y="132" width="6" height="48"/><rect x="820" y="132" width="6" height="48"/><rect x="828" y="132" width="6" height="48"/><rect x="836" y="132" width="6" height="48"/>
+    <rect x="844" y="132" width="6" height="48"/><rect x="852" y="132" width="6" height="48"/><rect x="860" y="132" width="6" height="48"/><rect x="868" y="132" width="6" height="48"/>
+  </g>
+  <g font-size="11" fill="#5a6272">
+    <text x="620" y="110">128 个非零元 ÷ 32 lane = 每 lane 4 个</text>
+    <text x="620" y="200">乘法段：4 步，效率 100%</text>
+    <text x="620" y="220">再按行分段归约（第 10/11 章）</text>
+    <text x="620" y="240">或 atomicAdd 到 y[row]（第 9 章）</text>
+    <text x="620" y="260">归约/原子是额外开销，见对照表</text>
+    <text x="620" y="284">COO 格式天然就是这个分解</text>
+  </g>
+</svg>
+</div>
+<p class="cap"><b>图 15-2</b>｜三种分解在同一组倾斜行长度下的映射。①的条形是各线程的工作量，红虚线是 makespan——右侧大片空白就是空转；②把 8 行串行装进 9 个 warp-step（r0 占 2 格，因为 64/32=2）；③乘法段完全均衡，但图上没画第二段归约的代价。口径：这是<b>工作量模型</b>（每非零元 1 步），忽略访存延迟与 shuffle 开销，见 §5 的推断框。</p>
+
+<pre><code class="language-python">import numpy as np
+
+A = np.array([[1,0,2,0],[0,3,0,0],[4,0,5,6],[0,0,0,7]])
+x = np.array([1,2,3,4])
+rows, cols = np.nonzero(A); vals = A[rows, cols]
+ptr = [0]
+for r in range(4):
+    ptr.append(ptr[-1] + int((rows == r).sum()))
+
+def scalar(ptr, idx, val, x):          # 分解① thread-per-row
+    return [sum(val[j]*x[idx[j]] for j in range(ptr[r], ptr[r+1]))
+            for r in range(len(ptr)-1)]
+
+def vector(ptr, idx, val, x):          # 分解② warp-per-row：32 lane 跨步
+    y = []
+    for r in range(len(ptr)-1):
+        lane = [sum(val[j]*x[idx[j]] for j in range(ptr[r]+l, ptr[r+1], 32))
+                for l in range(32)]
+        off = 16
+        while off > 0:                 # __shfl_down_sync 归约树
+            lane = [lane[l] + (lane[l+off] if l+off < 32 else lane[l])
+                    for l in range(32)]
+            off //= 2
+        y.append(lane[0])
+    return y
+
+def nnz_atomic(rows, idx, val, x, n):  # 分解③ thread-per-nnz + atomicAdd
+    y = np.zeros(n, dtype=int)
+    for k in range(len(val)):
+        y[rows[k]] += val[k] * x[idx[k]]
+    return y
+
+ref = (A @ x).tolist()
+s = [int(q) for q in scalar(ptr, cols.tolist(), vals.tolist(), x)]
+v = [int(q) for q in vector(ptr, cols.tolist(), vals.tolist(), x)]
+t = [int(q) for q in nnz_atomic(rows, cols.tolist(), vals.tolist(), x, 4)]
+print("scalar:", s)
+print("vector:", v)
+print("nnz:   ", t)
+print("all == A@x:", s == ref and v == ref and t == ref)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑；vector 版逐 lane 模拟了 shuffle 归约树，含越界 lane 返回自身值的硬件语义）：</p>
+<pre><code class="language-plaintext">scalar: [7, 6, 43, 28]
+vector: [7, 6, 43, 28]
+nnz:    [7, 6, 43, 28]
+all == A@x: True
+</code></pre>
+
+<div class="keypoint"><b>选分解 = 选行长度分布的函数：</b>行长均匀 → ①最省（零通信）；中等倾斜、平均行长 ≳ 32 → ②；极端幂律倾斜或 COO 输入 → ③。没有 universally best，只有「分布匹配」。demo（§9）可以让你拖着分布亲手验证这句话。</div>
+
+<h2 id="skew">5. 倾斜的定量账：6.25% 是怎么来的</h2>
+
+<p>把 §4 的直觉变成可枚举的算术。取 8 行、行长度按幂律衰减 <code>[64, 32, 16, 8, 4, 2, 1, 1]</code>（nnz_per_row ∝ 1/rank 的离散化），总 work = 128。模型：一条 warp 32 条 lane，每个非零元 1 个工作步；①里 8 条 lane 各领一行、其余 24 条空领；②里一条 warp 逐行处理，每行花 ceil(len/32) 个 warp-step；③里 128 个乘积均分给 32 lane。</p>
+
+<pre><code class="language-python">import math
+lens = [64, 32, 16, 8, 4, 2, 1, 1]    # 8 行幂律倾斜
+work = sum(lens)
+mk = max(lens)                         # thread-per-row：warp 等最长行
+print("work =", work, " makespan =", mk)
+print("thread-per-row efficiency =", work/(32*mk))
+steps = [math.ceil(l/32) for l in lens]
+print("warp-per-row steps per row:", steps, " total =", sum(steps))
+print("warp-per-row efficiency =", work/(32*sum(steps)))
+print("speedup (makespan ratio) =", mk/sum(steps))
+tpn = math.ceil(work/32)
+print("thread-per-nnz product-phase steps =", tpn, " efficiency =", work/(32*tpn))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐行枚举）：</p>
+<pre><code class="language-plaintext">work = 128  makespan = 64
+thread-per-row efficiency = 0.0625
+warp-per-row steps per row: [2, 1, 1, 1, 1, 1, 1, 1]  total = 9
+warp-per-row efficiency = 0.4444444444444444
+speedup (makespan ratio) = 7.111111111111111
+thread-per-nnz product-phase steps = 4  efficiency = 1.0
+</code></pre>
+
+<table>
+<tr><th>分解</th><th>makespan（步）</th><th>容量 = 32×makespan</th><th>有效 work</th><th>效率</th></tr>
+<tr><td>① thread-per-row</td><td>64（最长行）</td><td>2048 lane-step</td><td>128</td><td class="warnv"><b>6.25%</b></td></tr>
+<tr><td>② warp-per-row</td><td>9（Σceil(len/32)）</td><td>288 lane-step</td><td>128</td><td><b>44.4%</b></td></tr>
+<tr><td>③ thread-per-nnz（乘法段）</td><td>4（ceil(128/32)）</td><td>128 lane-step</td><td>128</td><td class="okv"><b>100%</b>（归约段另计）</td></tr>
+</table>
+
+<p>读法：①里 warp 的 32 条 lane 陪最长行跑了 64 步，只产出 128 个有效工作——<b>93.75% 的算力在空转</b>。②把 makespan 压到 9 步（7.1 倍），但短行（len=1 也要整整 1 个 warp-step）把效率封在 44.4%。③的乘法段完美，代价是后面还有一段归约没画进这张表。</p>
+
+<div class="infer">这是<b>纯工作量模型</b>：假设每非零元 1 步、忽略访存延迟、shuffle 的 5 步/行、原子冲突、occupancy 与调度。真实 GPU 上短行 kernel 往往是延迟受限而非吞吐受限，②的实测收益可能高于或低于 7.1 倍；③的归约段可能把总时间拉回②的水平。模型的用途是<b>判断方向与量级</b>，不是预测秒数。本页所有效率数字都是这个口径下的枚举结果，不是实测。</div>
+
+<p>②还有一个可调参数：<b>vector 宽度</b>。32 太宽时短行浪费，可以改用 8 或 16 线程的 vector。习题 3 会算：同一组行长度用宽度 8 时效率升到 94.1%，但 step 数从 9 涨到 34——<b>效率与并行度是两回事</b>，宽度选择要看你缺的是 lane 利用率还是总步数。</p>
+
+<h2 id="memory">6. 访存合并度：连续的索引与间接的 x</h2>
+
+<p>SpMV 的访存分三类，合并度天差地别（第 6 章的 32 B sector 口径）：</p>
+
+<table>
+<tr><th>数据流</th><th>地址形态</th><th>合并度</th><th>备注</th></tr>
+<tr><td>val / col_idx（CSR）</td><td>行内连续</td><td>①差 / ②③好</td><td>①相邻线程读<b>不同行</b>的流，warp 一次访存散在多处；②③同 warp 读同一段连续内存</td></tr>
+<tr><td>row_ptr</td><td>①每线程 2 个相邻元素</td><td>中</td><td>总量小（4(n+1) B），常缓存命中</td></tr>
+<tr><td>x[col_idx]</td><td><b>间接 gather</b></td><td class="warnv">取决于数据</td><td>地址由非零元的列分布决定，硬件无法预取；复用全靠缓存</td></tr>
+<tr><td>y[row]</td><td>①②每行 1 写；③原子</td><td>好 / 冲突</td><td>③的 atomicAdd 在长行上冲突（第 9 章）</td></tr>
+</table>
+
+<p><b>x 的复用靠 L2</b>：x 向量本身只有 4n B——n=10⁶ 时是 4 MB，小于表 0-1 里三张卡的 L2（A100 40 MB / H100 50 MB / 4090 72 MB）。只要 x 常驻 L2，gather 的显存流量就趋于 0，每个非零元的显存字节从 12 B 降到 8 B。</p>
+
+<div class="infer">「x 装得进 L2」不等于「gather 免费」：L2 命中仍有约两百周期量级的延迟（相对 smem/寄存器），且命中率取决于非零元的列分布——带状矩阵的 x 访问局部性好，幂律图的 hub 列会被反复命中而冷列每次穿透到显存。真实流量介于 8 B/nnz 与 12 B/nnz 之间，下面的账给出两个端点。延迟量级是经验推断，非本页实测。</div>
+
+<p>把 SpMV 的 roofline 账算完（fp32，n=10⁶、nnz=10⁷；FLOPs = 2·nnz，一次 FMA 记 2 FLOPs；带宽取<a href="pmpp-t0-overview.html#hw">表 0-2</a>）：</p>
+
+<pre><code class="language-python">nnz, n = 10**7, 10**6
+F = 2 * nnz                            # 每非零元一次 FMA = 2 FLOPs
+B = 12*nnz + 8*n                       # col_idx4+val4+x4 / nnz + row_ptr/y 约 8n
+print("F =", F/1e6, "MFLOP   B =", B/1e6, "MB   AI =", F/B)
+for name, bw in [("A100", 2039), ("H100", 3350), ("4090", 1008)]:
+    print(name, "t_min =", round(B/(bw*1e9)*1e6, 1), "us")
+B2 = 8*nnz + 8*n                       # x 完全被 L2 复用
+print("x resident in L2: AI =", round(F/B2, 4), " A100 t =", round(B2/2039e9*1e6, 1), "us")
+print("A100 FP32 ridge =", round(19.5e12/2039e9, 2), " AI/ridge =", round((F/B)/(19.5e12/2039e9), 4))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑；t_min = B/带宽，带宽瓶颈下算力项可忽略）：</p>
+<pre><code class="language-plaintext">F = 20.0 MFLOP   B = 128.0 MB   AI = 0.15625
+A100 t_min = 62.8 us
+H100 t_min = 38.2 us
+4090 t_min = 127.0 us
+x resident in L2: AI = 0.2273  A100 t = 43.2 us
+A100 FP32 ridge = 9.56  AI/ridge = 0.0163
+</code></pre>
+
+<p>AI = 0.156 FLOP/B，只有 A100 FP32 脊点 9.56 的 <b>1/61</b>——SpMV 是<b>深度带宽瓶颈</b>，和向量加法（第 0 篇 AI=0.083）一个家族。推论：①优化 SpMV 的主战场是<b>减少搬运</b>（更窄的索引、x 复用、格式正则化），不是提高算力利用率；②就算 warp 效率修到 100%，时间下界仍是 B/带宽，§5 的 6.25% 效率意味着实际时间可能比这个下界差一个数量级——<b>负载不均让你连带宽都吃不满</b>。</p>
+
+<p>ELL 的合并度取决于存储朝向。ELLPACK 惯例是<b>列主序</b>存两个矩形：元素 (r,k) 放在 k·n+r——处理相邻行的线程读相邻地址，合并良好。若按行主序存（r·K+k），相邻线程的访问跨步 K，warp 一次访存散成 32 个 sector（第 6 章的 stride 账）。<b>同一个格式，layout 朝向决定合并度</b>，这是「格式选择」之外独立的一维。</p>
+
+<h2 id="regular">7. 格式正则化与混合：ELL+COO、CSR5、SELL-C-σ</h2>
+
+<p>§3 说了 ELL 的死穴：存储由最长行决定。§5 说了 CSR scalar 的死穴：makespan 由最长行决定。正则化的思路统一而朴素——<b>把长尾切掉、把相近的行放在一起</b>，让矩形块内部的行长差变小。</p>
+
+<table>
+<tr><th>方案</th><th>思路</th><th>代价</th><th>适合</th></tr>
+<tr><td><b>ELL+COO（HYB）</b></td><td>ELL 只存每行前 w 个（w 取「典型行长」），超出部分扔进 COO 用分解③处理</td><td>两个 kernel、两份存储；w 要调</td><td>大多数行短、少数行长尾</td></tr>
+<tr><td><b>SELL-C-σ</b></td><td>先按行长排序（σ 窗口内），再每 C 行一块做块内 ELL；块内 max 代替全局 max</td><td>排序（第 13 章）+ x/y 置换的 gather/scatter</td><td>SIMD 宽度大的硬件、倾斜矩阵</td></tr>
+<tr><td><b>CSR5</b></td><td>CSR 按 nnz 均分成定长 tile，tile 内用 bit-flag 标记行边界，线程块按 tile 领工作</td><td>格式转换与 bit 解码逻辑</td><td>极端倾斜、跨平台（CPU/GPU 通用）</td></tr>
+</table>
+
+<p>「先排序再分块」的直觉：ELL 的浪费 = Σ(块max − 行长)。排序让相近行长聚在同一块，块 max 贴近块内平均，浪费骤降。用 §5 的 8 行例子实算（已按长度降序，C=4）：</p>
+
+<div class="fig">
+<svg id="c15f3" viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ELL 填充浪费的几何与 SELL-C-σ 分块对比">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c15f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">ELL 的填充浪费与 SELL-C-σ 的分块止损</text>
+
+  <text x="60" y="80" font-size="12" fill="#b3261e">ELL 存储矩形：8×64 = 512 槽位</text>
+  <rect x="54" y="92" width="352" height="204" fill="none" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <g fill="#2456c4">
+    <rect x="60" y="98" width="32" height="192"/><rect x="104" y="194" width="32" height="96"/>
+    <rect x="148" y="242" width="32" height="48"/><rect x="192" y="266" width="32" height="24"/>
+    <rect x="236" y="278" width="32" height="12"/><rect x="280" y="284" width="32" height="6"/>
+    <rect x="324" y="287" width="32" height="3"/><rect x="368" y="287" width="32" height="3"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="76" y="310">r0</text><text x="120" y="310">r1</text><text x="164" y="310">r2</text><text x="208" y="310">r3</text>
+    <text x="252" y="310">r4</text><text x="296" y="310">r5</text><text x="340" y="310">r6</text><text x="384" y="310">r7</text>
+  </g>
+  <g font-size="11" fill="#5a6272">
+    <text x="60" y="336">nnz=128 → 填充率 25%，浪费 75%</text>
+    <text x="60" y="356">蓝色是数据，虚线框内其余全是填充</text>
+  </g>
+
+  <line x1="420" y1="190" x2="466" y2="190" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c15f3a)"/>
+  <text x="443" y="178" font-size="11" fill="#5a6272" text-anchor="middle">排序</text>
+
+  <text x="480" y="56" font-size="13" font-weight="bold" fill="#2f9e63">SELL-C-σ：按行长排序 + 分块（C=4）</text>
+  <rect x="480" y="92" width="150" height="204" fill="none" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <g fill="#e8862a">
+    <rect x="486" y="98" width="28" height="192"/><rect x="522" y="194" width="28" height="96"/>
+    <rect x="558" y="242" width="28" height="48"/><rect x="594" y="266" width="28" height="24"/>
+  </g>
+  <rect x="680" y="278" width="150" height="18" fill="none" stroke="#2f9e63" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <g fill="#2f9e63">
+    <rect x="686" y="278" width="28" height="12"/><rect x="722" y="284" width="28" height="6"/>
+    <rect x="758" y="287" width="28" height="3"/><rect x="794" y="287" width="28" height="3"/>
+  </g>
+  <g font-size="11" fill="#5a6272">
+    <text x="480" y="316">chunk0：max=64 → 256 槽</text>
+    <text x="680" y="316">chunk1：max=4 → 16 槽</text>
+    <text x="480" y="364">代价：行排序（第 13 章）+ x/y 置换</text>
+  </g>
+  <text x="480" y="344" font-size="11" font-weight="bold" fill="#1f7a49">合计 272 槽，比纯 ELL 省 46.9%</text>
+</svg>
+</div>
+<p class="cap"><b>图 15-3</b>｜左：纯 ELL 的存储矩形由最长行（64）撑起，8 行共 512 槽只装 128 个非零元，浪费 75%。右：按行长排序后每 4 行一块，块内补齐——chunk1 的 max 只有 4，两块合计 272 槽，省 46.9%。σ 是排序窗口（允许只在窗口内排序以省排序成本），C 是块高，两者都要按硬件 SIMD 宽度调。</p>
+
+<pre><code class="language-python">lens = [64, 32, 16, 8, 4, 2, 1, 1]
+n, work = len(lens), sum(lens)
+ell = n * max(lens)                    # 纯 ELL 槽位
+C = 4                                  # SELL-C-σ：块高 4（已按行长排序）
+chunks = [lens[i:i+C] for i in range(0, n, C)]
+sell = sum(C * max(ch) for ch in chunks)
+print("ELL slots:", ell, " SELL slots:", sell, " saving:", 1 - sell/ell)
+w = 4                                  # HYB：ELL 宽度 4，溢出进 COO
+covered = sum(min(l, w) for l in lens)
+overflow = work - covered
+hyb = n*w*8 + overflow*12
+csr = 8*work + 4*(n+1)
+print("HYB bytes:", hyb, " pure ELL:", ell*8, " CSR:", csr)
+print("ELL covered nnz:", covered, " overflow to COO:", overflow)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：</p>
+<pre><code class="language-plaintext">ELL slots: 512  SELL slots: 272  saving: 0.46875
+HYB bytes: 1504  pure ELL: 4096  CSR: 1060
+ELL covered nnz: 24  overflow to COO: 104
+</code></pre>
+
+<p>注意 HYB 的账：1504 B 比纯 ELL 的 4096 B 好得多，但<b>仍比 CSR 的 1060 B 贵</b>——这个极端倾斜的例子里 CSR 本来就是存储最优。HYB/SELL 的价值不在省存储，而在<b>把执行变规整</b>：ELL 部分零分歧、可预测访存，长尾交给分解③。存储账与执行账要分开算，这是本章反复出现的主题。</p>
+
+<div class="infer">C 与 σ 的选取没有闭式最优：C 通常对齐硬件 SIMD/warp 宽度（GPU 上常见 4–32），σ 越大排序越贵但块内越整齐。CSR5 的 tile 大小同理。这些参数在论文里都是按矩阵集合调出来的经验值；换一批矩阵应当重新扫参，而不是照抄。</div>
+
+<h2 id="s24">8. 2:4 结构化稀疏：硬件约束换来的 2 倍算力</h2>
+
+<p>前面所有格式都是「软件适应数据」。Ampere（sm_80）起的 Sparse Tensor Core 反过来：<b>数据适应硬件</b>。约束是——沿 K 维每 4 个连续元素里<b>至多 2 个非零</b>（不足 2 个就补零；训练时通常以恰好 2 个为目标）。满足约束的权重可以：</p>
+
+<ul>
+  <li><b>存储减半</b>：只存 2 个值 + 每值 2 bit 的位置 metadata（组内 4 选 2，2 bit 足够编码一个位置）。</li>
+  <li><b>算力翻倍</b>：Tensor Core 每周期喂进来的有效 MAC 数翻倍——A100 BF16 稠密 312 TFLOPS，2:4 稀疏口径 624 TFLOPS（见<a href="pmpp-t0-overview.html#hw">表 0-1</a> 的推断框；本系列 roofline 一律用稠密值）。</li>
+</ul>
+
+<p>metadata 开销账（fp16 权重，每组 4 元素）：稠密 4×16 = 64 bit；2:4 存 2 个值 32 bit + metadata 每<b>值</b> 2 bit × 2 值 = 4 bit，合计 36 bit。<b>36/64 = 56.25%</b>，metadata 相对稠密只占 4/64 = <b>6.25%</b>。对比 CSR 的索引占 52.4%（§3）——差了一个数量级，因为 2 bit 编码的是「组内位置」而不是全局列号。</p>
+
+<pre><code class="language-python">n = 10**6
+dense_fp16 = 2 * n * n
+nnz = n*n // 2
+s24 = nnz*2 + (n*n//4) * 0.5           # 每组 4 元素 4 bit metadata = 0.5 B
+print("dense fp16:", dense_fp16/1e9, "GB")
+print("2:4:", s24/1e9, "GB   ratio:", s24/dense_fp16)
+print("metadata overhead:", 4/64)
+w = 4096
+print("4096x4096 fp16 dense:", w*w*2/1e6, "MB  2:4:", (w*w//2*2 + w*w//4*0.5)/1e6, "MB")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑；metadata 口径出自 NVIDIA《Accelerating Sparse Deep Neural Networks》arXiv:2104.08378：2 bit <b>每非零值</b>，即每 4 元素组 4 bit）：</p>
+<pre><code class="language-plaintext">dense fp16: 2000.0 GB
+2:4: 1125.0 GB   ratio: 0.5625
+metadata overhead: 0.0625
+4096x4096 fp16 dense: 33.554432 MB  2:4: 18.874368 MB
+</code></pre>
+
+<div class="trap">「2 bit metadata」是<b>每个非零值</b> 2 bit，不是每 4 元素组 2 bit——后者会算出 3.1% 的错误开销。正确口径：每组 4 bit，相对 fp16 稠密 6.25%，压缩到 56.25%（不是恰好 50%）。另外厂商宣传的「稀疏峰值 624/1979 TFLOPS」与稠密峰值是<b>两个口径</b>：只有满足 2:4 约束且走 cuSPARSELt/cuBLASLt 稀疏路径才拿得到。本系列所有 roofline 一律用表 0-1 的稠密峰值。</div>
+
+<p><b>为什么 2:4 能拿到 2 倍算力，而通用稀疏不能？</b>答案就是本章的中心张力反过来用：</p>
+
+<ol>
+  <li><b>位置可预测</b>：非零元的位置被约束在每组 4 选 2，硬件用一个 2-bit 索引的多路选择器就能从稠密流里挑出有效值——不需要读全局列号、不需要 gather、不需要间接层。</li>
+  <li><b>访存规整</b>：压缩后的值流仍是连续的，带宽需求恰好减半，Tensor Core 的流水线不用为不规则访问停顿。</li>
+  <li><b>负载天然均衡</b>：每个 4 元素组的工作量恒定，不存在行长度倾斜——§5 的整章问题被约束直接消灭。</li>
+</ol>
+
+<p>通用稀疏（CSR/COO）三样全缺：索引要读、x 要 gather、行长要倾斜。所以它的收益止步于「少算零」（带宽瓶颈下约等于存储压缩比），拿不到算力翻倍。<b>规整性是可以被硬件定价的</b>——2:4 用 50% 的表达自由换 2 倍吞吐，这笔交易只在「剪掉一半权重不掉点」时成立（§10 工程侧栏谈现实）。</p>
+
+<h2 id="demo">9. 交互 demo：格式 × 分解 → 存储与 warp 负载</h2>
+
+<p>原型：滑块 → SVG 变换（第 0 篇 §6.1）。上半：非零分布热图（32×32 采样示意）+ 当前格式的数组布局条；下半：一条 warp 的 32 条 lane 的工作量条形图（蓝 = 有效工作，红 = 空转），红虚线是 makespan。八张输出卡片：存储、压缩比、ELL 填充浪费、warp 效率、FLOPs、访存字节、AI、理论最短时间。</p>
+
+<p>模型口径（与 §3/§5/§6 一致）：行长度由分布生成——均匀 / 幂律（len ∝ 1/rank，调和级数归一到目标平均行长）/ 带状（对角带宽 = 平均行长）/ 单行极长（第 0 行独占 avg·n/2 个非零元，行长以 n 封顶）。warp 面板取<b>前 32 行</b>：①makespan = 最长行；②makespan = Σceil(len/32)；③乘法段 makespan = ceil(work/32)。访存下界：COO 16·nnz+4n、CSR/CSC 12·nnz+8n、ELL 8·n·max+4·nnz+4n（填充也要读）、2:4 按 fp16 值 + metadata + x/y。t_min = max(F/峰值, B/带宽)，峰值取表 0-1 <b>稠密</b>值（2:4 用 BF16 稠密峰值）。全部为工作量/流量模型，非实测。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c15p-band">均匀带状 CSR</button>
+    <button type="button" id="c15p-powtpr">幂律 CSR thread-per-row（低效）</button>
+    <button type="button" id="c15p-powwpr">幂律 CSR warp-per-row</button>
+    <button type="button" id="c15p-powell">幂律 ELL（填充爆炸）</button>
+    <button type="button" id="c15p-s24">2:4 结构化</button>
+    <button type="button" id="c15p-heavy">单行极长 COO + thread-per-nnz</button>
+  </div>
+  <div class="ctl">
+    <label>n = 2^<input type="range" id="c15s-n" min="3" max="20" step="1" value="10"><span class="val" id="c15v-n">1024</span></label>
+    <label>平均 nnz/行<input type="range" id="c15s-avg" min="1" max="256" step="1" value="16"><span class="val" id="c15v-avg">16</span></label>
+    <label>行长度分布<select id="c15s-dist">
+      <option value="uniform">均匀</option>
+      <option value="power" selected>幂律</option>
+      <option value="band">带状</option>
+      <option value="heavy">单行极长</option>
+    </select></label>
+    <label>格式<select id="c15s-fmt">
+      <option value="coo">COO</option>
+      <option value="csr" selected>CSR</option>
+      <option value="csc">CSC</option>
+      <option value="ell">ELL</option>
+      <option value="s24">2:4 结构化</option>
+    </select></label>
+    <label>分解<select id="c15s-dec">
+      <option value="tpr" selected>thread-per-row</option>
+      <option value="wpr">warp-per-row</option>
+      <option value="tpn">thread-per-nnz</option>
+    </select></label>
+    <label>GPU<select id="c15s-gpu">
+      <option value="a100">A100 SXM4</option>
+      <option value="h100" selected>H100 SXM5</option>
+      <option value="4090">RTX 4090</option>
+    </select></label>
+  </div>
+  <div class="out-grid" id="c15dm-out"></div>
+  <p class="dnote" id="c15dm-note">拖动滑块或点预置按钮。</p>
+</div>
+
+<div class="fig">
+<svg id="c15dm-svg" viewBox="0 0 900 660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="稀疏格式与并行分解的动态示意图：热图、数组布局与 warp 负载条形图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">稀疏格式 × 并行分解：存储、访存与 warp 负载</text>
+
+  <text x="60" y="48" font-size="12" fill="#5a6272">非零分布热图（32×32 采样示意）</text>
+  <rect x="60" y="60" width="224" height="224" fill="#fbfbfd" stroke="#e3e7ee"/>
+  <g id="c15dm-heat" fill="#2456c4">
+    <rect x="60" y="60" width="6.5" height="6.5"/><rect x="67" y="60" width="6.5" height="6.5"/><rect x="60" y="67" width="6.5" height="6.5"/>
+  </g>
+  <text id="c15dm-fmtname" x="340" y="48" font-size="13" font-weight="bold" fill="#2456c4">CSR：row_ptr[n+1] + col_idx[nnz] + val[nnz]</text>
+  <g id="c15dm-arrays" font-size="11" fill="#5a6272">
+    <rect x="470" y="70" width="120" height="18" fill="#eef3fc" stroke="#2456c4"/>
+    <text x="340" y="84">row_ptr</text><text x="598" y="84">1025 项</text>
+  </g>
+  <line x1="40" y1="316" x2="860" y2="316" stroke="#e3e7ee" stroke-width="1.2"/>
+  <text id="c15dm-wtitle" x="60" y="340" font-size="13" font-weight="bold" fill="#1a1f2e">一个 warp 的 32 条 lane：蓝 = 有效工作，红 = 空转</text>
+  <line id="c15dm-mk" x1="50" y1="390" x2="860" y2="390" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text id="c15dm-mktxt" x="858" y="382" font-size="11" fill="#b3261e" text-anchor="end">makespan = 1024 步（warp 等最慢 lane）</text>
+  <g font-size="11" fill="#5a6272">
+    <text x="60" y="302">行 ↓（采样 32 行）</text><text x="292" y="72">列 →</text>
+    <text id="c15dm-arrnote" x="340" y="282">条宽 ∝ 元素数（按最长数组归一）；红色段 = ELL 填充</text>
+    <text x="56" y="372">每 lane 工作量（按 makespan 归一）</text>
+  </g>
+
+  <g fill="#f3c9c5">
+    <rect id="c15dm-i0" x="56" y="390" width="19" height="0"/><rect id="c15dm-i1" x="81" y="390" width="19" height="130"/>
+    <rect id="c15dm-i2" x="106" y="390" width="19" height="130"/><rect id="c15dm-i3" x="131" y="390" width="19" height="130"/>
+    <rect id="c15dm-i4" x="156" y="390" width="19" height="130"/><rect id="c15dm-i5" x="181" y="390" width="19" height="130"/>
+    <rect id="c15dm-i6" x="206" y="390" width="19" height="130"/><rect id="c15dm-i7" x="231" y="390" width="19" height="130"/>
+    <rect id="c15dm-i8" x="256" y="390" width="19" height="130"/><rect id="c15dm-i9" x="281" y="390" width="19" height="130"/>
+    <rect id="c15dm-i10" x="306" y="390" width="19" height="130"/><rect id="c15dm-i11" x="331" y="390" width="19" height="130"/>
+    <rect id="c15dm-i12" x="356" y="390" width="19" height="130"/><rect id="c15dm-i13" x="381" y="390" width="19" height="130"/>
+    <rect id="c15dm-i14" x="406" y="390" width="19" height="130"/><rect id="c15dm-i15" x="431" y="390" width="19" height="130"/>
+    <rect id="c15dm-i16" x="456" y="390" width="19" height="130"/><rect id="c15dm-i17" x="481" y="390" width="19" height="130"/>
+    <rect id="c15dm-i18" x="506" y="390" width="19" height="130"/><rect id="c15dm-i19" x="531" y="390" width="19" height="130"/>
+    <rect id="c15dm-i20" x="556" y="390" width="19" height="130"/><rect id="c15dm-i21" x="581" y="390" width="19" height="130"/>
+    <rect id="c15dm-i22" x="606" y="390" width="19" height="130"/><rect id="c15dm-i23" x="631" y="390" width="19" height="130"/>
+    <rect id="c15dm-i24" x="656" y="390" width="19" height="130"/><rect id="c15dm-i25" x="681" y="390" width="19" height="130"/>
+    <rect id="c15dm-i26" x="706" y="390" width="19" height="130"/><rect id="c15dm-i27" x="731" y="390" width="19" height="130"/>
+    <rect id="c15dm-i28" x="756" y="390" width="19" height="130"/><rect id="c15dm-i29" x="781" y="390" width="19" height="130"/>
+    <rect id="c15dm-i30" x="806" y="390" width="19" height="130"/><rect id="c15dm-i31" x="831" y="390" width="19" height="130"/>
+  </g>
+  <g fill="#2456c4">
+    <rect id="c15dm-b0" x="56" y="390" width="19" height="190"/><rect id="c15dm-b1" x="81" y="520" width="19" height="60"/>
+    <rect id="c15dm-b2" x="106" y="520" width="19" height="60"/><rect id="c15dm-b3" x="131" y="520" width="19" height="60"/>
+    <rect id="c15dm-b4" x="156" y="520" width="19" height="60"/><rect id="c15dm-b5" x="181" y="520" width="19" height="60"/>
+    <rect id="c15dm-b6" x="206" y="520" width="19" height="60"/><rect id="c15dm-b7" x="231" y="520" width="19" height="60"/>
+    <rect id="c15dm-b8" x="256" y="520" width="19" height="60"/><rect id="c15dm-b9" x="281" y="520" width="19" height="60"/>
+    <rect id="c15dm-b10" x="306" y="520" width="19" height="60"/><rect id="c15dm-b11" x="331" y="520" width="19" height="60"/>
+    <rect id="c15dm-b12" x="356" y="520" width="19" height="60"/><rect id="c15dm-b13" x="381" y="520" width="19" height="60"/>
+    <rect id="c15dm-b14" x="406" y="520" width="19" height="60"/><rect id="c15dm-b15" x="431" y="520" width="19" height="60"/>
+    <rect id="c15dm-b16" x="456" y="520" width="19" height="60"/><rect id="c15dm-b17" x="481" y="520" width="19" height="60"/>
+    <rect id="c15dm-b18" x="506" y="520" width="19" height="60"/><rect id="c15dm-b19" x="531" y="520" width="19" height="60"/>
+    <rect id="c15dm-b20" x="556" y="520" width="19" height="60"/><rect id="c15dm-b21" x="581" y="520" width="19" height="60"/>
+    <rect id="c15dm-b22" x="606" y="520" width="19" height="60"/><rect id="c15dm-b23" x="631" y="520" width="19" height="60"/>
+    <rect id="c15dm-b24" x="656" y="520" width="19" height="60"/><rect id="c15dm-b25" x="681" y="520" width="19" height="60"/>
+    <rect id="c15dm-b26" x="706" y="520" width="19" height="60"/><rect id="c15dm-b27" x="731" y="520" width="19" height="60"/>
+    <rect id="c15dm-b28" x="756" y="520" width="19" height="60"/><rect id="c15dm-b29" x="781" y="520" width="19" height="60"/>
+    <rect id="c15dm-b30" x="806" y="520" width="19" height="60"/><rect id="c15dm-b31" x="831" y="520" width="19" height="60"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="65" y="600">0</text><text x="165" y="600">4</text><text x="265" y="600">8</text>
+    <text x="365" y="600">12</text><text x="465" y="600">16</text><text x="565" y="600">20</text>
+    <text x="665" y="600">24</text><text x="765" y="600">28</text><text x="840" y="600">31</text>
+    <text x="450" y="634">lane 编号；条形高度按当前 makespan 归一。thread-per-row 的红色空转来自行长度倾斜</text>
+  </g>
+</svg>
+</div>
+<p class="cap"><b>图 15-4</b>｜动态 demo。热图是 32×32 的<b>采样示意</b>（大 n 时按比例缩放行长，不代表真实坐标）；数组条宽按元素数归一，ELL/2:4 的红色段是填充或 metadata。warp 面板取前 32 行：①每 lane 一行，②每 lane 跨步分摊 32 行，③乘积均分。预置「幂律 CSR thread-per-row」与「幂律 CSR warp-per-row」只差一个 select，对比红色空转的面积就是 §5 那笔账的可视化。</p>
+
+<p>六个预置各自在演示什么：</p>
+
+<table>
+<tr><th>预置</th><th>参数</th><th>看点</th></tr>
+<tr><td>均匀带状 CSR</td><td>n=4096，平均 8，带状，①</td><td>行长均匀时①几乎无空转——scalar 的主场</td></tr>
+<tr><td>幂律 CSR thread-per-row</td><td>n=1024，平均 16，幂律，①</td><td>第 0 行独大（顶到满行 n），红色空转铺满，效率仅 ≈23%</td></tr>
+<tr><td>幂律 CSR warp-per-row</td><td>同上，②</td><td>只换分解，空转面积骤减——倾斜被 32 路分摊</td></tr>
+<tr><td>幂律 ELL</td><td>同上，ELL</td><td>存储卡片爆炸：填充率 &lt;2%，压缩比可能 &lt;1（比稠密还大）</td></tr>
+<tr><td>2:4 结构化</td><td>n=1024，格式 2:4</td><td>nnz 强制 n²/2，热图呈 4 选 2 规则花纹；存储 ≈ fp16 稠密的 56.25%，warp 零空转</td></tr>
+<tr><td>单行极长 COO + ③</td><td>n=1024，平均 16，单行极长，COO，③</td><td>hub 行独占一整行（n 个非零元）；③的乘法段依然完美均衡，但访存卡片显示 COO 的 16 B/nnz 最贵</td></tr>
+</table>
+
+<h2 id="eng">10. 工程侧栏：cuSPARSE、稀疏注意力、剪枝与 GNN</h2>
+
+<div class="eng">
+
+<h3>10.1 cuSPARSE：工业上不要手写 SpMV</h3>
+
+<p>NVIDIA 的 <a href="https://docs.nvidia.com/cuda/cusparse/">cuSPARSE</a> 库把本章的取舍做成了自动决策：generic API <code>cusparseSpMV</code> 支持 CSR/CSC/COO 三种布局，算法参数 <code>CUSPARSE_SPMV_ALG_DEFAULT</code> 让库按矩阵形状自选实现（内部就是 scalar/vector/merge-path 等路线的启发式切换）；SpMM（稀疏×稠密，GNN 用）对应 <code>cusparseSpMM</code> 与 <code>CUSPARSE_SPMM_ALG_DEFAULT</code>。库还做 analyze 阶段（<code>cusparseSpMV_analysis</code>）预分析行结构。<b>除非你的格式特殊（CSR5/SELL 变体）或要融合上下游 kernel，否则手写 SpMV 很难赢过库</b>——它已经把 Bell &amp; Garland 之后十几年的调优吃进去了。2:4 结构化稀疏则走 cuSPARSELt（轻量库，专管 2:4 的压缩与稀疏 GEMM），参考 NVIDIA 的 <a href="https://developer.nvidia.com/blog/exploiting-ampere-structured-sparsity-with-cusparselt/">cuSPARSELt 博客</a>。</p>
+
+<h3>10.2 稀疏注意力：块级 CSR 让访存重新规整</h3>
+
+<p>长上下文 attention 的 \(S \times S\) 分数矩阵天然稀疏（局部窗口、文档掩码、top-k 选择）。block-sparse attention 把 KV 切成 block（如 64/128 token），只计算被选中的 block 对——<b>本质是块粒度的 CSR</b>：block 行指针 + block 列索引 + 稠密块内 GEMM。它比元素级稀疏快的根本原因正是本章主线：<b>块粒度把不规则重新变规整</b>——块内是标准 Tensor Core GEMM（第 23 章），索引开销从每元素 8 B 摊薄到每 block 8 B。</p>
+
+<p>block 大小的权衡：block 边长 b 时，metadata 从元素级的 \(8 \cdot nnz\) 降到约 \(8 \cdot nnz/b^2\)，但选择粒度变粗——b 越大，「选中块里其实没用的元素」越多，白算的 FLOPs 越多。b=128、S=8192 时块索引只有 64×64=4096 项（32 KB），相对 KV 流量可忽略；b=16 则 metadata 与白算都显著。掩码的生成（选哪些块）常常就是一次<a href="pmpp-c14-filtering.html">第 14 章</a>的过滤/compaction。仓库的 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>覆盖了块稀疏与 FlashAttention 结合的谱系；<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>可以算块选择率对 AI 的影响。</p>
+
+<h3>10.3 2:4 剪枝在 LLM 里的现实</h3>
+
+<p>「训练后把一半权重剪掉恰好满足 2:4 且不掉点」基本做不到：稠密训练出的权重，每组 4 个里恰好 2 个显著的概率很低，硬剪会伤精度。NVIDIA 的《Accelerating Sparse Deep Neural Networks》（<a href="https://arxiv.org/abs/2104.08378">arXiv:2104.08378</a>）给出的路线是<b>带约束训练</b>：从头训练或微调时就施加 2:4 掩码（配合重排/再分配让重要权重落进同组），在 ResNet/BERT 类模型上恢复到接近稠密的精度。</p>
+
+<div class="infer">对 LLM 的现实判断（经验推断，非文献结论）：2:4 在 LLM 主干上尚未成为主流部署手段——LLM 权重对剪枝更敏感、且量化（INT8/FP8/INT4）这条「不丢结构信息」的压缩路线收益更稳。2:4 与量化可以叠加（稀疏 Tensor Core 支持 INT8/FP8），但「剪一半 + 量一半」的精度损失要逐模型验证。看到「2:4 免费提速 2 倍」的宣传，先问三件事：精度掉了多少、是否走了 cuSPARSELt 路径、GEMM 形状是否够大够规整。</div>
+
+<h3>10.4 GNN 聚合就是一次 SpMM</h3>
+
+<p>GNN 的消息传递 \(H' = \hat{A} H W\)：邻接矩阵 \(\hat{A}\)（稀疏）× 特征矩阵 H（稠密）——这是 SpMV 的矩阵版 SpMM，分解与倾斜问题原样继承。社交/引用图是幂律度分布：hub 节点的行长度可以是平均的千倍，正是 §5 的 6.25% 场景放大版。工程上要么用 cuSPARSE SpMM，要么按度分桶（长行给 warp、短行给 thread——本章三种分解的混合调度），要么干脆采样邻居把行长截断（GraphSAGE 式）。<a href="pmpp-c17-graph-traversal.html">第 17 章</a>图遍历会把这个问题变成动态前沿版本：每一跳的活跃节点集合都在变，倾斜随之变化。</p>
+
+<h3>10.5 接续阅读</h3>
+
+<p>本章的每个工具都有出处章：<a href="pmpp-c06-performance.html">第 6 章</a>（合并访存/stride 账）、<a href="pmpp-c10-reduction.html">第 10 章</a>（shuffle 归约）、<a href="pmpp-c11-scan.html">第 11 章</a>（分段 scan）、<a href="pmpp-c13-sorting.html">第 13 章</a>（SELL 的行排序）、<a href="pmpp-c14-filtering.html">第 14 章</a>（COO 的构造）、<a href="pmpp-c17-graph-traversal.html">第 17 章</a>（倾斜的动态版）。用 Triton/CUTLASS 自己写块稀疏 kernel 的 DSL 视角见仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>；硬件常数一律回<a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a>取数。</p>
+
+</div>
+
+<h2 id="check">11. 自查清单</h2>
+
+<ul class="checklist">
+  <li>n=10⁶、nnz=10⁷ 的 fp32 矩阵，稠密与 CSR 各要多少字节？压缩比多少？<span class="ans">→ 稠密 4×10¹² B = 4 TB；CSR = 8×10⁷ + 4×(10⁶+1) = 84.0 MB；约 47619 倍（§3，python 复核）。</span></li>
+  <li>CSR 的三个数组各存什么？row_ptr 为什么长度是 n+1？空行怎么表示？<span class="ans">→ row_ptr 存每行非零元起点（末位 = nnz），col_idx 存列号，val 存值；n+1 是为了用半开区间 [ptr[r], ptr[r+1]) 表达行长；空行 = 相邻指针相等（§2.2）。</span></li>
+  <li>COO 为什么允许重复坐标？这对应什么语义？哪个章的输出天然是 COO？<span class="ans">→ 构造期各线程独立 append 无需协调；重复坐标按求和语义累加；第 14 章过滤/compaction 的输出（§2.1）。</span></li>
+  <li>ELL 的存储由什么决定？max=1000、平均行长 10、n=10⁶ 时 ELL 是 CSR 的多少倍？<span class="ans">→ 由最长行 max 决定：8·n·max；8 GB vs 84 MB ≈ 95.2 倍，填充率仅 1%。ELL 只适合行长接近均匀的矩阵（§3）。</span></li>
+  <li>行长度 [64,32,16,8,4,2,1,1] 时，thread-per-row 的 warp 效率是多少？怎么算？<span class="ans">→ work=128，makespan=64，效率 = 128/(32×64) = 6.25%；warp-per-row 是 9 个 warp-step、44.4%；thread-per-nnz 乘法段 4 步、100%（§5 枚举）。</span></li>
+  <li>SpMV 的三类访存里哪类最伤？x 的复用靠什么？n=10⁶ 时 x 装得进 L2 吗？<span class="ans">→ x[col_idx] 的间接 gather 最伤（地址由数据决定）；复用靠 L2；x 只有 4 MB，三张卡 L2（40/50/72 MB）都装得下，但命中延迟与列分布仍影响实际流量（§6，.infer）。</span></li>
+  <li>SpMV 的 AI 约多少？对照 A100 FP32 脊点说明它是什么瓶颈。<span class="ans">→ AI = 2nnz/(12nnz+8n) ≈ 0.156 FLOP/B，脊点 9.56 的 1/61，深度带宽瓶颈；优化主战场是减搬运与修负载，不是堆算力（§6）。</span></li>
+  <li>2:4 稀疏的 metadata 开销是多少？为什么它能拿 2 倍算力而 CSR 不能？<span class="ans">→ 每非零值 2 bit（每组 4 元素 4 bit），相对 fp16 稠密 6.25%，存储压到 56.25%；因为位置可预测（组内 mux）、访存规整、负载恒定——通用稀疏三样全缺（§8）。注意本系列 roofline 一律用稠密峰值。</span></li>
+</ul>
+
+<h2 id="ex">12. 习题</h2>
+
+<ol>
+  <li><b>格式手算。</b>对 \(B = \begin{bmatrix}0&2&0&0&0\\3&0&0&4&0\\0&0&5&0&0\\0&6&0&0&7\\0&0&0&0&0\end{bmatrix}\)：(a) 写出 CSR 与 CSC 的全部数组；(b) 写出 ELL（K=2）的两个矩形；(c) 算 dense/COO/CSR/ELL 的字节数并排序；(d) 手算 \(B \cdot [1,1,1,1,1]^{\mathsf T}\)，注意空行。</li>
+  <li><b>存储与密度。</b>n=10⁵：(a) 均匀行长 50 时，dense/CSR/ELL 各多少字节？(b) 换成幂律分布、nnz 不变但 max=5000，ELL 变成多少？是 CSR 的几倍？(c) 用 §3 的盈亏平衡式说明为什么 (a) 里 CSR 与 ELL 几乎一样大。</li>
+  <li><b>倾斜与 vector 宽度。</b>行长度 [128,64,32,16,8,4,2,2]（work=256）：(a) thread-per-row 效率；(b) warp-per-row（宽度 32）的 step 数与效率；(c) 宽度 8 的 vector 的 step 数与效率；(d) ③乘法段 step 数；(e) 宽度 8 效率更高，为什么不一定更快？</li>
+  <li><b>2:4 账。</b>4096×4096 的 fp16 权重：(a) 稠密字节数；(b) 满足 2:4 后的值 + metadata 字节数与压缩比；(c) metadata 相对稠密的百分比；(d) 为什么本系列 roofline 仍用 312/989 TFLOPS 而不是 624/1979？</li>
+  <li><b>HYB 取舍。</b>沿用 §7 的 8 行例子（work=128）：ELL 宽度 w=4 的 HYB 总字节是多少？与纯 ELL、CSR 比如何？既然 CSR 存储最省，HYB 存在的理由是什么？w 取 1 或 64 会怎样？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) nnz=6，行长度 [1,2,1,2,0]。CSR：row_ptr = [0,1,3,4,6,6]，col_idx = [1,0,3,2,1,4]，val = [2,3,4,5,6,7]。CSC（按列排）：col_ptr = [0,1,3,4,5,6]，row_idx = [1,0,3,2,1,3]，val = [3,2,6,5,4,7]。(b) K=2：col = [[1,−1],[0,3],[2,−1],[1,4],[−1,−1]]，val = [[2,0],[3,4],[5,0],[6,7],[0,0]]。(c) dense = 4×25 = 100 B；COO = 12×6 = 72 B；CSR = 8×6+4×6 = 72 B；ELL = 5×2×8 = 80 B。排序：COO = CSR (72) &lt; ELL (80) &lt; dense (100)——n 太小时稠密的劣势还没显现，但 COO 已追平 CSR（固定开销 4(n+1) 与每元素 4 B 的差在 nnz≈n 时抵消）。(d) y = [2, 3+4, 5, 6+7, 0] = [2,7,5,13,0]；第 4 行全零，row_ptr[4]=row_ptr[5]=6，循环零次，y[4]=0。以上与 §2.5 同款 numpy 镜像复核一致。</li>
+  <li>(a) nnz = 10⁵×50 = 5×10⁶。dense = 4×10¹⁰ B = 40 GB；CSR = 8×5×10⁶ + 4×(10⁵+1) = 40.4 MB；ELL = 8×10⁵×50 = 40 MB（均匀时 max=平均，ELL 没有填充，还省了 row_ptr）。(b) ELL = 8×10⁵×5000 = 4×10⁹ B = 4 GB；CSR 不变 40.4 MB；ELL/CSR ≈ 99.0 倍。(c) 均匀分布下 max = nnz/n，ELL = 8n·max = 8nnz，与 CSR 的主项相同，只差 row_ptr 的 4(n+1)；ELL 的灾难完全来自 max 与平均的偏离（倾斜），不来自格式本身。</li>
+  <li>(a) makespan = 128，效率 = 256/(32×128) = 6.25%。(b) steps = ceil(len/32) 逐行 = [4,2,1,1,1,1,1,1]，合计 12；效率 = 256/(32×12) = 66.7%。(c) 宽度 8：steps = [16,8,4,2,1,1,1,1] = 34；容量 = 8×34 = 272 lane-step；效率 = 256/272 = 94.1%。(d) ceil(256/32) = 8 步，效率 100%（乘法段）。(e) 宽度 8 的 lane 利用率高，但总 step 数 34 &gt; 12：若 GPU 上有海量 warp 可并行（占用率足够），makespan 由<b>总步数×每步时间</b>决定，宽度 32 的 12 步反而先完成；宽度 8 只在「行都很短、warp 数量受行数限制」时才赢。效率是利用率指标，不是时间指标——两者差一个并行度因子。</li>
+  <li>(a) 4096² = 16,777,216 元素 × 2 B = 33.55 MB。(b) nnz = 8,388,608；值 2 B×nnz = 16.78 MB；metadata 每组 4 bit = 0.5 B × (4096²/4) = 2.10 MB；合计 18.87 MB，压缩比 18.87/33.55 = 0.5625。(c) 2.10/33.55 = 6.25%（= 4 bit/64 bit）。(d) 624/1979 是「满足 2:4 约束且走稀疏 Tensor Core 路径」的口径；本系列契约（第 0 篇表 0-1）一律用稠密峰值做 roofline，稀疏收益单独显式说明，避免把两个口径混进同一笔账。</li>
+  <li>w=4：ELL 部分 8×4 = 32 槽 ×8 B = 256 B，覆盖 min(len,4) 之和 = 4+4+4+4+4+2+1+1 = 24 个非零元；溢出 128−24 = 104 个进 COO，104×12 = 1248 B；合计 1504 B。纯 ELL = 512×8 = 4096 B，CSR = 8×128+4×9 = 1060 B。HYB 比纯 ELL 省 63%，但仍比 CSR 贵 42%。HYB 的理由是<b>执行规整</b>：ELL 部分零分歧、访存可预测，长尾走分解③，执行时间可能优于 CSR scalar（存储账 ≠ 执行账，§7）。w=1 时 ELL 只覆盖 8 个非零元、COO 装 120 个（1440+64=1504 B 恰好相同——因为 w 从 4 降到 1 省下的 ELL 槽位与多出的 COO 条目在这个例子里抵消），退化接近纯 COO；w=64 退化为纯 ELL（4096 B）。w 应当取「大多数行的行长」，让 COO 尾巴尽量短。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 15 章 Sparse matrix computation</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>Bell, N., Garland, M. <i>Implementing Sparse Matrix-Vector Multiplication on Throughput-Oriented Processors</i>. SC 2009 — CSR scalar / CSR vector 等分解的系统比较，本章 §4 对照表的方法论出处。</li>
+  <li>Liu, W., Vinter, B. <i>CSR5: An Efficient Storage Format for Cross-Platform Sparse Matrix-Vector Multiplication</i>. ICS 2015 — §7 的 tile 化 CSR 思路。</li>
+  <li>Kreutzer, M., Hager, G., Wellein, G., Fehske, H. <i>A Unified Sparse Matrix Data Format for Efficient General Sparse Matrix-Vector Multiplication on Modern Processors with Wide SIMD Units</i>. SIAM J. Sci. Comput. 2014 — SELL-C-σ 原始论文。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — kernel 语法、warp shuffle（<code>__shfl_down_sync</code>）、atomicAdd。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>cuSPARSE Library Documentation</i> — <code>cusparseSpMV</code>/<code>cusparseSpMM</code>、CSR/CSC/COO 布局与算法选择参数。<a href="https://docs.nvidia.com/cuda/cusparse/">docs.nvidia.com/cuda/cusparse</a>。</li>
+  <li>Mishra, A. et al. <i>Accelerating Sparse Deep Neural Networks</i>. arXiv:2104.08378 — 2:4 结构化稀疏的约束训练与 metadata 口径（2 bit/非零值）。<a href="https://arxiv.org/abs/2104.08378">arxiv.org/abs/2104.08378</a>；另见 NVIDIA Ampere 架构白皮书与 <a href="https://developer.nvidia.com/blog/structured-sparsity-in-the-nvidia-ampere-architecture-and-applications-in-search-engines/">Structured Sparsity 博客</a>、<a href="https://developer.nvidia.com/blog/exploiting-ampere-structured-sparsity-with-cusparselt/">cuSPARSELt 博客</a>。</li>
+  <li>硬件常数：本系列<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 0-2</a>（A100 SXM4 80GB / H100 SXM5 80GB / RTX 4090 官方 datasheet 口径），本页所有带宽/峰值/L2 数字均取自该表，未另行反推。</li>
+  <li>本仓库接续阅读：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>（块稀疏注意力）、<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>、<a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c16-wavefront.html">第 16 章 Wavefront parallelism</a>——当依赖不是「行与行无关」而是「对角线方向递推」时，怎么把串行依赖切成一波一波的并行前沿。本章的负载不均在那里变成「波前宽度随时间变化」的新形态；配波前推进步进器与并行度曲线。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 15 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  /* ===== 纯模型 M：与 python 镜像逐位对齐（ES5，无 DOM 依赖） ===== */
+  var M = {};
+  M.sum = function (a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; };
+  M.max = function (a) { var m = 0; for (var i = 0; i < a.length; i++) if (a[i] > m) m = a[i]; return m; };
+
+  /* 行长度生成：n 行，目标平均行长 avg，分布 dist */
+  M.genRows = function (n, avg, dist) {
+    var lens = [], i;
+    if (dist === 'uniform') {
+      for (i = 0; i < n; i++) lens.push(Math.min(n, avg));
+    } else if (dist === 'power') {
+      var H = 0; for (i = 1; i <= n; i++) H += 1 / i;
+      var C = avg * n / H;
+      for (i = 0; i < n; i++) lens.push(Math.max(1, Math.min(n, Math.round(C / (i + 1)))));
+    } else if (dist === 'band') {
+      var bw = Math.max(1, Math.min(n, avg));
+      for (i = 0; i < n; i++) {
+        var lo = Math.max(0, i - Math.floor(bw / 2));
+        var hi = Math.min(n, lo + bw);
+        lo = Math.max(0, hi - bw);
+        lens.push(hi - lo);
+      }
+    } else if (dist === 'heavy') {
+      var big = Math.min(n, Math.round(avg * n / 2));
+      var rest = avg * n - big;
+      var base = Math.floor(rest / (n - 1)), rem = rest - base * (n - 1);
+      lens.push(big);
+      for (i = 1; i < n; i++) lens.push(Math.min(n, base + (i <= rem ? 1 : 0)));
+    }
+    return lens;
+  };
+
+  /* 存储字节：fp32 val + int32 idx；s24 为 fp16 val + 4bit/组 metadata */
+  M.storage = function (fmt, n, lens) {
+    var nnz = M.sum(lens), mx = M.max(lens);
+    var bytes;
+    if (fmt === 'coo') bytes = 12 * nnz;
+    else if (fmt === 'csr' || fmt === 'csc') bytes = 8 * nnz + 4 * (n + 1);
+    else if (fmt === 'ell') bytes = 8 * n * mx;
+    else bytes = 2 * nnz + 0.5 * (n * n / 4);   /* s24 */
+    return { bytes: bytes, nnz: nnz, max: mx, dense: 4 * n * n,
+             waste: (fmt === 'ell' && n * mx > 0) ? 1 - nnz / (n * mx) : null };
+  };
+
+  /* warp 工作量模型：取前 min(32,n) 行；返回每 lane 工作量与 makespan */
+  M.warp = function (lens, dec) {
+    var W = Math.min(32, lens.length);
+    var rows = lens.slice(0, W);
+    var work = M.sum(rows), i, l;
+    var lane = []; for (l = 0; l < 32; l++) lane.push(0);
+    var mk = 0, cap = 0;
+    if (dec === 'tpr') {
+      for (i = 0; i < W; i++) { lane[i] = rows[i]; if (rows[i] > mk) mk = rows[i]; }
+      cap = W * mk;
+    } else if (dec === 'wpr') {
+      var steps = 0;
+      for (i = 0; i < W; i++) {
+        steps += Math.ceil(rows[i] / 32);
+        for (l = 0; l < 32; l++) {
+          var c = Math.ceil((rows[i] - l) / 32);
+          if (c > 0) lane[l] += c;
+        }
+      }
+      mk = steps; cap = 32 * steps;
+    } else { /* tpn：乘积均分 */
+      var st = Math.ceil(work / 32);
+      mk = st; cap = 32 * st;
+      var base = Math.floor(work / 32), rem = work - base * 32;
+      for (l = 0; l < 32; l++) lane[l] = base + (l < rem ? 1 : 0);
+    }
+    if (cap === 0) cap = 1;
+    return { work: work, mk: mk, cap: cap, lane: lane, eff: work / cap, W: W };
+  };
+
+  /* SpMV 显存流量下界（字节）与 FLOPs */
+  M.traffic = function (fmt, n, nnz, mx) {
+    var F = 2 * nnz, B;
+    if (fmt === 'coo') B = 16 * nnz + 4 * n;
+    else if (fmt === 'ell') B = 8 * n * mx + 4 * nnz + 4 * n;
+    else if (fmt === 's24') B = 2 * nnz + 0.125 * n * n + 6 * n;
+    else B = 12 * nnz + 8 * n;                  /* csr / csc */
+    return { F: F, B: B };
+  };
+
+  /* roofline：表 0-1/0-2 稠密峰值；t = max(F/peak, B/bw) */
+  M.HW = { a100: [19.5, 312, 2039], h100: [67, 989, 3350], '4090': [82.6, 165.2, 1008] };
+  M.roof = function (F, B, gpu, is24) {
+    var hw = M.HW[gpu];
+    var peak = (is24 ? hw[1] : hw[0]) * 1e12, bw = hw[2] * 1e9;
+    return { ai: F / B, t: Math.max(F / peak, B / bw), peak: peak, bw: bw };
+  };
+
+  /* ===== 格式转换与三种分解的 SpMV（小矩阵，供数值验证） ===== */
+  M.toCOO = function (A) {
+    var r = [], c = [], v = [], i, j;
+    for (i = 0; i < A.length; i++) for (j = 0; j < A[i].length; j++)
+      if (A[i][j] !== 0) { r.push(i); c.push(j); v.push(A[i][j]); }
+    return { row: r, col: c, val: v, n: A.length };
+  };
+  M.toCSR = function (A) {
+    var ptr = [0], idx = [], val = [], i, j;
+    for (i = 0; i < A.length; i++) {
+      for (j = 0; j < A[i].length; j++) if (A[i][j] !== 0) { idx.push(j); val.push(A[i][j]); }
+      ptr.push(idx.length);
+    }
+    return { ptr: ptr, idx: idx, val: val, n: A.length };
+  };
+  M.toCSC = function (A) {
+    var coo = M.toCOO(A), n = A.length;
+    var order = coo.col.map(function (c, k) { return [c, coo.row[k], k]; });
+    order.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    var ptr = [0], ridx = [], val = [], c;
+    for (c = 0; c < n; c++) {
+      for (var t = 0; t < order.length; t++) if (order[t][0] === c) {
+        ridx.push(order[t][1]); val.push(coo.val[order[t][2]]);
+      }
+      ptr.push(ridx.length);
+    }
+    return { ptr: ptr, ridx: ridx, val: val, n: n };
+  };
+  M.toELL = function (A) {
+    var n = A.length, lens = [], i, j, K = 0;
+    for (i = 0; i < n; i++) {
+      var cnt = 0; for (j = 0; j < A[i].length; j++) if (A[i][j] !== 0) cnt++;
+      lens.push(cnt); if (cnt > K) K = cnt;
+    }
+    var col = [], val = [];
+    for (i = 0; i < n; i++) {
+      var cr = [], vr = [];
+      for (j = 0; j < A[i].length; j++) if (A[i][j] !== 0) { cr.push(j); vr.push(A[i][j]); }
+      while (cr.length < K) { cr.push(-1); vr.push(0); }
+      col.push(cr); val.push(vr);
+    }
+    return { col: col, val: val, K: K, n: n };
+  };
+  M.spmvCSR_scalar = function (csr, x) {
+    var y = [], r, j;
+    for (r = 0; r < csr.n; r++) {
+      var s = 0;
+      for (j = csr.ptr[r]; j < csr.ptr[r + 1]; j++) s += csr.val[j] * x[csr.idx[j]];
+      y.push(s);
+    }
+    return y;
+  };
+  M.spmvCSR_vector = function (csr, x) {
+    var y = [], r, l, off;
+    for (r = 0; r < csr.n; r++) {
+      var lane = [];
+      for (l = 0; l < 32; l++) {
+        var s = 0;
+        for (var j = csr.ptr[r] + l; j < csr.ptr[r + 1]; j += 32) s += csr.val[j] * x[csr.idx[j]];
+        lane.push(s);
+      }
+      for (off = 16; off > 0; off >>= 1) {
+        var nx = [];
+        for (l = 0; l < 32; l++) nx.push(lane[l] + (l + off < 32 ? lane[l + off] : lane[l]));
+        lane = nx;
+      }
+      y.push(lane[0]);
+    }
+    return y;
+  };
+  M.spmvCOO_atomic = function (coo, x) {
+    var y = [], k;
+    for (k = 0; k < coo.n; k++) y.push(0);
+    for (k = 0; k < coo.val.length; k++) y[coo.row[k]] += coo.val[k] * x[coo.col[k]];
+    return y;
+  };
+  M.spmvCSC_scatter = function (csc, x) {
+    var y = [], c, j;
+    for (c = 0; c < csc.n; c++) y.push(0);
+    for (c = 0; c < csc.n; c++)
+      for (j = csc.ptr[c]; j < csc.ptr[c + 1]; j++) y[csc.ridx[j]] += csc.val[j] * x[c];
+    return y;
+  };
+  M.spmvELL = function (ell, x) {
+    var y = [], r, k;
+    for (r = 0; r < ell.n; r++) {
+      var s = 0;
+      for (k = 0; k < ell.K; k++) if (ell.col[r][k] >= 0) s += ell.val[r][k] * x[ell.col[r][k]];
+      y.push(s);
+    }
+    return y;
+  };
+
+  /* node 环境下导出模型供 parity 测试；浏览器里继续走 DOM */
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) module.exports = M;
+    return;
+  }
+
+  /* ===== DOM  wiring ===== */
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function fmtB(b) {
+    if (b < 1e3) return b.toFixed(0) + ' B';
+    if (b < 1e6) return (b / 1e3).toFixed(1) + ' KB';
+    if (b < 1e9) return (b / 1e6).toFixed(2) + ' MB';
+    if (b < 1e12) return (b / 1e9).toFixed(2) + ' GB';
+    return (b / 1e12).toFixed(2) + ' TB';
+  }
+  function fmtN(v) {
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + ' G';
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + ' M';
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + ' k';
+    return String(v);
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  var DECNAME = { tpr: 'thread-per-row', wpr: 'warp-per-row', tpn: 'thread-per-nnz' };
+  var FMTNAME = {
+    coo: 'COO：row[nnz] + col[nnz] + val[nnz]',
+    csr: 'CSR：row_ptr[n+1] + col_idx[nnz] + val[nnz]',
+    csc: 'CSC：col_ptr[n+1] + row_idx[nnz] + val[nnz]',
+    ell: 'ELL：col[n·max] + val[n·max]（含填充）',
+    s24: '2:4：val(fp16)[nnz] + metadata（4 bit/组）'
+  };
+
+  function render() {
+    var n = Math.pow(2, parseInt(g('c15s-n').value, 10));
+    var avg = parseInt(g('c15s-avg').value, 10);
+    var dist = g('c15s-dist').value, fmt = g('c15s-fmt').value;
+    var dec = g('c15s-dec').value, gpu = g('c15s-gpu').value;
+    var is24 = (fmt === 's24');
+    var lens = is24 ? M.genRows(n, n / 2, 'uniform') : M.genRows(n, avg, dist);
+    g('c15s-avg').disabled = is24; g('c15s-dist').disabled = is24; g('c15s-dec').disabled = is24;
+    txt('c15v-n', String(n));
+    txt('c15v-avg', is24 ? String(n / 2) : String(avg));
+
+    var st = M.storage(fmt, n, lens);
+    var wp = M.warp(lens, is24 ? 'tpn' : dec);
+    var tr = M.traffic(fmt, n, st.nnz, st.max);
+    var rf = M.roof(tr.F, tr.B, gpu, is24);
+
+    /* 热图：32×32 采样 */
+    var heat = '', r, c;
+    for (r = 0; r < 32; r++) {
+      var idx = Math.floor(r * n / 32);
+      var len = lens[idx];
+      var scaled = Math.round(32 * len / n);
+      if (len > 0 && scaled < 1) scaled = 1;
+      var start = 0;
+      if (is24) { start = -1; }
+      else if (dist === 'band') {
+        var center = Math.floor(idx * 32 / n);
+        start = Math.max(0, Math.min(32 - scaled, center - Math.floor(scaled / 2)));
+      }
+      for (c = 0; c < 32; c++) {
+        var on = is24 ? (c % 4 < 2) : (c >= start && c < start + scaled);
+        heat += '<rect x="' + (60 + c * 7) + '" y="' + (60 + r * 7) + '" width="6.5" height="6.5" fill="' + (on ? '#2456c4' : '#f0f2f7') + '"/>';
+      }
+    }
+    g('c15dm-heat').innerHTML = heat;
+
+    /* 数组布局条 */
+    var arrays;
+    if (fmt === 'coo') arrays = [['row', st.nnz, 4], ['col', st.nnz, 4], ['val', st.nnz, 4]];
+    else if (fmt === 'csr') arrays = [['row_ptr', n + 1, 4], ['col_idx', st.nnz, 4], ['val', st.nnz, 4]];
+    else if (fmt === 'csc') arrays = [['col_ptr', n + 1, 4], ['row_idx', st.nnz, 4], ['val', st.nnz, 4]];
+    else if (fmt === 'ell') arrays = [['col', n * st.max, 4], ['val', n * st.max, 4]];
+    else arrays = [['val(fp16)', st.nnz, 2], ['metadata', n * n / 4, 0.5]];
+    var maxCnt = 1, a;
+    for (a = 0; a < arrays.length; a++) if (arrays[a][1] > maxCnt) maxCnt = arrays[a][1];
+    var ah = '';
+    for (a = 0; a < arrays.length; a++) {
+      var y = 70 + a * 40;
+      var w = Math.max(24, Math.round(300 * arrays[a][1] / maxCnt));
+      ah += '<text x="340" y="' + (y + 14) + '" font-size="11" fill="#5a6272">' + arrays[a][0] + '</text>';
+      ah += '<rect x="470" y="' + y + '" width="' + w + '" height="18" fill="#eef3fc" stroke="#2456c4"/>';
+      if (fmt === 'ell' && st.waste !== null && st.waste > 0) {
+        var pw = Math.round(w * st.waste);
+        ah += '<rect x="' + (470 + w - pw) + '" y="' + y + '" width="' + pw + '" height="18" fill="#f3c9c5"/>';
+      }
+      ah += '<text x="' + (470 + w + 8) + '" y="' + (y + 14) + '" font-size="11" fill="#5a6272">' + fmtN(arrays[a][1]) + ' 项 · ' + fmtB(arrays[a][1] * arrays[a][2]) + '</text>';
+    }
+    g('c15dm-arrays').innerHTML = ah;
+    txt('c15dm-fmtname', FMTNAME[fmt]);
+    txt('c15dm-arrnote', '总计 ' + fmtB(st.bytes) + '（' + (is24 ? 'fp16 值 + 4 bit/组 metadata' : 'fp32 值 + int32 索引') + '）；条宽按元素数归一' + (fmt === 'ell' ? '，红色段 = 填充' : ''));
+
+    /* warp 条形图 */
+    var scale = wp.mk > 0 ? 190 / wp.mk : 0, l;
+    for (l = 0; l < 32; l++) {
+      var h = Math.min(190, Math.round(wp.lane[l] * scale));
+      set('c15dm-b' + l, 'y', String(580 - h));
+      set('c15dm-b' + l, 'height', String(h));
+      set('c15dm-i' + l, 'height', String(190 - h));
+    }
+    var effPct = wp.work > 0 ? (wp.eff * 100).toFixed(2) + '%' : '—';
+    txt('c15dm-mktxt', 'makespan = ' + wp.mk + (dec === 'tpr' && !is24 ? ' 步（最长行）' : ' warp-step') + ' · 效率 ' + effPct);
+    txt('c15dm-wtitle', '一个 warp 的 32 条 lane（' + (is24 ? '2:4 规整流水' : DECNAME[dec]) + '）：蓝 = 有效工作，红 = 空转');
+
+    /* 输出卡片 */
+    var ratio = st.dense / st.bytes;
+    var html = '';
+    html += card('存储字节', fmtB(st.bytes), 'nnz = ' + fmtN(st.nnz) + '，密度 ' + (st.nnz / (n * n)).toExponential(1));
+    html += card('压缩比 vs fp32 稠密', ratio.toFixed(ratio >= 10 ? 0 : 2) + '×', '稠密需 ' + fmtB(st.dense) + (is24 ? '；vs fp16 稠密 0.56×' : ''), ratio < 1 ? 'warnv' : 'okv');
+    html += card('ELL 填充浪费', st.waste !== null ? (st.waste * 100).toFixed(1) + '%' : '—', st.waste !== null ? '1 − nnz/(n·max)，max = ' + st.max : '仅 ELL 格式有填充', st.waste !== null && st.waste > 0.5 ? 'warnv' : '');
+    html += card('warp 效率', effPct, (is24 ? '2:4 恒定负载' : DECNAME[dec]) + '，前 ' + wp.W + ' 行，work = ' + wp.work, wp.eff < 0.5 ? 'warnv' : 'okv');
+    html += card('SpMV FLOPs', fmtN(tr.F), '2·nnz（每非零元一次 FMA）');
+    html += card('访存字节（下界）', fmtB(tr.B), is24 ? 'fp16 值 + metadata + x/y' : (fmt === 'coo' ? '16·nnz + 4n（双坐标）' : (fmt === 'ell' ? '8·n·max + 4·nnz + 4n' : '12·nnz + 8n（x 无复用）')));
+    html += card('算术强度 AI', rf.ai.toFixed(3), 'FLOP/Byte；脊点见表 0-1', rf.ai < 1 ? 'warnv' : '');
+    html += card('理论最短时间', rf.t >= 1e-3 ? (rf.t * 1e3).toFixed(2) + ' ms' : (rf.t * 1e6).toFixed(1) + ' µs', gpu.toUpperCase() + '，max(F/峰值, B/带宽)，稠密口径');
+    g('c15dm-out').innerHTML = html;
+
+    var note;
+    if (is24) note = '2:4 结构化：nnz 强制为 n²/2，每组 4 元素至多 2 个非零。负载恒定、访存规整，所以 Tensor Core 能拿 2 倍算力（本卡片仍按稠密峰值折算，见 §8 口径陷阱）。';
+    else if (fmt === 'ell' && st.waste > 0.5) note = 'ELL 填充爆炸：最长行 max = ' + st.max + ' 撑起整个矩形，填充浪费 ' + (st.waste * 100).toFixed(1) + '%。把分布切到「均匀」或「带状」再看——ELL 的主场是行长均匀。';
+    else if (dec === 'tpr' && wp.eff < 0.5) note = 'thread-per-row 在倾斜下空转严重（效率 ' + effPct + '）：warp 的 makespan 被最长行决定。只把分解切到 warp-per-row 或 thread-per-nnz，红色面积立刻缩小——这就是 §5 的账。';
+    else if (ratio < 1) note = '注意：当前参数下稀疏格式比 fp32 稠密还大（压缩比 < 1）。n 太小或密度太高时稀疏不划算——盈亏平衡见 §3。';
+    else note = '当前组合：' + FMTNAME[fmt].split('：')[0] + ' × ' + DECNAME[dec] + '。AI = ' + rf.ai.toFixed(3) + ' FLOP/B，远低于 FP32 脊点（表 0-1），SpMV 是带宽瓶颈——优化方向是减搬运与修负载，不是堆算力。';
+    txt('c15dm-note', note);
+  }
+
+  g('c15s-n').addEventListener('input', render);
+  g('c15s-avg').addEventListener('input', render);
+  g('c15s-dist').addEventListener('change', render);
+  g('c15s-fmt').addEventListener('change', render);
+  g('c15s-dec').addEventListener('change', render);
+  g('c15s-gpu').addEventListener('change', render);
+
+  /* 预置：[n指数, avg, 分布, 格式, 分解, GPU] */
+  var PRE = {
+    'c15p-band':   [12, 8, 'band', 'csr', 'tpr', 'h100'],
+    'c15p-powtpr': [10, 16, 'power', 'csr', 'tpr', 'h100'],
+    'c15p-powwpr': [10, 16, 'power', 'csr', 'wpr', 'h100'],
+    'c15p-powell': [10, 16, 'power', 'ell', 'tpr', 'h100'],
+    'c15p-s24':    [10, 128, 'uniform', 's24', 'tpn', 'h100'],
+    'c15p-heavy':  [10, 16, 'heavy', 'coo', 'tpn', '4090']
+  };
+  for (var pid in PRE) {
+    if (PRE.hasOwnProperty(pid)) {
+      (function (id) {
+        g(id).addEventListener('click', function () {
+          var v = PRE[id];
+          g('c15s-n').value = v[0]; g('c15s-avg').value = v[1];
+          g('c15s-dist').value = v[2]; g('c15s-fmt').value = v[3];
+          g('c15s-dec').value = v[4]; g('c15s-gpu').value = v[5];
+          render();
+        });
+      })(pid);
+    }
+  }
+  render();
+})();
+</script>
+</body>
+</html>

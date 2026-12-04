@@ -1,0 +1,1384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 23 章：Advanced matmul——三级 tile 分解与寄存器/smem 的双重账本</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 23 章：Advanced matmul——三级 tile 分解与寄存器/smem 的双重账本</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c22-cluster.html">← 22 异构集群</a>
+  <a class="here">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a class="here">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 23 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 23 章 Advanced matmul</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本篇小节划分与展开均为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a>表 0-1/0-2 与 roofline 账本；<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>四资源 occupancy 模型；<a href="pmpp-c05-memory-locality.html">第 5 章</a> tiling 与 bank conflict；<a href="pmpp-c06-performance.html">第 6 章</a>合并访存。了解 <a href="pmpp-c10-reduction.html">第 10 章</a>归约与 <a href="pmpp-c18-deep-learning.html">第 18 章</a> DL 负载结构有帮助。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列的<b>技术制高点</b>。第 5 章给了 tiling 的基本思想，本章给出工业级 GEMM 的<b>三级 tile 分解</b>（CTA / warp / instruction），并把每一级的 smem、寄存器、访存、算术强度账全部算到个位数。读完你应当能回答：<b>CTA / warp / instruction 三级 tile 怎么分解，寄存器与 smem 怎么算？</b></p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 用 CUTLASS 的 Shape 三元组语言精确定义三级 tile，手算 128×128×32 / 64×64 / m16n8k16 这个典型配置的 warp 数、mma 条数与 FLOP 一致性；② 算清 <b>smem 账</b>（每 stage 16384 B，多 stage 流水）与<b>寄存器账</b>（每线程 128 个 fp32 累加器），用第 4 章的四资源 min 模型得出真实 occupancy；③ 辨析<b>两个算术强度</b>——CTA 级 64 与整矩阵 1024——并说清 bridging 两者的是 L2 复用而不是多 stage；④ 对比 Ampere <code>mma.sync</code> 与 Hopper <code>wgmma.mma_async</code> + TMA 的数据通路；⑤ 交付一个可拖的<b>三级 tile 分解器</b>：拖 BM/BN/BK/WM/WN/stage，几何、资源条、occupancy、AI、bound 判定全部实时重算。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">为什么 GEMM 值得单独一章</a></li>
+  <li><a href="#tiles">三级 tile：定义与手算</a></li>
+  <li><a href="#res">smem 与寄存器的双重账本</a></li>
+  <li><a href="#ai">两个算术强度：64 与 1024 的口径辨析</a></li>
+  <li><a href="#mma">mma vs wgmma 与 TMA</a></li>
+  <li><a href="#swizzle">swizzle 与 bank conflict</a></li>
+  <li><a href="#splitk">split-K 与 stream-K</a></li>
+  <li><a href="#epilogue">epilogue 融合</a></li>
+  <li><a href="#kernel">完整 kernel 骨架与数值验证</a></li>
+  <li><a href="#demo">交互 demo：三级 tile 分解器</a></li>
+  <li><a href="#eng">工程侧栏：CUTLASS / CuTe / Triton / FlashAttention</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<div class="infer">本章是第 5 版<b>四个新增章之一</b>。本章主题依据出版社章节标题「Advanced matmul」与要点说明（GEMM 深度优化、三层 tile），<b>具体展开为作者自有组织，未与原书正文核对</b>——原书正文未获取，本篇的小节划分、例题、图、demo、习题全部为本系列自拟。所有硬件数字取自<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>（单一事实来源），所有算术均经 python3/numpy 独立复核，与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c23_gemm()</code> 一致。</div>
+
+<h2 id="why">1. 为什么 GEMM 值得单独一章</h2>
+
+<p>两个理由，一个关于负载，一个关于硬件。</p>
+
+<p><b>负载侧：GEMM 是深度学习的绝大部分 FLOPs。</b>全连接层、卷积（im2col 或 implicit GEMM 后）、attention 的 \(QK^{\mathsf T}\) 与 \(PV\)、MoE 的专家 FFN——剥掉外壳全是矩阵乘（<a href="pmpp-c18-deep-learning.html">第 18 章</a>）。优化好一个 GEMM kernel，等于优化了整个模型的大头。</p>
+
+<p><b>硬件侧：GEMM 是唯一能稳定逼近 Tensor Core 峰值的算子。</b>它的访存规整、无依赖、可任意 tiling，三级存储（HBM → smem → 寄存器）每一级都能被完全复用。仓库 companion 页<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 三线对照</a>引述社区与第三方口径：标准大 GEMM 通常可达稠密峰值的 80–95%。其它算子（归约、scan、稀疏）做不到这个比例——它们的瓶颈在带宽或依赖，不在算力。</p>
+
+<div class="infer">「80–95% 峰值」是引述 CUTLASS/Triton 社区与第三方评测的<b>量级口径</b>（见上述 companion 页的出处标注），不是本机实测。本机无 NVIDIA GPU，本章不声称任何实测加速比；所有性能数字要么由表 0-1/0-2 的官方规格推出（标明输入），要么归给开源项目/论文（标明链接）。</div>
+
+<p>第 5 章已经给出 tiling 的基本思想：把输出切成 tile，让每个 CTA 把自己的 A/B 面板搬进 smem 反复用。但那个「两级」模型（grid → CTA）在 Tensor Core 时代<b>不够用</b>：一条 Tensor Core 指令只算 16×8 的小块，一个 warp 32 线程要协作喂它，一个 CTA 里多个 warp 又要瓜分 smem 与寄存器。于是工业实现（CUTLASS）把分解做成<b>三级</b>：</p>
+
+<table>
+<tr><th>级</th><th>CUTLASS 术语</th><th>形状</th><th>这一级决定什么</th><th>存在的理由</th></tr>
+<tr><td>1</td><td><b>ThreadblockShape</b></td><td>(BM, BN, BK)</td><td>一个 CTA 负责的 C 子块 + 每次 K 步进深度</td><td>smem 容量与 HBM→smem 复用率；grid 并行度</td></tr>
+<tr><td>2</td><td><b>WarpShape</b></td><td>(WM, WN, WK)</td><td>一个 warp 负责的子块</td><td>寄存器容量与 smem→寄存器复用率；Tensor Core 发射粒度</td></tr>
+<tr><td>3</td><td><b>InstructionShape</b></td><td>(IM, IN, IK)</td><td>一条 Tensor Core 指令的形状</td><td>硬件原子，不可选（只能选架构支持的形状）</td></tr>
+</table>
+
+<div class="keypoint"><b>一句话：</b>三级 tile 不是「切三次」这么简单——每一级对应一层存储的复用边界：<b>CTA 级复用 smem，warp 级复用寄存器，instruction 级是硬件原子</b>。每一级的尺寸都被该层存储的容量与带宽约束，本章把这三笔账全部算出来。</div>
+
+<h2 id="tiles">2. 三级 tile：定义与手算</h2>
+
+<h3>2.1 几何：嵌套的矩形</h3>
+
+<p>以 \(C_{M\times N} = A_{M\times K} B_{K\times N}\) 为例。grid 里每个 CTA 认领 C 的一个 BM×BN 子块；CTA 内部沿 K 每次前进 BK（一个「K 步」），把 A 的 BM×BK 条与 B 的 BK×BN 条搬进 smem；CTA 里的 warp 按 (BM/WM)×(BN/WN) 网格瓜分这个子块；每个 warp 再把自己的 WM×WN 子块按指令形状 (IM, IN) 铺满，K 方向按 IK 步进。<b>WK 通常等于 BK</b>：一个 warp 在一个 K 步内消费整个 smem tile 的深度。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三级 tile 嵌套几何：CTA 128×128，warp 64×64 四宫格，warp 0 内画出 16×8 指令网格">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三级 tile 嵌套几何（128×128×32 / 64×64 / m16n8k16）</text>
+  <text x="60" y="66" font-size="12" fill="#2456c4">ThreadblockShape：CTA 输出 128×128，K 步进 BK=32</text>
+  <rect x="60" y="80" width="320" height="320" fill="#eef3fc" stroke="#2456c4" stroke-width="2"/>
+  <rect x="60" y="80" width="160" height="160" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <line x1="80" y1="80" x2="80" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="100" y1="80" x2="100" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="120" y1="80" x2="120" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="140" y1="80" x2="140" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="160" y1="80" x2="160" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="180" y1="80" x2="180" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="200" y1="80" x2="200" y2="240" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="60" y1="120" x2="220" y2="120" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="60" y1="160" x2="220" y2="160" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="60" y1="200" x2="220" y2="200" stroke="#2f9e63" stroke-width="0.8"/>
+  <line x1="220" y1="80" x2="220" y2="400" stroke="#e8862a" stroke-width="1.5"/>
+  <line x1="60" y1="240" x2="380" y2="240" stroke="#e8862a" stroke-width="1.5"/>
+  <text x="228" y="98" font-size="11" fill="#e8862a">warp 1（64×64）</text>
+  <text x="68" y="258" font-size="11" fill="#e8862a">warp 2（64×64）</text>
+  <text x="228" y="258" font-size="11" fill="#e8862a">warp 3（64×64）</text>
+  <text x="440" y="100" font-size="12" fill="#1a1f2e">第 1 级 CTA：128×128 输出 / BK=32</text>
+  <text x="440" y="130" font-size="12" fill="#1a1f2e">第 2 级 warp：64×64 → (128/64)² = 4 warp</text>
+  <text x="440" y="160" font-size="12" fill="#1a1f2e">第 3 级指令：m16n8k16（左上绿色网格）</text>
+  <text x="440" y="190" font-size="12" fill="#1a1f2e">每 warp 每 K 步：(64/16)·(64/8)·(32/16)</text>
+  <text x="440" y="214" font-size="12" fill="#1a1f2e">= 4·8·2 = 64 条 mma</text>
+  <text x="440" y="244" font-size="12" fill="#1a1f2e">每 CTA 每 K 步：4×64 = 256 条 mma</text>
+  <text x="440" y="274" font-size="12" font-weight="bold" fill="#2f9e63">256 × 4096 FLOP = 1048576</text>
+  <text x="440" y="298" font-size="12" font-weight="bold" fill="#2f9e63">= 2·128·128·32 ✓ 一致性检查</text>
+  <text x="440" y="340" font-size="12" fill="#5a6272">K 方向：主循环走 K/BK 步，每步载入</text>
+  <text x="440" y="364" font-size="12" fill="#5a6272">A 128×32 + B 32×128 = 16 KB（bf16）</text>
+  <rect x="60" y="420" width="14" height="14" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="82" y="432" font-size="11" fill="#5a6272">CTA tile</text>
+  <rect x="160" y="420" width="14" height="14" fill="#fff" stroke="#e8862a"/>
+  <text x="182" y="432" font-size="11" fill="#5a6272">warp 边界</text>
+  <rect x="270" y="420" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="292" y="432" font-size="11" fill="#5a6272">指令网格（仅 warp 0 画出）</text>
+  <text x="60" y="456" font-size="11" fill="#5a6272">比例：1 元素 = 2.5 px。其余三个 warp 的指令网格与 warp 0 同构。</text>
+</svg>
+</div>
+<p class="cap"><b>图 23-1</b>｜三级 tile 的嵌套几何。蓝色大框是一个 CTA 的 128×128 输出子块；橙线把它切成 4 个 64×64 的 warp 子块；左上 warp 0 内的绿色网格是 4×8 = 32 个 m16n8 指令 tile（K 方向另有 2 个 IK 步，图中未展开）。右侧把本章最重要的一致性检查写死：<b>指令条数 × 每条 FLOP 必须恰好等于 2·BM·BN·BK</b>——这是检验任何 tile 分解配置是否自洽的第一道关卡。</p>
+
+<h3>2.2 手算典型三元组：128×128×32 / 64×64×32 / 16×8×16</h3>
+
+<p>这是 CUTLASS 在 Ampere 上的经典配置之一（bf16/fp16 输入、fp32 累加）。拿纸笔跟着算：</p>
+
+<div class="formula">
+\[ \text{warp 数} = \frac{BM}{WM}\cdot\frac{BN}{WN} = \frac{128}{64}\cdot\frac{128}{64} = 4 \quad(\text{即 }128\text{ 线程/CTA}) \]
+\[ \text{每 warp 每 K 步 mma 条数} = \frac{WM}{IM}\cdot\frac{WN}{IN}\cdot\frac{BK}{IK} = \frac{64}{16}\cdot\frac{64}{8}\cdot\frac{32}{16} = 4\cdot 8\cdot 2 = 64 \]
+\[ \text{每 CTA 每 K 步} = 4\times 64 = 256\text{ 条},\qquad \text{每条 m16n8k16} = 16\cdot 8\cdot 16 = 2048\text{ MAC} = 4096\text{ FLOP} \]
+\[ 256 \times 4096 = 1048576 = 2\cdot 128\cdot 128\cdot 32 \;\checkmark \]
+</div>
+
+<p>最后一步是<b>一致性检查</b>：从指令侧数出来的 FLOP，必须等于从输出侧算出来的 \(2\cdot BM\cdot BN\cdot BK\)（每个输出元素做 BK 次乘加，每次 2 FLOP）。两条路径殊途同归，说明分解无重叠、无遗漏。任何三元组配置都可以用这个检查验算——demo 里每个配置都会显示 ✓/✗。</p>
+
+<h3>2.3 小整数纸笔例题：32×32×16 / 16×16 / 16×8×16</h3>
+
+<p>把数字缩小到能在纸上画完：CTA 输出 32×32，K 步进 16；warp 子块 16×16；指令仍是 m16n8k16。</p>
+
+<ul>
+<li>warp 数 = (32/16)·(32/16) = <b>4</b>（128 线程）；</li>
+<li>每 warp 每 K 步 mma = (16/16)·(16/8)·(16/16) = 1·2·1 = <b>2 条</b>（M 方向恰好 1 个指令 tile，N 方向 2 个）；</li>
+<li>每 CTA 每 K 步 = 4×2 = <b>8 条</b>；FLOP = 8×4096 = <b>32768</b> = 2·32·32·16 ✓。</li>
+</ul>
+
+<p>python3 镜像（两组三元组一起验）：</p>
+
+<pre><code class="language-python">BM, BN, BK = 128, 128, 32
+WM, WN = 64, 64
+IM, IN, IK = 16, 8, 16
+warps = (BM//WM)*(BN//WN)
+mma_warp = (WM//IM)*(WN//IN)*(BK//IK)
+flop_mma = 2*IM*IN*IK
+print("warps/CTA =", warps, " mma/warp/Kstep =", mma_warp,
+      " mma/CTA/Kstep =", warps*mma_warp)
+print("FLOP/CTA/Kstep =", warps*mma_warp*flop_mma, " 2*BM*BN*BK =", 2*BM*BN*BK)
+assert warps*mma_warp*flop_mma == 2*BM*BN*BK
+bm, bn, bk, wm, wn = 32, 32, 16, 16, 16     # 小整数例题
+w = (bm//wm)*(bn//wn); mw = (wm//IM)*(wn//IN)*(bk//IK)
+print("small:", w, "warp,", mw, "mma/warp,", w*mw, "mma/CTA,", w*mw*flop_mma, "FLOP")
+assert w*mw*flop_mma == 2*bm*bn*bk
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>warps/CTA = 4  mma/warp/Kstep = 64  mma/CTA/Kstep = 256</code><br>
+<code>FLOP/CTA/Kstep = 1048576  2*BM*BN*BK = 1048576</code><br>
+<code>small: 4 warp, 2 mma/warp, 8 mma/CTA, 32768 FLOP</code><br>
+两个 assert 均通过。完整的 64³ 数值等价验证（含 lane 级 fragment 映射）见 §9.3。</p>
+
+<h2 id="res">3. smem 与寄存器的双重账本</h2>
+
+<h3>3.1 smem 账：每 stage 16384 B</h3>
+
+<p>一个 K 步需要驻留 smem 的数据：A tile BM×BK 与 B tile BK×BN。bf16/fp16 每元素 2 B：</p>
+
+<div class="formula">
+\[ S_{\text{stage}} = (BM\cdot BK + BK\cdot BN)\times 2\,\text{B} = (128\cdot 32 + 32\cdot 128)\times 2 = 8192 + 8192 = 16384\,\text{B} = 16\,\text{KB} \]
+</div>
+
+<p>为什么要多 stage？因为 HBM 延迟数百周期：单缓冲时「搬完→算完→再搬」串行交替，Tensor Core 一半时间在等数据。多 stage（双缓冲起步）让<b>第 i+1 块的搬运与第 i 块的计算重叠</b>——Ampere 用 <code>cp.async</code>，Hopper 用 TMA（§5）。stage 数就是流水深度：</p>
+
+<table>
+<tr><th>stage 数</th><th>总 smem</th><th>A100（164 KB/SM）可驻留 CTA</th><th>H100（228 KB/SM）可驻留 CTA</th><th>RTX 4090（100 KB/SM）</th></tr>
+<tr><td>1（无流水）</td><td>16 KB</td><td>10</td><td>14</td><td>6</td></tr>
+<tr><td>2（双缓冲）</td><td>32 KB</td><td>5</td><td>7</td><td>3</td></tr>
+<tr><td>3</td><td>48 KB</td><td>3</td><td>4</td><td>2</td></tr>
+<tr><td>4</td><td>64 KB</td><td><b>2</b>（164/64 = 2.56 → 2）</td><td><b>3</b>（228/64 = 3.56 → 3）</td><td>1</td></tr>
+<tr><td>5</td><td>80 KB</td><td>2</td><td>2</td><td>1</td></tr>
+</table>
+
+<p class="cap">容量取<a href="pmpp-t0-overview.html#hw">表 0-1</a> 的 \(S_{sm}\)：A100 164 KB、H100 228 KB、4090 100 KB（KB = 1024 B）。表中只算了 smem 这一个约束；真实驻留数还要与寄存器/线程/block 三个约束取 min（§3.3）。每 CTA 的 smem 申请上限略低于每 SM 总量（需 opt-in），此处按 \(S_{sm}\) 简化。</p>
+
+<h3>3.2 寄存器账：本章最容易被忽略的部分</h3>
+
+<p>Tensor Core 的<b>累加器住在寄存器里</b>，而且整个 K 循环期间不落地。一个 warp 负责 WM×WN 个输出，warp 内 32 线程平分：</p>
+
+<div class="formula">
+\[ \text{累加器/线程} = \frac{WM\cdot WN}{32} = \frac{64\times 64}{32} = 128\text{ 个 fp32} = 128\text{ 个 32-bit 寄存器} \]
+</div>
+
+<p>128 个只是累加器。还要加上 A/B fragment（mma 路径每条指令在飞 4+2 个 b32）、地址、循环变量、流水控制——实际用量约 160~200 个。本章的估算模型取 <b>acc + 40，向上取整到 8 的倍数</b>：128+40 = <b>168</b>。</p>
+
+<div class="infer">「+40 开销」是教学用的启发式估算，不是编译器输出。真实寄存器数由 ptxas 决定，用 <code>-Xptxas -v</code> 或 <code>cuobjdump</code> 查；wgmma 路径 B 不进寄存器，开销更小（demo 取 +24）。不同 CUTLASS 版本/流水深度下这个数字会浮动，但「累加器 = WM·WN/32」这一项是精确的。</div>
+
+<p>对照<a href="pmpp-t0-overview.html#hw">表 0-1</a> 的 \(R_{sm} = 65536\) 个 32-bit 寄存器/SM：</p>
+
+<div class="formula">
+\[ \text{regs/CTA} = 128\text{ 线程}\times 168 = 21504,\qquad \frac{65536}{21504} = 3.05 \;\Rightarrow\; \text{寄存器限 }3\text{ 个 CTA/SM} \]
+</div>
+
+<div class="trap">寄存器分配有<b>粒度</b>（通常按 8 的倍数圆整），且<b>每线程上限 255</b>。WarpShape 128×128 时累加器 = 128·128/32 = <b>512 个/线程</b>，远超 255——编译器只能把多出的部分 spill 到 local memory。local memory 名字里有 local，物理上却在 <b>HBM</b>（经 L1/L2 缓存），每次 spill/reload 都是一次显存往返，性能断崖。demo 的「大 warp 寄存器爆」预置就是让你亲眼看到这个红条。</div>
+
+<h3>3.3 四资源取 min：真实 occupancy</h3>
+
+<p>沿用<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的模型：每 SM 驻留 CTA 数 = min(smem 限, 寄存器限, 线程限, block 限)。典型配置（128×128×32 / 64×64 / 168 regs / 128 线程 / 4 warp）：</p>
+
+<table>
+<tr><th>配置</th><th>smem 限</th><th>寄存器限</th><th>线程限</th><th>block 限</th><th>min → CTA/SM</th><th>occupancy（驻留 warp/64）</th></tr>
+<tr><td>A100 · 3 stage</td><td>3</td><td>3</td><td>16</td><td>32</td><td><b>3</b>（smem 与寄存器打平）</td><td>12/64 = 18.75%</td></tr>
+<tr><td>A100 · 4 stage</td><td>2</td><td>3</td><td>16</td><td>32</td><td><b>2</b>（smem 卡死）</td><td>8/64 = 12.5%</td></tr>
+<tr><td>H100 · 3 stage</td><td>4</td><td>3</td><td>16</td><td>32</td><td><b>3</b>（寄存器卡死）</td><td>12/64 = 18.75%</td></tr>
+<tr><td>H100 · 4 stage</td><td>3</td><td>3</td><td>16</td><td>32</td><td><b>3</b>（再次打平）</td><td>12/64 = 18.75%</td></tr>
+</table>
+
+<p>注意 A100 4 stage 与 H100 3 stage 的对比：<b>瓶颈资源会随配置迁移</b>。A100 上加 stage 先撞 smem 墙；H100 上 smem 宽裕，先撞寄存器墙。tuning 不是「越大越好」，是找到让多个约束恰好打平的那个点。</p>
+
+<pre><code class="language-python">import math
+BM, BN, BK, WM, WN = 128, 128, 32, 64, 64
+e = 2                                    # bf16/fp16 字节数
+stage = (BM*BK + BK*BN)*e                # 每 stage 字节
+acc = WM*WN//32                          # 每线程 fp32 累加器
+regs = math.ceil((acc + 40)/8)*8         # 启发式：+40 开销，粒度 8
+threads = (BM//WM)*(BN//WN)*32
+cta_regs = threads*regs
+print("stage =", stage, "B; acc =", acc, "; regs =", regs, "; regs/CTA =", cta_regs)
+for name, S, T, W, B in (("A100", 164*1024, 2048, 64, 32),
+                         ("H100", 228*1024, 2048, 64, 32)):
+    for st in (2, 3, 4):
+        lim = (S//(st*stage), 65536//cta_regs, T//threads, B)
+        ctas = min(lim)
+        print(f"{name} {st} stage: smem/reg/thread/block = {lim} -&gt; {ctas} CTA/SM, occ = {ctas*4/W*100:.2f}%")
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>stage = 16384 B; acc = 128 ; regs = 168 ; regs/CTA = 21504</code><br>
+<code>A100 2 stage: smem/reg/thread/block = (5, 3, 16, 32) -&gt; 3 CTA/SM, occ = 18.75%</code><br>
+<code>A100 3 stage: smem/reg/thread/block = (3, 3, 16, 32) -&gt; 3 CTA/SM, occ = 18.75%</code><br>
+<code>A100 4 stage: smem/reg/thread/block = (2, 3, 16, 32) -&gt; 2 CTA/SM, occ = 12.50%</code><br>
+<code>H100 2 stage: smem/reg/thread/block = (7, 3, 16, 32) -&gt; 3 CTA/SM, occ = 18.75%</code><br>
+<code>H100 3 stage: smem/reg/thread/block = (4, 3, 16, 32) -&gt; 3 CTA/SM, occ = 18.75%</code><br>
+<code>H100 4 stage: smem/reg/thread/block = (3, 3, 16, 32) -&gt; 3 CTA/SM, occ = 18.75%</code><br>
+与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_c23_gemm()</code> 断言一致：<code>(128*32 + 32*128)*2 == 16384</code>。</p>
+
+<h3>3.4 WarpShape 的核心张力</h3>
+
+<div class="keypoint"><b>WarpShape 越大，累加器寄存器越多，occupancy 越低，但数据复用越好。</b>这是 GEMM tuning 的核心张力：warp 子块翻倍 → 每线程累加器 ×4 → 寄存器墙逼近；同时每个 warp 从 smem 读的 A/B 面板被更多指令复用，smem→寄存器流量减半。没有免费午餐，只有约束下的最优解。</div>
+
+<p>把张力定量画出来。固定 CTA 128×128×32、3 stage、m16n8k16，扫 WarpShape（WM=WN）：</p>
+
+<table>
+<tr><th>WM=WN</th><th>warp/CTA</th><th>acc/线程</th><th>估算 regs</th><th>smem 读流量/K 步/CTA</th><th>warp 级 smem AI</th><th>A100 occupancy</th></tr>
+<tr><td>32</td><td>16</td><td>32</td><td>72</td><td>16×(32·32+32·32)×2 = 65536 B = 64 KB</td><td>16</td><td>25.0%</td></tr>
+<tr><td>64</td><td>4</td><td>128</td><td>168</td><td>4×(64·32+32·64)×2 = 32768 B = 32 KB</td><td>32</td><td>18.75%</td></tr>
+<tr><td>128</td><td>1</td><td>512</td><td>552 → <b>spill</b></td><td>1×(128·32+32·128)×2 = 16384 B = 16 KB</td><td>64</td><td>4.69%（且 spill 断崖）</td></tr>
+</table>
+
+<p class="cap">smem 读流量口径：每 warp 每 K 步从 smem 读自己的 A 面板 WM×BK 与 B 面板 BK×WN（fragment 载入），乘 warp 数。「warp 级 smem AI」= 2·WM·WN·BK / 该 warp 的 smem 读字节 = WM/2（bf16、WM=WN 时）。occupancy 按 §3.3 四资源 min（A100，3 stage）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="WarpShape 扫描：寄存器柱状图与 occupancy、smem 流量对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">WarpShape 张力：寄存器 ↑，occupancy ↓，smem 流量 ↓</text>
+  <text x="90" y="58" font-size="11" fill="#5a6272">regs/线程</text>
+  <line x1="90" y1="330" x2="560" y2="330" stroke="#5a6272" stroke-width="1.3"/>
+  <rect x="135" y="299.1" width="70" height="30.9" fill="#2456c4"/>
+  <rect x="285" y="258" width="70" height="72" fill="#2456c4"/>
+  <rect x="435" y="93.4" width="70" height="236.6" fill="#b3261e"/>
+  <line x1="90" y1="220.7" x2="560" y2="220.7" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="565" y="224" font-size="11" fill="#e8862a">255 上限</text>
+  <text x="170" y="291" font-size="12" fill="#1a1f2e" text-anchor="middle">72</text>
+  <text x="320" y="250" font-size="12" fill="#1a1f2e" text-anchor="middle">168</text>
+  <text x="470" y="85" font-size="12" font-weight="bold" fill="#b3261e" text-anchor="middle">552 → spill</text>
+  <text x="170" y="352" font-size="12" fill="#1a1f2e" text-anchor="middle">32×32</text>
+  <text x="320" y="352" font-size="12" fill="#1a1f2e" text-anchor="middle">64×64</text>
+  <text x="470" y="352" font-size="12" fill="#1a1f2e" text-anchor="middle">128×128</text>
+  <text x="170" y="370" font-size="11" fill="#5a6272" text-anchor="middle">acc 32</text>
+  <text x="320" y="370" font-size="11" fill="#5a6272" text-anchor="middle">acc 128</text>
+  <text x="470" y="370" font-size="11" fill="#5a6272" text-anchor="middle">acc 512</text>
+  <text x="325" y="400" font-size="11" fill="#5a6272" text-anchor="middle">WarpShape（WM=WN）；CTA 固定 128×128×32，3 stage，A100</text>
+  <text x="640" y="90" font-size="12" font-weight="bold" fill="#1a1f2e">occupancy / smem 读流量</text>
+  <text x="640" y="120" font-size="11" fill="#1a1f2e">32×32: occ 25.0% · 64 KB/K步</text>
+  <text x="640" y="146" font-size="11" fill="#1a1f2e">64×64: occ 18.75% · 32 KB/K步</text>
+  <text x="640" y="172" font-size="11" fill="#1a1f2e">128×128: occ 4.69% · 16 KB/K步</text>
+  <text x="640" y="198" font-size="11" fill="#b3261e">（但 acc 512 超 255 → spill）</text>
+  <text x="640" y="240" font-size="11" fill="#5a6272">acc 寄存器 = WM·WN/32：</text>
+  <text x="640" y="264" font-size="11" fill="#5a6272">32 / 128 / 512 每线程</text>
+  <text x="640" y="300" font-size="11" fill="#5a6272">smem 流量 = warp 数 ×</text>
+  <text x="640" y="324" font-size="11" fill="#5a6272">(WM·BK + BK·WN) × 2 B</text>
+</svg>
+</div>
+<p class="cap"><b>图 23-2</b>｜寄存器/smem 双重约束下的 WarpShape 可行域。蓝柱是估算 regs/线程（acc+40，粒度 8），橙虚线是 255 硬上限；红柱 552 已越过上限，必然 spill。右侧给出对应的 occupancy 与 smem 读流量：<b>复用收益（流量减半）与 occupancy 代价同向增长</b>，128×128 的 warp tile 在 Ampere 上不可行，64×64 是经典平衡点。H100 的 wgmma 把 B 移出寄存器（§5），才让更大的 warpgroup tile 变得可行。</p>
+
+<h2 id="ai">4. 两个算术强度：64 与 1024 的口径辨析</h2>
+
+<p>本章最有价值的内容之一：<b>同一个 GEMM，两个都正确、但口径完全不同的 AI</b>。混用它们是 roofline 分析最常见的错误。</p>
+
+<h3>4.1 CTA 级 AI = 64：每 K 步、只算 A/B 载入</h3>
+
+<div class="formula">
+\[ \mathrm{AI}_{\text{CTA}} = \frac{2\cdot BM\cdot BN\cdot BK}{(BM\cdot BK + BK\cdot BN)\cdot e} = \frac{1048576}{16384} = 64.0\;\text{FLOP/B}\quad(e=2,\ \text{bf16}) \]
+</div>
+
+<p>口径：一个 CTA 走一个 K 步，从 <b>HBM 搬进 smem</b> 16384 B，做 1048576 FLOP。方形 tile（BM=BN=T）时化简为 \(\mathrm{AI}_{\text{CTA}} = T/e\)——<b>只与 tile 边长和精度有关，与 BK 无关</b>（BK 在分子分母同时出现，约掉了）。这解释了为什么 tuning 时加大 BK 不改变 CTA 级 AI，只改变流水粒度。</p>
+
+<h3>4.2 整矩阵 AI = 1024：含 C 读写、理想复用</h3>
+
+<p>\(M=N=K=4096\)，bf16 输入、fp32 输出（与 <code>scripts/pmpp_checks.py</code> 完全同口径）：</p>
+
+<div class="formula">
+\[ F = 2\cdot 4096^3 = 137.438953\,\text{GFLOP},\qquad B = \underbrace{2\times 4096^2\times 2}_{A,B\ \text{各读一次}} + \underbrace{4096^2\times 4}_{C\ \text{写一次(fp32)}} = 134.218\,\text{MB} \]
+\[ \mathrm{AI}_{\text{整}} = \frac{137438953472}{134217728} = 1024.0\;\text{FLOP/B} \]
+</div>
+
+<p>口径：<b>理想 tiling 下界</b>——A、B 每个元素只从 HBM 读一次，C 只写一次。这是简化口径：不含 C 的读（beta=0）、不含 split-K 部分和、不含 tile 边缘重复。</p>
+
+<h3>4.3 64 与 1024 之间隔着什么？L2</h3>
+
+<div class="trap">两个 AI 相差 16 倍，不是谁算错了，而是<b>「谁从 HBM 读了几次」的假设不同</b>。CTA 级口径里，A 的同一行面板被 N/BN = 32 个 CTA 各读一次，B 的同一列面板被 M/BM = 32 个 CTA 各读一次。若这些重复读<b>全部落到 HBM</b>，整矩阵的 A/B 流量就是理想值的 32 倍：\(B = 2\times 4096^2\times 2\times 32 = 2147.48\,\text{MB}\)，整矩阵 AI 退回 <b>64.0</b>——恰好等于 CTA 级 AI。这不是巧合：无跨 CTA 复用时，全局流量就是每 CTA 流量的简单加总。</div>
+
+<p>把 64 抬回 1024 的，是 <b>L2 缓存的跨 CTA 复用</b>（H100 L2 = 50 MB，表 0-1）：同一波 wave 里相邻 CTA 读的是重叠的 A/B 面板，只要 CTA 调度顺序（rasterization / threadblock swizzle）让它们在时间上靠近，重复读就命中 L2 而不消耗 HBM 带宽。CUTLASS 的 threadblock swizzle 与 persistent kernel 正是为此存在。</p>
+
+<p>对照脊点（表 0-1/0-2 推出）：H100 BF16 ridge = 989×10¹² / 3350×10⁹ = <b>295.22</b>；A100 BF16 = <b>153.02</b>。</p>
+
+<table>
+<tr><th>口径</th><th>AI (FLOP/B)</th><th>vs H100 ridge 295.22</th><th>判定</th></tr>
+<tr><td>CTA 级 / 每 K 步 / 无 L2 复用</td><td>64.0</td><td>低 4.6 倍</td><td><b>带宽瓶颈</b>——若 HBM 流量真停在这个口径</td></tr>
+<tr><td>整矩阵 / 理想复用（含 C 写）</td><td>1024.0</td><td>高 3.5 倍</td><td><b>算力瓶颈</b>——这是 GEMM 应有的样子</td></tr>
+</table>
+
+<div class="keypoint"><b>结论：</b>单看一次 K 步，64 &lt; 295，是 memory bound；GEMM 优化的全部努力就是<b>把实际 HBM 流量从 2147 MB 口径压向 134 MB 口径</b>——smem 复用解决 CTA 内部（warp 级 AI 从 16 到 64，§3.4），L2 复用解决 CTA 之间（64 → 1024）。多 stage 流水<b>不减少字节</b>，它只隐藏延迟；减少字节靠的是 tile 尺寸与调度顺序。整矩阵 1024 ≫ 295 说明：只要复用做到位，GEMM 全局是 compute bound，理论最短时间 \(t_{\min} = 137.44\text{e}9/989\text{e}12 = 139.0\,\mu s\)。</div>
+
+<pre><code class="language-python">M = N = K = 4096
+F = 2*M*N*K
+B_ideal = M*K*2 + K*N*2 + M*N*4          # A/B 各读一次 + C 写一次 (fp32)
+B_nol2 = (M*K*(N//128) + K*N*(M//128))*2 # tile 128: A/B 各被读 32 次, 无 L2 复用
+print(f"F = {F/1e9:.6f} GFLOP")
+print(f"B_ideal = {B_ideal/1e6:.3f} MB -&gt; AI = {F/B_ideal:.1f}")
+print(f"B_nol2  = {B_nol2/1e6:.3f} MB -&gt; AI = {F/B_nol2:.1f}")
+print(f"ridge: H100 bf16 = {989e12/3350e9:.2f}, A100 bf16 = {312e12/2039e9:.2f}, H100 fp8 = {1979e12/3350e9:.2f}")
+print(f"CTA-level AI = {2*128*128*32/((128*32+32*128)*2):.1f}")
+for w in (32, 64, 128):
+    print(f"warp-level smem AI (WM=WN={w}) = {2*w*w*32/((w*32+32*w)*2):.1f}")
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>F = 137.438953 GFLOP</code><br>
+<code>B_ideal = 134.218 MB -&gt; AI = 1024.0</code><br>
+<code>B_nol2  = 2147.484 MB -&gt; AI = 64.0</code><br>
+<code>ridge: H100 bf16 = 295.22, A100 bf16 = 153.02, H100 fp8 = 590.75</code><br>
+<code>CTA-level AI = 64.0</code><br>
+<code>warp-level smem AI (WM=WN=32) = 16.0</code> / <code>(WM=WN=64) = 32.0</code> / <code>(WM=WN=128) = 64.0</code><br>
+AI=64.0 与 AI=1024.0 与 <code>scripts/pmpp_checks.py</code> 的断言 <code>2*128*128*32/16384 == 64.0</code>、<code>f/b == 1024.0</code> 逐字一致。</p>
+
+<h2 id="mma">5. mma vs wgmma 与 TMA</h2>
+
+<h3>5.1 两代 Tensor Core 指令对照</h3>
+
+<table>
+<tr><th></th><th><code>mma.sync</code>（sm_80, Ampere）</th><th><code>wgmma.mma_async</code>（sm_90, Hopper）</th></tr>
+<tr><td>发起粒度</td><td>warp（32 线程）</td><td><b>warpgroup</b>（128 线程，4 warp）</td></tr>
+<tr><td>形状</td><td>m16n8k8 / m16n8k16（fp16/bf16）</td><td>m64nNk16，N ∈ 8..256（fp16/bf16，步进 8）</td></tr>
+<tr><td>A 来源</td><td>寄存器</td><td>寄存器<b>或 shared memory</b></td></tr>
+<tr><td>B 来源</td><td>寄存器</td><td><b>shared memory（必须）</b></td></tr>
+<tr><td>同步</td><td>同步指令（warp 内隐式同步）</td><td>异步 + <code>wgmma.commit_group</code> / <code>wait_group</code></td></tr>
+<tr><td>累加器</td><td>寄存器</td><td>寄存器（m64n128 时每线程 64 个 fp32）</td></tr>
+</table>
+
+<p><b>wgmma 的两个关键收益：</b></p>
+<ol>
+<li><b>B 直接从 smem 读</b>：省掉「smem → 寄存器」的 <code>ldmatrix</code> 搬运与 B fragment 的寄存器占用。Ampere 路径上每条 m16n8k16 在飞需要 A 4 个 + B 2 个 b32 寄存器；wgmma 用一个 64-bit smem 矩阵描述符（含地址、layout、swizzle 模式）代替整个 B fragment。寄存器压力下降，才撑得起 m64n256 这种大 atom。</li>
+<li><b>异步</b>：发射后 warp 不等结果，继续发下一条或做别的；用 <code>commit_group</code> 把已发射的 wgmma 打包成组、<code>wait_group N</code> 等待至多 N 组未完成。这让 MMA 与 TMA 载入真正重叠成流水。</li>
+</ol>
+
+<p><b>代价：</b>warpgroup 粒度更粗（128 线程起步），小 tile 不灵活；smem 布局必须满足 wgmma 描述符的 swizzle 要求（§6）；A/B 的 smem 地址必须按 128 B 对齐等约束。</p>
+
+<div class="infer">上表的具体约束（N 的取值集合、对齐要求、描述符位域、A 从寄存器时的布局限制）依 <b>PTX ISA 版本</b>而定，且 fp8/tf32/int8 各有不同的 K 深度（如 fp8 为 k32）。本表只列 fp16/bf16 的常见口径，写代码前以目标 CUDA 版本对应的 PTX ISA 文档为准。本章 demo 对 fp8 也沿用所选 k16 形状记账，属教学简化。</div>
+
+<h3>5.2 PTX 片段（教学简化示意）</h3>
+
+<pre><code class="language-plaintext">// Ampere：warp 级同步 MMA，fp16 输入 / fp32 累加
+// 每线程：A 8 个 fp16（4×b32），B 4 个 fp16（2×b32），C/D 4 个 fp32
+mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32
+    {%0, %1, %2, %3},      // D：4 个 fp32 累加器
+    {%4, %5, %6, %7},      // A：4×b32 = 8 个 fp16
+    {%8, %9},              // B：2×b32 = 4 个 fp16
+    {%0, %1, %2, %3};      // C：原地累加（D = A*B + C）
+</code></pre>
+
+<pre><code class="language-plaintext">// Hopper：warpgroup 级异步 MMA，B 必须来自 smem 描述符
+wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16
+    {d0, d1, /* ... */ d63},   // 每线程 64 个 fp32 累加器（64*128/128）
+    a-desc,                    // A：smem 矩阵描述符（也可用寄存器组）
+    b-desc,                    // B：smem 矩阵描述符（必须）
+    scale-d, imm-scale-a, imm-scale-b;
+wgmma.commit_group.sync.aligned;      // 把已发射的 wgmma 打包成组
+wgmma.wait_group.sync.aligned 0;      // 等待全部组完成（读累加器前必须）
+</code></pre>
+
+<pre><code class="language-plaintext">// Hopper TMA：单线程发起，按多维 tensor descriptor 搬 tile，异步完成
+// mbarrier 的 expect_tx 计数到位后，消费者 warp 才被放行
+cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes
+    [smemAddr], [tensorMap, {coordX, coordY}], [mbar];
+</code></pre>
+
+<h3>5.3 数据通路对照</h3>
+
+<div class="fig">
+<svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mma 与 wgmma 数据通路对照：B 从寄存器 vs 从 smem">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c23f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">mma vs wgmma：B 从哪里来</text>
+  <text x="220" y="56" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">Ampere mma.sync（sm_80）</text>
+  <text x="640" y="56" font-size="13" font-weight="bold" fill="#2f9e63" text-anchor="middle">Hopper wgmma.mma_async（sm_90）</text>
+  <rect x="100" y="70" width="240" height="38" rx="6" fill="#f6f8fa" stroke="#5a6272"/>
+  <text x="220" y="94" font-size="12" fill="#1a1f2e" text-anchor="middle">HBM：A/B tile</text>
+  <line x1="220" y1="108" x2="220" y2="148" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c23f3a)"/>
+  <text x="230" y="133" font-size="11" fill="#5a6272">cp.async：逐线程算地址</text>
+  <rect x="100" y="150" width="240" height="38" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="220" y="174" font-size="12" fill="#1a1f2e" text-anchor="middle">smem（多 stage 缓冲）</text>
+  <line x1="220" y1="188" x2="220" y2="228" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c23f3a)"/>
+  <text x="230" y="213" font-size="11" fill="#5a6272">ldmatrix：smem → 寄存器</text>
+  <rect x="100" y="230" width="240" height="38" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="220" y="254" font-size="12" fill="#1a1f2e" text-anchor="middle">A/B fragment 寄存器</text>
+  <line x1="220" y1="268" x2="220" y2="308" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c23f3a)"/>
+  <text x="230" y="293" font-size="11" fill="#5a6272">mma.sync：同步发射</text>
+  <rect x="100" y="310" width="240" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="220" y="334" font-size="12" fill="#1a1f2e" text-anchor="middle">累加器寄存器（fp32）</text>
+  <rect x="520" y="70" width="240" height="38" rx="6" fill="#f6f8fa" stroke="#5a6272"/>
+  <text x="640" y="94" font-size="12" fill="#1a1f2e" text-anchor="middle">HBM：A/B tile</text>
+  <line x1="640" y1="108" x2="640" y2="148" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c23f3a)"/>
+  <text x="650" y="133" font-size="11" fill="#5a6272">TMA：单线程发起，异步</text>
+  <rect x="520" y="150" width="240" height="38" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="640" y="174" font-size="12" fill="#1a1f2e" text-anchor="middle">smem（swizzle 布局）</text>
+  <rect x="520" y="230" width="150" height="38" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="595" y="254" font-size="11" fill="#1a1f2e" text-anchor="middle">A：寄存器或 smem</text>
+  <line x1="595" y1="268" x2="595" y2="308" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c23f3a)"/>
+  <text x="605" y="293" font-size="11" fill="#5a6272">A 可选路</text>
+  <line x1="720" y1="188" x2="720" y2="308" stroke="#2f9e63" stroke-width="1.8" marker-end="url(#c23f3a)"/>
+  <text x="730" y="246" font-size="11" fill="#2f9e63">B：smem 直读</text>
+  <text x="730" y="264" font-size="11" fill="#2f9e63">省 ldmatrix + 寄存器</text>
+  <rect x="520" y="310" width="240" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="640" y="334" font-size="12" fill="#1a1f2e" text-anchor="middle">累加器寄存器（fp32）</text>
+  <text x="440" y="396" font-size="11" fill="#5a6272" text-anchor="middle">wgmma 异步：commit_group / wait_group 成组等待，与 TMA 载入重叠；两条路径的累加器都在寄存器</text>
+</svg>
+</div>
+<p class="cap"><b>图 23-3</b>｜两代指令的数据通路。左侧 Ampere：A/B 都必须先 <code>ldmatrix</code> 进寄存器才能喂 <code>mma.sync</code>，橙色框是额外的寄存器与搬运成本。右侧 Hopper：绿色箭头是 wgmma 的 B 直读 smem 通路，橙色框只剩 A 的可选路；TMA 把「逐线程算地址搬 tile」变成「单线程发描述符」。<b>两条路径的累加器都在寄存器</b>——§3.2 的寄存器账对两代都成立，只是 wgmma 的开销项更小。</p>
+
+<h3>5.4 TMA 与 warp specialization</h3>
+
+<p>TMA（Tensor Memory Accelerator）是 Hopper 的硬件 DMA 引擎：host 侧预先构造一个多维 <b>tensor descriptor</b>（基址、各维尺寸/步长、tile 盒大小、swizzle 模式），kernel 里<b>一个线程</b>发一条 <code>cp.async.bulk.tensor</code>，硬件自己算地址、搬整个 tile、越界填零，完成后向 mbarrier 报告字节数。对比 Ampere 的 <code>cp.async</code>：后者要 128 个线程各自算地址、各搬 16 B，地址计算与发射本身就占指令槽。</p>
+
+<p>TMA + wgmma 的组合催生了 <b>producer-consumer warp specialization</b>：CTA 里的 warpgroup 分工——1 个 producer warpgroup 专职发 TMA、管 mbarrier；其余 consumer warpgroup 专职发 wgmma。搬运与计算在<b>指令流层面</b>解耦，而不是靠同一 warp 内的多 stage 交错。<a href="pmpp-c24-advanced-practices.html">第 24 章</a>展开 Hopper 的 cluster / distributed shared memory 与这套流水的完整形态；仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a> 里 FA3 的 pingpong 调度就是同一思想在 attention 上的应用。</p>
+
+<h2 id="swizzle">6. swizzle 与 bank conflict</h2>
+
+<p><a href="pmpp-c05-memory-locality.html">第 5 章</a>讲过 smem 的 32 个 bank（每 bank 4 B 宽）：同一 warp 的多个线程访问<b>同一 bank 的不同地址</b>时串行化。GEMM 里这个问题集中在 <code>ldmatrix</code> / wgmma 读 smem tile 的瞬间：它们按「8 行 × 16 B」的图样取数。若 A tile 按朴素 row-major 存放、行距恰好是 128 B 的倍数（BK=64 的 bf16 行 = 128 B），8 行的同一列位置落在<b>同一组 bank</b> → 8 路冲突，smem 带宽直接除以 8。</p>
+
+<p>两种解法：</p>
+
+<table>
+<tr><th></th><th>padding（加垫）</th><th>XOR swizzle（异或重排）</th></tr>
+<tr><td>做法</td><td>行距从 64 元素加到 72（+16 B），错开 bank</td><td>物理列 = 逻辑列 XOR (行号 mod 8)，以 16 B「原子」为单位重排</td></tr>
+<tr><td>smem 开销</td><td>+12.5%（72/64），stage 多时累积可观</td><td><b>0</b>——只是换地址，不加容量</td></tr>
+<tr><td>对齐</td><td>垫 1 元素会破坏 16 B 向量访问；垫 8 元素才保住</td><td>原子粒度 16 B，天然保住 <code>ldmatrix</code>/TMA 对齐</td></tr>
+<tr><td>写入侧</td><td>无额外逻辑</td><td>写入与读取用同一 swizzle 函数，地址计算多几条位运算</td></tr>
+<tr><td>生态</td><td>教学 kernel 常用</td><td>CUTLASS/CuTe 的 <code>Swizzle&lt;B,M,S&gt;</code>、wgmma 描述符、TMA 都内建支持</td></tr>
+</table>
+
+<p>XOR swizzle 的一般形式（作用在 smem 字节地址的某段位上）：</p>
+
+<div class="formula">
+\[ \text{addr}_{\text{phys}} = \text{addr} \oplus \big((\text{addr} \gg s)\ \&\ \text{mask}\big) \]
+</div>
+
+<p>直觉：把地址的「行号段」异或进「列号段」。以 16 B 原子（8 个 bf16）为单位、8 相位为例：<code>phys_col = logical_col ^ (row % 8)</code>。读侧 <code>ldmatrix</code> 取「8 行 × 同一逻辑列」，物理列变成 <code>c^0, c^1, ..., c^7</code>——<b>8 个互不相同的值</b>，恰好铺满 8 组 bank，冲突清零。XOR 是双射，每行内部只是列的置换，不丢数据、不加容量。</p>
+
+<pre><code class="language-python"># XOR swizzle：8 行 x 同一逻辑列 -> 8 个互异物理列（冲突清零）
+ok = all(len({c ^ r for r in range(8)}) == 8 for c in range(8))
+print("8 行命中 8 个互异原子列:", ok)
+print("padding 64-&gt;72 元素的 smem 开销:", (72-64)/64*100, "%")
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<code>8 行命中 8 个互异原子列: True</code>；<code>padding 64-&gt;72 元素的 smem 开销: 12.5 %</code>。swizzle 的位域参数（上式的 s 与 mask，CuTe 记作 Swizzle&lt;B,M,S&gt;）必须与指令的 smem 读取图样匹配——wgmma 描述符只接受几种固定 swizzle 模式，这也是 §5.1「代价」一栏的由来。</p>
+
+<h2 id="splitk">7. split-K 与 stream-K</h2>
+
+<h3>7.1 瘦长矩阵：1 个 CTA 喂不饱 132 个 SM</h3>
+
+<p>tile 分解的并行度来自 M×N 方向的 CTA 数。当 M、N 小而 K 大（LLM 里某些投影、batch 很小时的方阵乘），CTA 数可能远小于 SM 数：</p>
+
+<div class="formula">
+\[ M=N=128,\ K=4096,\ \text{tile }128\times 128:\quad \text{grid} = \lceil 128/128\rceil \times \lceil 128/128\rceil = 1\text{ 个 CTA} \]
+\[ \text{H100 有 132 个 SM（表 0-1）}:\quad \text{SM 覆盖率} = 1/132 = 0.76\% \]
+</div>
+
+<p>99.24% 的 SM 在围观。<b>split-K</b> 把 K 维也切开：每个 CTA 只算 K 的一段（4096/32 = 128 深度），产出部分和，最后归约。split-K = 32 → 32 个 CTA → 覆盖率 32/132 = <b>24.24%</b>。部分和的两条归约路：</p>
+
+<ul>
+<li><b>atomicAdd 直接累加到 C</b>（fp32）：省 workspace，但浮点原子加的顺序不定 → 结果位级不可复现；</li>
+<li><b>workspace + 第二个归约 kernel</b>：每 split 写一份 BM×BN 的 fp32 部分和，再按<a href="pmpp-c10-reduction.html">第 10 章</a>的归约求和。确定性好，代价是额外访存（习题 3 算这笔账）。</li>
+</ul>
+
+<h3>7.2 wave quantization 与 stream-K</h3>
+
+<p>即使 CTA 数够多，还有<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的 wave quantization：CTA 按「波」驻留，最后一波不满就浪费。4096³、tile 128×128、H100 每 SM 驻留 2 CTA 时：grid = 32×32 = 1024，每波容量 132×2 = 264，1024/264 = 3.88 → 4 波，末波利用率 1024/(4×264) = <b>96.97%</b>——方阵问题不严重。但 M=N=1024、K=4096 时：grid = 8×8 = 64 CTA，一波容量 264，利用率 64/264 = <b>24.24%</b>，四分之三的机器在等。</p>
+
+<p><b>stream-K</b> 的思路：不再「一个 CTA 一个输出 tile」，而是把总工作量切成均匀的小单元，固定发射 <b>SM 数 × 每 SM 驻留数</b> 个 CTA，每个 CTA 领一段连续单元：</p>
+
+<div class="formula">
+\[ \text{工作单元} = \underbrace{(M/BM)\cdot(N/BN)}_{\text{输出 tile 数}} \times \underbrace{K/BK}_{\text{K 步数}},\qquad \text{worker 数} = N_{SM}\times \text{CTA/SM} \]
+</div>
+
+<p>M=N=1024、K=4096、tile 128×128×32：单元 = 64×128 = <b>8192</b>；H100 worker = 132×2 = <b>264</b>；8192/264 = 31.03 → 每个 worker 分 31 或 32 个单元（264×31 = 8184，余 8 个 worker 多拿 1 个）。负载几乎完全均匀，wave quantization 消失；只有跨 tile 边界的 worker 需要归约部分和，归约量远小于全量 split-K。CUTLASS 3.x 内建 stream-K 调度器。</p>
+
+<div class="infer">stream-K 的「均匀」是单元计数意义上的；每个单元的实际耗时还受访存位置（L2 命中）影响，且边界归约引入少量额外流量与同步。它消除的是 wave quantization 这一项浪费，不是所有不均衡。具体收益依问题形状而定，本章不给实测数字。</div>
+
+<h2 id="epilogue">8. epilogue 融合</h2>
+
+<p>K 循环结束时，C 子块的值<b>已经在累加器寄存器里</b>（§3.2）。bias add、激活、量化缩放、残差加——这些逐元素操作此刻做，是纯寄存器运算，零访存。若不做融合，就得先把 C 写回 HBM，再起一个 kernel 读回来加工再写出去。</p>
+
+<p>访存节省账（4096³，H100，输出最终为 bf16）：</p>
+
+<table>
+<tr><th>方案</th><th>C 相关 HBM 流量</th><th>明细</th></tr>
+<tr><td>不融合（GEMM 写 fp32 + 独立 bias/act kernel）</td><td>167.772 MB</td><td>写 fp32 67.109 + 读 fp32 67.109 + 写 bf16 33.554</td></tr>
+<tr><td>融合（epilogue 在寄存器上做，直接写 bf16）</td><td>33.554 MB</td><td>只写一次最终结果</td></tr>
+<tr><td><b>节省</b></td><td><b>134.218 MB</b></td><td>÷ 3350 GB/s = <b>40.06 µs</b></td></tr>
+</table>
+
+<p>对照 §4 的 \(t_{\min} = 139.0\,\mu s\)：省下的 40 µs 相当于理论最短 GEMM 时间的 <b>28.8%</b>。这就是为什么 CUTLASS 把 epilogue 做成可组合的模板（EVT，epilogue visitor tree），为什么 cuBLASLt 提供 bias/gelu 融合选项——<b>epilogue 融合是 GEMM 优化里性价比最高的一刀</b>，它砍掉的流量与 §4 的 L2 复用砍掉的是同一个分母。</p>
+
+<h2 id="kernel">9. 完整 kernel 骨架与数值验证</h2>
+
+<h3>9.1 三级 tile GEMM 骨架（教学简化示意）</h3>
+
+<p>下面是 Ampere mma 路径的完整骨架：<b>未在本机编译或运行</b>（无 nvcc），省略了边界守卫、swizzle 细节、cp.async 的 commit/wait 流水与 ldmatrix 的转置变体，重点展示三级分解如何落到代码结构。数值行为由 §9.3 的 numpy 镜像独立验证。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：三级 tile GEMM 骨架（Ampere mma.sync 路径）
+// ThreadblockShape 128x128x32 / WarpShape 64x64 / InstructionShape m16n8k16
+// fp16 输入、fp32 累加。本机无 CUDA 工具链，未编译未运行。
+#include &lt;cuda_fp16.h&gt;
+#include &lt;cstdint&gt;
+
+constexpr int BM = 128, BN = 128, BK = 32;      // 第 1 级：CTA
+constexpr int WM = 64,  WN = 64;                // 第 2 级：warp（WK = BK）
+constexpr int IM = 16,  IN = 8, IK = 16;        // 第 3 级：指令
+constexpr int WARPS_M = BM / WM, WARPS_N = BN / WN;  // 2x2 = 4 warp
+constexpr int MMA_M = WM / IM, MMA_N = WN / IN;      // 4x8 = 32 个指令 tile
+constexpr int MMA_K = BK / IK;                       // 每 K 步 2 个 IK 步
+constexpr int STAGES = 3;                            // 流水深度：48 KB smem
+
+__global__ void __launch_bounds__(WARPS_M * WARPS_N * 32)
+gemm_three_level(const half* A, const half* B, float* C,
+                 int M, int N, int K) {
+  // smem：STAGES 份缓冲，每份 A 128x32 + B 32x128 = 16384 B（§3.1）
+  // 真实实现必须用 XOR swizzle 布局（§6），此处用平铺示意
+  __shared__ half As[STAGES][BM * BK];
+  __shared__ half Bs[STAGES][BK * BN];
+
+  const int warp = threadIdx.x / 32;
+  const int lane = threadIdx.x % 32;
+  const int wm = warp / WARPS_N, wn = warp % WARPS_N;  // warp 在 CTA 内坐标
+  const int bm = blockIdx.y * BM, bn = blockIdx.x * BN;
+
+  // 累加器：WM*WN/32 = 128 个 fp32/线程（§3.2），整个 K 循环不落地
+  float acc[MMA_M][MMA_N][4];
+  #pragma unroll
+  for (int i = 0; i &lt; MMA_M; ++i)
+    for (int j = 0; j &lt; MMA_N; ++j)
+      for (int t = 0; t &lt; 4; ++t) acc[i][j][t] = 0.f;
+
+  // 主循环：K/BK 个 K 步。真实实现用 cp.async 多 stage 流水：
+  // 第 s+1 块的搬运与第 s 块的计算重叠（此处简化为同步加载）
+  for (int k0 = 0; k0 &lt; K; k0 += BK) {
+    int s = (k0 / BK) % STAGES;
+    load_tile_async(A + (size_t)bm * K + k0, As[s], BM, BK, K);
+    load_tile_async(B + (size_t)k0 * N + bn, Bs[s], BK, BN, N);
+    __syncthreads();
+
+    #pragma unroll
+    for (int kk = 0; kk &lt; MMA_K; ++kk) {        // BK 内的 2 个 IK 步
+      uint32_t a[MMA_M][4], b[MMA_N][2];        // fragment 寄存器
+      #pragma unroll
+      for (int i = 0; i &lt; MMA_M; ++i)           // ldmatrix：smem -&gt; 寄存器
+        ldmatrix_x4(a[i], &amp;As[s][(wm * WM + i * IM) * BK + kk * IK]);
+      #pragma unroll
+      for (int j = 0; j &lt; MMA_N; ++j)           // B 需转置变体，示意省略
+        ldmatrix_x2(b[j], &amp;Bs[s][(kk * IK) * BN + wn * WN + j * IN]);
+      #pragma unroll
+      for (int i = 0; i &lt; MMA_M; ++i)
+        #pragma unroll
+        for (int j = 0; j &lt; MMA_N; ++j)
+          mma_m16n8k16(acc[i][j], a[i], b[j]);  // 每 warp 每 K 步 4*8*2=64 条
+    }
+    __syncthreads();
+  }
+  // epilogue：bias/激活直接在 acc 寄存器上做（§8），再按 D 布局写 C
+  store_C(C + (size_t)bm * N + bn, acc, wm, wn, lane, N);
+}
+</code></pre>
+
+<p>其中 <code>mma_m16n8k16</code> 是 PTX 内联汇编包装（§5.2 的指令）：</p>
+
+<pre><code class="language-cpp">__device__ __forceinline__
+void mma_m16n8k16(float* d, const uint32_t* a, const uint32_t* b) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
+      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
+        "r"(b[0]), "r"(b[1]));
+}
+</code></pre>
+
+<h3>9.2 fragment 布局：lane 拿到哪几个元素</h3>
+
+<p>mma 是 <b>warp 协作指令</b>：32 个 lane 各持有一部分 A/B/C，数据交换发生在 Tensor Core 内部，<b>不是</b>每个 lane 用自己的 a、b 做局部点积。布局由 PTX ISA 规定，记 <code>g = lane &gt;&gt; 2</code>（groupID）、<code>t = lane % 4</code>：</p>
+
+<table>
+<tr><th>fragment</th><th>每 lane 持有</th><th>(row, col) 映射</th></tr>
+<tr><td>A（16×16 fp16）</td><td>8 个 fp16 = 4×b32</td><td>(g, 2t), (g, 2t+1), (g+8, 2t), (g+8, 2t+1)；k+8 半区同形：(g, 2t+8), (g, 2t+9), (g+8, 2t+8), (g+8, 2t+9)</td></tr>
+<tr><td>B（16×8 fp16）</td><td>4 个 fp16 = 2×b32</td><td>(2t, g), (2t+1, g)；k+8 半区：(2t+8, g), (2t+9, g)</td></tr>
+<tr><td>C/D（16×8 fp32）</td><td>4 个 fp32</td><td>(g, 2t), (g, 2t+1), (g+8, 2t), (g+8, 2t+1)</td></tr>
+</table>
+
+<p>这个布局决定了 epilogue 写 C 时的索引（<code>store_C</code> 必须按它散回），也决定了 ldmatrix 的 smem 地址图样——§6 的 swizzle 正是为这个图样服务的。</p>
+
+<h3>9.3 numpy 镜像：布局双射 + 64³ 三级分解数值等价</h3>
+
+<p>下面这段 python3 做两件事：① 按 §9.2 的映射把 16×16 的 A 与 16×8 的 B 拆到 32 个 lane 再拼回，断言<b>双射</b>（无遗漏无重复），并验证按 D 布局散回的结果与直接 matmul 逐位相等；② 用这个「mma」跑完整的 64³ 三级分解（CTA 32×32×16 / warp 16×16 / m16n8k16，即 §2.3 的小整数配置），与 numpy matmul 对照。输入取 −3..3 的整数，fp16 与 fp32 累加都精确，无舍入噪声。</p>
+
+<pre><code class="language-python">import numpy as np
+
+# m16n8k16 fragment 布局：lane -&gt; (row, col)（PTX ISA 口径，教学简化示意）
+def frag_maps(lane):
+    g, t = lane &gt;&gt; 2, lane % 4            # groupID / threadID_in_group
+    a = [(g, t*2), (g, t*2+1), (g+8, t*2), (g+8, t*2+1),
+         (g, t*2+8), (g, t*2+9), (g+8, t*2+8), (g+8, t*2+9)]  # 8 个 fp16
+    b = [(t*2, g), (t*2+1, g), (t*2+8, g), (t*2+9, g)]          # 4 个 fp16
+    d = [(g, t*2), (g, t*2+1), (g+8, t*2), (g+8, t*2+1)]        # 4 个 fp32
+    return a, b, d
+
+def mma_m16n8k16(A, B, C):
+    # 按布局拆到 32 lane 再拼回：验证映射是双射（无遗漏无重复）
+    Ar = np.zeros((16, 16), np.float16); Br = np.zeros((16, 8), np.float16)
+    for lane in range(32):
+        am, bm, _ = frag_maps(lane)
+        for i, (r, c) in enumerate(am): Ar[r, c] = A[r, c]
+        for i, (r, c) in enumerate(bm): Br[r, c] = B[r, c]
+    assert np.array_equal(Ar, A) and np.array_equal(Br, B)
+    P = np.dot(Ar.astype(np.float32), Br.astype(np.float32)) + C
+    D = np.zeros((16, 8), np.float32)     # 按 D 布局散回（硬件在 TC 内部交换数据）
+    for lane in range(32):
+        for r, c in frag_maps(lane)[2]: D[r, c] = P[r, c]
+    return D
+
+rng = np.random.default_rng(23)
+At = rng.integers(-3, 4, (16, 16)).astype(np.float16)
+Bt = rng.integers(-3, 4, (16, 8)).astype(np.float16)
+D = mma_m16n8k16(At, Bt, np.zeros((16, 8), np.float32))
+print("单条 mma 布局双射+数值等价: max|diff| =",
+      np.abs(D - np.dot(At.astype(np.float32), Bt.astype(np.float32))).max())
+
+# 64^3 三级 tile 全流程: CTA 32x32x16 / warp 16x16 / mma 16x8x16
+M = N = K = 64
+BM = BN = 32; BK = 16; WM = WN = 16; IM, IN, IK = 16, 8, 16
+A = rng.integers(-3, 4, (M, K)).astype(np.float16)
+B = rng.integers(-3, 4, (K, N)).astype(np.float16)
+C = np.zeros((M, N), np.float32); n_mma = 0
+for bm in range(0, M, BM):                  # 第1级: 2x2 = 4 个 CTA
+    for bn in range(0, N, BN):
+        acc = np.zeros((BM, BN), np.float32)  # 累加器 = 寄存器
+        for k0 in range(0, K, BK):            # K 步进 4 次
+            As = A[bm:bm+BM, k0:k0+BK]        # smem A tile 32x16
+            Bs = B[k0:k0+BK, bn:bn+BN]        # smem B tile 16x32
+            for wm in range(0, BM, WM):       # 第2级: 2x2 = 4 warp/CTA
+                for wn in range(0, BN, WN):
+                    for im in range(0, WM, IM):   # 第3级: 1x2 = 2 mma/warp/K步
+                        for inn in range(0, WN, IN):
+                            r, c = wm+im, wn+inn
+                            acc[r:r+IM, c:c+IN] = mma_m16n8k16(
+                                As[r:r+IM, :], Bs[:, c:c+IN], acc[r:r+IM, c:c+IN])
+                            n_mma += 1
+        C[bm:bm+BM, bn:bn+BN] = acc
+ref = np.dot(A.astype(np.float32), B.astype(np.float32))
+print("64^3 三级分解: mma 总条数 =", n_mma, " max|diff| =", np.abs(C - ref).max())
+print("FLOP 一致性:", n_mma, "x 4096 =", n_mma*4096, "= 2*64^3 =", 2*M*N*K)
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<br>
+<code>单条 mma 布局双射+数值等价: max|diff| = 0.0</code><br>
+<code>64^3 三级分解: mma 总条数 = 128  max|diff| = 0.0</code><br>
+<code>FLOP 一致性: 128 x 4096 = 524288 = 2*64^3 = 524288</code><br>
+128 条 = 4 CTA × 4 warp × 2 mma × 4 K 步，与 §2.3 的手算一致；逐位相等说明三级分解的索引映射与累加次序正确。注意这只验证<b>数值行为</b>，不验证性能——性能账全部来自 §3–§4 的规格推算。</p>
+
+<h2 id="demo">10. 交互 demo：三级 tile 分解器</h2>
+
+<p>本章的账本工具。拖 BM/BN/BK、WM/WN、stage 数，选指令形状/精度/GPU/问题规模/split-K：左边画三级嵌套几何，右边画 smem 与寄存器占用条（<b>超限变红</b>），下方卡片给出 warp 数、mma 条数、FLOP 一致性 ✓/✗、四资源 min 的 occupancy、两个 AI、grid/wave 与 bound 判定。所有公式与 §2–§4 逐字对应，且已与 python 模型逐配置对账。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c23p-typical" data-p="typical">CUTLASS 典型 128×128×32 / 64×64 / 3 stage</button>
+    <button type="button" id="c23p-bigwarp" data-p="bigwarp">大 warp 128×128 寄存器爆</button>
+    <button type="button" id="c23p-smalltile" data-p="smalltile">小 tile 64×64 低复用</button>
+    <button type="button" id="c23p-hopper" data-p="hopper">Hopper wgmma + TMA 4 stage</button>
+    <button type="button" id="c23p-splitk" data-p="splitk">split-K 瘦长矩阵</button>
+    <button type="button" id="c23p-fp8" data-p="fp8">fp8 双峰值</button>
+    <button type="button" id="c23p-ada" data-p="ada">4090 消费卡 4 stage</button>
+  </div>
+  <div class="ctl">
+    <label>BM <input type="range" id="c23s-bm" min="0" max="2" step="1" value="1"><span class="val" id="c23v-bm">128</span></label>
+    <label>BN <input type="range" id="c23s-bn" min="0" max="2" step="1" value="1"><span class="val" id="c23v-bn">128</span></label>
+    <label>BK <input type="range" id="c23s-bk" min="0" max="2" step="1" value="1"><span class="val" id="c23v-bk">32</span></label>
+    <label>WM <input type="range" id="c23s-wm" min="0" max="2" step="1" value="1"><span class="val" id="c23v-wm">64</span></label>
+    <label>WN <input type="range" id="c23s-wn" min="0" max="2" step="1" value="1"><span class="val" id="c23v-wn">64</span></label>
+    <label>stage <input type="range" id="c23s-stages" min="1" max="5" step="1" value="3"><span class="val" id="c23v-stages">3</span></label>
+  </div>
+  <div class="ctl">
+    <label>指令 <select id="c23s-instr">
+      <option value="m16n8k8">mma m16n8k8</option>
+      <option value="m16n8k16" selected>mma m16n8k16</option>
+      <option value="wgmma">wgmma m64n128k16</option>
+    </select></label>
+    <label>精度 <select id="c23s-prec">
+      <option value="fp16">fp16</option>
+      <option value="bf16" selected>bf16</option>
+      <option value="fp8">fp8</option>
+    </select></label>
+    <label>GPU <select id="c23s-gpu">
+      <option value="a100" selected>A100 SXM4 80GB</option>
+      <option value="h100">H100 SXM5 80GB</option>
+      <option value="r4090">RTX 4090</option>
+    </select></label>
+    <label>M=N <select id="c23s-mn">
+      <option value="128">128</option>
+      <option value="512">512</option>
+      <option value="1024">1024</option>
+      <option value="2048">2048</option>
+      <option value="4096" selected>4096</option>
+    </select></label>
+    <label>K <select id="c23s-k">
+      <option value="128">128</option>
+      <option value="512">512</option>
+      <option value="1024">1024</option>
+      <option value="2048">2048</option>
+      <option value="4096" selected>4096</option>
+      <option value="8192">8192</option>
+    </select></label>
+    <label>split-K <select id="c23s-split">
+      <option value="1" selected>1</option>
+      <option value="2">2</option>
+      <option value="4">4</option>
+      <option value="8">8</option>
+      <option value="16">16</option>
+      <option value="32">32</option>
+      <option value="64">64</option>
+    </select></label>
+  </div>
+  <div class="out-grid" id="c23dm-out"></div>
+  <p class="dnote" id="c23dm-note">口径：硬件常数取表 0-1/0-2；寄存器 = acc + 开销（mma +40 / wgmma +24，粒度 8，启发式）；整矩阵 AI 含 C 写（fp32）；split-K 的部分和归约流量未计入 AI；fp8 沿用所选 k16 形状为教学简化（原生 fp8 指令 K 深度为 32）。</p>
+</div>
+
+<div class="fig">
+<svg id="c23dm-svg" viewBox="0 0 900 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三级 tile 分解器：嵌套几何、smem 占用条、寄存器占用条与驻留账">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="30" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三级 tile 分解器：几何 + 资源账</text>
+  <text id="c23dm-status" x="450" y="56" font-size="12" fill="#1f7a49" text-anchor="middle">合法配置</text>
+  <text x="60" y="80" font-size="12" font-weight="bold" fill="#2456c4">① 三级 tile 嵌套（按 BM/BN 缩放）</text>
+  <text id="c23dm-ctatxt" x="60" y="102" font-size="12" fill="#1a1f2e">CTA tile 128×128</text>
+  <rect id="c23dm-cta" x="60" y="110" width="300" height="300" fill="#eef3fc" stroke="#2456c4" stroke-width="2"/>
+  <g id="c23dm-warps">
+    <line x1="210" y1="110" x2="210" y2="410" stroke="#e8862a" stroke-width="1.4"/>
+    <line x1="60" y1="260" x2="360" y2="260" stroke="#e8862a" stroke-width="1.4"/>
+  </g>
+  <rect id="c23dm-warp0" x="60" y="110" width="150" height="150" fill="#fbe3cc" fill-opacity="0.55" stroke="#e8862a" stroke-width="1.4"/>
+  <g id="c23dm-insts">
+    <rect x="60" y="110" width="18.75" height="37.5" fill="#d9f0e2" stroke="#2f9e63" stroke-width="0.8"/>
+  </g>
+  <text id="c23dm-warptxt" x="60" y="432" font-size="12" fill="#1a1f2e">warp tile 64×64 · 4 warp/CTA（128 线程）</text>
+  <text id="c23dm-insttxt" x="60" y="454" font-size="12" fill="#1a1f2e">指令 m16n8k16 · 64 mma/warp/K步</text>
+  <text id="c23dm-ktxt" x="60" y="476" font-size="12" fill="#5a6272">K步 BK=32 = 2 × IK=16 · mma/CTA/K步 = 256</text>
+  <text x="480" y="80" font-size="12" font-weight="bold" fill="#2456c4">② smem 占用（每 CTA）</text>
+  <rect x="480" y="92" width="380" height="26" fill="#f6f8fa" stroke="#e3e7ee"/>
+  <g id="c23dm-stages">
+    <rect x="480" y="92" width="37" height="26" fill="#c9d8f5" stroke="#2456c4" stroke-width="0.8"/>
+    <rect x="517" y="92" width="37" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="0.8"/>
+    <rect x="554" y="92" width="37" height="26" fill="#c9d8f5" stroke="#2456c4" stroke-width="0.8"/>
+  </g>
+  <text id="c23dm-smemcap" x="856" y="110" font-size="11" fill="#5a6272" text-anchor="end">164 KB</text>
+  <text id="c23dm-smemtxt" x="480" y="136" font-size="12" fill="#1a1f2e">48 KB / 164 KB · smem 限 3 CTA/SM</text>
+  <text x="480" y="174" font-size="12" font-weight="bold" fill="#2456c4">③ 寄存器占用（每线程）</text>
+  <rect x="480" y="186" width="380" height="26" fill="#f6f8fa" stroke="#e3e7ee"/>
+  <rect id="c23dm-regbar" x="480" y="186" width="250.4" height="26" fill="#2456c4"/>
+  <text id="c23dm-regcap" x="856" y="204" font-size="11" fill="#5a6272" text-anchor="end">255 上限</text>
+  <text id="c23dm-regtxt" x="480" y="230" font-size="12" fill="#1a1f2e">168 regs/线程（acc 128 + 其它 40）· 21504 regs/CTA</text>
+  <text x="480" y="268" font-size="12" font-weight="bold" fill="#2456c4">④ 每 SM 驻留 = 四资源取 min</text>
+  <text id="c23dm-l1" x="480" y="292" font-size="12" fill="#1a1f2e">smem 限 3 · 寄存器限 3 · 线程限 16 · block 限 32</text>
+  <text id="c23dm-l2" x="480" y="314" font-size="12" font-weight="bold" fill="#1a1f2e">→ 3 CTA/SM · occupancy 18.75%（12/64 warp）</text>
+  <text id="c23dm-l3" x="480" y="336" font-size="12" fill="#1a1f2e">grid 1024 CTA · split-K=1 · SM 覆盖 100.0%</text>
+  <text id="c23dm-l4" x="480" y="358" font-size="12" fill="#1a1f2e">4 波 · wave 利用率 96.97%</text>
+  <text id="c23dm-l5" x="480" y="380" font-size="12" fill="#1a1f2e">CTA 级 AI 64.0 · 整矩阵 AI 1024.0 FLOP/B</text>
+  <text id="c23dm-l6" x="480" y="402" font-size="12" fill="#1a1f2e">ridge 153.02 → 整矩阵算力瓶颈</text>
+  <text id="c23dm-l7" x="480" y="424" font-size="12" fill="#5a6272">理论最短时间 440.5 µs（官方峰值账，非实测）</text>
+  <rect x="60" y="512" width="14" height="14" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="82" y="524" font-size="11" fill="#5a6272">CTA tile</text>
+  <rect x="170" y="512" width="14" height="14" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="192" y="524" font-size="11" fill="#5a6272">warp 0 / warpgroup 0</text>
+  <rect x="350" y="512" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="372" y="524" font-size="11" fill="#5a6272">指令 tile（仅 warp 0 内画出）</text>
+  <rect x="590" y="512" width="14" height="14" fill="#dfe6f6" stroke="#163a86"/>
+  <text x="612" y="524" font-size="11" fill="#5a6272">wgmma atom（覆盖整个 warpgroup tile）</text>
+  <text x="60" y="560" font-size="11" fill="#5a6272">smem/寄存器条超限变红；wgmma 模式下 WM/WN 滑块不生效（warpgroup tile 固定 64×128）。完整口径见下方卡片与 §3–§4。</text>
+</svg>
+</div>
+<p class="cap"><b>图 23-4</b>｜动态三级分解器。左图随 BM/BN/BK/WM/WN 实时重画嵌套矩形与指令网格（wgmma 模式画 warpgroup 网格，atom 覆盖整个 warpgroup tile）；右上两条横条分别是每 CTA 的 smem 占用（分段 = stage）与每线程寄存器占用（对照 255 上限），超限变红；右中是四资源 min 的驻留账与 roofline 判定。预置按钮覆盖正文全部例题：典型配置、寄存器爆、低复用、Hopper 流水、瘦长 split-K、fp8、消费卡。</p>
+
+<h2 id="eng">11. 工程侧栏：CUTLASS / CuTe / Triton / FlashAttention</h2>
+
+<div class="eng">
+<h3>① CUTLASS 的 Shape 三元组与 CollectiveMma</h3>
+<p>本章的三级分解就是 CUTLASS 2.x 的模板语言：<code>ThreadblockShape&lt;BM,BN,BK&gt;</code>、<code>WarpShape&lt;WM,WN,WK&gt;</code>、<code>InstructionShape&lt;IM,IN,IK&gt;</code> 直接对应 §2 的三级。3.x 把主循环重构为 <b>CollectiveMma</b>：一个 warpgroup 协作体统一负责「TMA 载入 + wgmma + 流水同步」，作者选模板参数、库组装 mainloop 与 epilogue。你在 demo 里拖的每个旋钮，在 CUTLASS 里都是一个模板参数或 builder 选项。详见仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 三线对照</a>。</p>
+<h3>② CuTe 的 Layout 代数</h3>
+<p>§6 的 swizzle 与 §9.2 的「tile → lane」映射，在 CuTe 里统一用 <b>Layout = Shape : Stride</b> 加 <code>Swizzle&lt;B,M,S&gt;</code> 函子表达：逻辑坐标到物理地址的映射是一个可组合、可求逆的代数对象，而不是散落在 kernel 里的下标算术。这是 CUTLASS 3.x 的核心抽象——三级 tile 的每一次「切分与分发」都是 layout 的复合运算。想深入，从 CuTe 的 <code>local_tile</code> / <code>local_partition</code> 读起。</p>
+<h3>③ Triton 的 <code>tl.dot</code>：同一组旋钮，编译器代拧</h3>
+<p>Triton matmul 里看不到 mma 形状与 fragment 布局——<code>tl.dot</code> 由编译器自动选指令、排布局、插流水。但旋钮是同一组：</p>
+<pre><code class="language-python"># 教学简化示意（未在本机运行；完整教程见 Triton 官方 matmul tutorial）
+@triton.jit
+def matmul_kernel(a_ptr, b_ptr, c_ptr, M, N, K,
+                  stride_am, stride_ak, stride_bk, stride_bn,
+                  stride_cm, stride_cn,
+                  BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr):
+    pid_m = tl.program_id(0); pid_n = tl.program_id(1)
+    offs_m = pid_m * BM + tl.arange(0, BM)
+    offs_n = pid_n * BN + tl.arange(0, BN)
+    offs_k = tl.arange(0, BK)
+    a_ptrs = a_ptr + offs_m[:, None] * stride_am + offs_k[None, :] * stride_ak
+    b_ptrs = b_ptr + offs_k[:, None] * stride_bk + offs_n[None, :] * stride_bn
+    acc = tl.zeros((BM, BN), dtype=tl.float32)   # 累加器 = 本章的寄存器账
+    for k0 in range(0, K, BK):                   # K 步进 = ThreadblockShape 的 BK
+        a = tl.load(a_ptrs)                      # 编译器自动 cp.async/TMA + 多 stage
+        b = tl.load(b_ptrs)
+        acc = tl.dot(a, b, acc)                  # 编译器自动选 mma/wgmma 形状
+        a_ptrs += BK * stride_ak
+        b_ptrs += BK * stride_bk
+    c = acc.to(tl.bfloat16)                      # epilogue：此处可融合 bias/激活
+    tl.store(c_ptr + offs_m[:, None] * stride_cm + offs_n[None, :] * stride_cn, c)
+# 启动端：matmul_kernel[(cdiv(M,BM), cdiv(N,BN))](..., BM=128, BN=128, BK=32,
+#          num_warps=4, num_stages=3)</code></pre>
+<table>
+<tr><th>本章概念</th><th>CUTLASS（显式）</th><th>Triton（隐式）</th></tr>
+<tr><td>ThreadblockShape</td><td>模板参数 Shape&lt;BM,BN,BK&gt;</td><td>BM/BN/BK constexpr</td></tr>
+<tr><td>WarpShape / warp 数</td><td>模板参数 WarpShape</td><td><code>num_warps=4</code>，warp tile 由编译器推导</td></tr>
+<tr><td>InstructionShape</td><td>模板参数 + arch tag</td><td><code>tl.dot</code> 自动选（输入 dtype/形状决定）</td></tr>
+<tr><td>stage 数</td><td>Stages 模板参数</td><td><code>num_stages=3</code></td></tr>
+<tr><td>swizzle / fragment 布局</td><td>CuTe Layout + Swizzle 显式声明</td><td>编译器托管（Gluon 之后部分开放）</td></tr>
+</table>
+<p><code>num_warps=4</code> + BM=BN=128 时编译器通常推出 64×64 的 warp tile——正是本章的典型配置。autotune 在 (BM,BN,BK,num_warps,num_stages) 组合里搜索，等价于你在 demo 里手动拖滑块。</p>
+<h3>④ FlashAttention 的 kernel 就是两个背靠背 GEMM</h3>
+<p>\(S = QK^{\mathsf T}\) 与 \(O = PV\)：本章的三级分解、smem 账、寄存器账直接适用，只是中间插了 online softmax（<a href="pmpp-c11-scan.html">第 11 章</a>的 scan 思想），且两个 GEMM 共享 Q/O 的寄存器驻留。FA3 的 warp specialization 与 pingpong 调度就是 §5.4 的 producer-consumer 流水。见仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>。</p>
+<h3>⑤ Flash-DWC：手写 PTX mma 的极端案例</h3>
+<p>depthwise 卷积没有现成 GEMM 库可调，仓库 <a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 报告</a>展示了把 Toeplitz 结构硬塞进 <code>mma.sync</code> 的手写 PTX 路线——本章 §9.2 的 fragment 布局在那里被逐 lane 手工利用。它是「三级分解思想 + 指令级手工控制」的极端样本。</p>
+<h3>⑥ 系列内接续</h3>
+<p><a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（四资源 occupancy 与 wave）→ <a href="pmpp-c05-memory-locality.html">第 5 章</a>（tiling 与 bank conflict 基础）→ <a href="pmpp-c06-performance.html">第 6 章</a>（合并访存）→ 本章 → <a href="pmpp-c18-deep-learning.html">第 18 章</a>（DL 负载结构）→ <a href="pmpp-c24-advanced-practices.html">第 24 章</a>（TMA / cluster / distributed smem 完整形态）。硬件数字一律回<a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a>取。</p>
+</div>
+
+<h2 id="check">12. 自查清单</h2>
+
+<ul class="checklist">
+  <li>三级 tile 各自决定什么？每级对应哪层存储的复用边界？<span class="ans">→ ThreadblockShape(BM,BN,BK)：CTA 的 C 子块与 K 步进，对应 smem 复用；WarpShape(WM,WN,WK)：warp 子块，对应寄存器复用；InstructionShape(IM,IN,IK)：硬件原子（m16n8k16 / wgmma m64nNk16）。见 §1 表与图 23-1。</span></li>
+  <li>典型配置 128×128×32 / 64×64 / m16n8k16：CTA 内几个 warp？每 warp 每 K 步几条 mma？每 CTA 呢？<span class="ans">→ (128/64)² = 4 warp；(64/16)·(64/8)·(32/16) = 64 条/warp；4×64 = 256 条/CTA（§2.2）。</span></li>
+  <li>写出 FLOP 一致性检查并验算。<span class="ans">→ 256 条 × 4096 FLOP/条 = 1048576 = 2·128·128·32 ✓。指令侧计数必须等于输出侧 2·BM·BN·BK，否则分解有重叠或遗漏（§2.2，demo 每配置显示 ✓/✗）。</span></li>
+  <li>每 stage smem 多少字节？4 stage 时 A100 / H100 各能驻留几个 CTA（仅 smem 约束）？<span class="ans">→ (128·32+32·128)·2 = 16384 B = 16 KB；4 stage 64 KB：A100 164/64 = 2.56 → 2；H100 228/64 = 3.56 → 3（§3.1，表 0-1）。</span></li>
+  <li>WarpShape 64×64 时每线程几个累加器寄存器？为什么 WarpShape 越大 occupancy 越低但复用越好？<span class="ans">→ 64·64/32 = 128 个 fp32；acc 随 WM·WN 平方增长撞寄存器墙（255 上限、粒度 8），而每 warp 的 smem 读流量被更多指令摊薄（warp 级 AI = WM/2）：§3.2–§3.4，图 23-2。</span></li>
+  <li>CTA 级 AI 64 与整矩阵 AI 1024 的口径差在哪？bridging 两者的是什么？<span class="ans">→ 64 = 每 K 步、只算 A/B 的 HBM→smem 载入、无跨 CTA 复用；1024 = 整矩阵、A/B 各读一次 + C 写一次的理想下界。差 16 倍 = A/B 各被 32 个 CTA 重复读；靠 L2 跨 CTA 复用（调度顺序/swizzle）压回，多 stage 只隐藏延迟不减字节（§4）。</span></li>
+  <li>wgmma 相对 mma.sync 的两个关键收益与一个代价？<span class="ans">→ B 直读 smem（省 ldmatrix 与 B fragment 寄存器）；异步 commit/wait 与 TMA 重叠。代价：warpgroup 128 线程粒度粗、smem 布局须满足描述符 swizzle 约束（§5.1）。</span></li>
+  <li>M=N=128、K=4096、tile 128×128 在 H100 上有什么问题？两种解法？<span class="ans">→ grid 只有 1 CTA，132 SM 覆盖率 0.76%；split-K=32 → 32 CTA → 24.24%（部分和需归约）；stream-K 把 8192 类工作单元均分给固定 264 个 worker，消除 wave quantization（§7）。</span></li>
+  <li>XOR swizzle 为什么比 padding 省 smem？<span class="ans">→ phys_col = logical_col ^ (row%8) 是每行内的双射置换，8 行同逻辑列命中 8 个互异物理列，冲突清零且容量 +0；padding 64→72 要 +12.5% 容量（§6）。</span></li>
+</ul>
+
+<h2 id="ex">13. 习题</h2>
+
+<ol>
+  <li><b>三元组手算。</b>ThreadblockShape = 256×128×64，WarpShape = 64×64×64，InstructionShape = m16n8k16，bf16。(a) CTA 内 warp 数与线程数；(b) 每 warp 每 K 步 mma 条数、每 CTA 条数，并做 FLOP 一致性检查；(c) 每 stage smem 字节数，3 stage 与 4 stage 各能否装进 A100（164 KB）？H100（228 KB）呢？(d) 每线程累加器数、估算 regs（+40、粒度 8）、regs/CTA，寄存器限几个 CTA？(e) A100 3 stage 时的 occupancy。</li>
+  <li><b>WarpShape 张力定量。</b>固定 CTA 128×128×32、3 stage、m16n8k16、A100。对 WM=WN=32 与 64 两种配置：(a) 各算 acc/线程、估算 regs、warp 数；(b) 各算每 CTA 每 K 步的 smem→寄存器读流量与 warp 级 smem AI；(c) 各算四资源 min 的 occupancy；(d) 综合 (b)(c)，说明为什么 CUTLASS 典型配置选 64×64 而不是 32×32——occupancy 更高的那个为什么反而不是默认？</li>
+  <li><b>split-K 的代价账。</b>M=N=128、K=4096、tile 128×128×32、H100、bf16、split-K=32、workspace 归约（fp32 部分和）。(a) grid CTA 数与 SM 覆盖率（s=1 与 s=32）；(b) workspace 总字节数；(c) 部分和「写 + 读」的额外 HBM 流量与时间（3350 GB/s）；(d) 该 GEMM 的理想计算时间（989 TFLOPS）；(e) 比较 (c)(d)，得出 split-K 的适用条件。</li>
+  <li><b>fp8 的口径辨析。</b>H100、fp8（e=1）、M=N=K=4096、C 写 fp32。(a) 整矩阵 AI 与 ridge，判定 bound；(b) CTA 128×256×64 的 CTA 级 AI；(c) fp8 让峰值翻倍、AI 也变大，为什么 bound 判定反而可能不变？(d) 若 C 也写 fp8（而非 fp32），整矩阵 AI 变成多少？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) warp = (256/64)·(128/64) = 4·2 = <b>8</b>，线程 = 8×32 = <b>256</b>。(b) 每 warp 每 K 步 = (64/16)·(64/8)·(64/16) = 4·8·4 = <b>128 条</b>；每 CTA = 8×128 = <b>1024 条</b>；一致性：1024×4096 = <b>4194304</b> = 2·256·128·64 ✓。(c) stage = (256·64 + 64·128)·2 = (16384+8192)·2 = <b>49152 B = 48 KB</b>；3 stage = 144 KB ≤ 164 KB <b>装得进 A100</b>；4 stage = 192 KB &gt; 164 KB <b>装不进 A100</b>，但 ≤ 228 KB <b>装得进 H100</b>。(d) acc = 64·64/32 = <b>128</b>；regs = ceil((128+40)/8)·8 = <b>168</b>；regs/CTA = 256×168 = <b>43008</b>；寄存器限 = floor(65536/43008) = <b>1</b>。(e) A100 3 stage：smem 限 floor(167936/147456) = 1，寄存器限 1，线程限 floor(2048/256) = 8，block 限 32 → min = <b>1 CTA/SM</b>，occupancy = 8/64 = <b>12.5%</b>。教训：CTA 越大，单 CTA 资源占用越重，驻留数掉到 1，延迟掩盖全靠 CTA 内部的多 stage 流水。</li>
+  <li>(a) WM=32：acc = 32·32/32 = <b>32</b>，regs = ceil(72/8)·8 = <b>72</b>，warp = (128/32)² = <b>16</b>（512 线程）。WM=64：acc = <b>128</b>，regs = <b>168</b>，warp = <b>4</b>（128 线程）。(b) 流量 = warp 数×(WM·BK+BK·WN)×2：32 → 16×(32·32+32·32)×2 = <b>65536 B = 64 KB</b>；64 → 4×(64·32+32·64)×2 = <b>32768 B = 32 KB</b>。warp 级 AI = 2·WM·WN·BK/单 warp 流量 = WM/2：<b>16 vs 32</b>。(c) 3 stage smem 48 KB：smem 限 3；寄存器限：32 → floor(65536/(512·72)) = floor(65536/36864) = <b>1</b>，64 → floor(65536/21504) = <b>3</b>；线程限 4 / 16；min：<b>1 vs 3</b> → occupancy <b>25%（16/64）vs 18.75%（12/64）</b>。(d) 32×32 的 occupancy 虽高，但 smem→寄存器流量翻倍、warp 级 AI 减半：smem 带宽与 ldmatrix 发射槽成为新瓶颈，且 16 warp 争 4 个 warp 调度器。64×64 用略低的 occupancy 换一半的 smem 流量与翻倍的寄存器复用，总吞吐更高——<b>occupancy 是手段不是目的，瓶颈资源的吞吐才是目的</b>（第 4、6 章）。</li>
+  <li>(a) s=1：grid = 1，覆盖率 1/132 = <b>0.76%</b>；s=32：grid = 32，<b>24.24%</b>。(b) workspace = 32×128×128×4 = <b>2097152 B ≈ 2.097 MB</b>。(c) 写+读 = 4.194 MB → 4194304/3350e9 = <b>1.252 µs</b>。(d) F = 2·128·128·4096 = 134.2 MFLOP → 134217728/989e12 = <b>0.136 µs</b>。(e) 归约时间（1.25 µs）是理想计算时间（0.14 µs）的 <b>9.2 倍</b>：对这个形状，split-K 买到了并行度，但部分和流量反客为主。适用条件：<b>K 足够大、M×N 足够小，使得「覆盖率提升带来的计算加速 &gt; 部分和归约的额外访存」</b>；否则优先 stream-K（只有边界 tile 需要归约）或干脆接受低占用。split-K 不是免费午餐。</li>
+  <li>(a) B = 4096²·1×2 + 4096²·4 = 100663296 B = 100.663 MB；AI = 137438953472/100663296 = <b>1365.33</b>；ridge = 1979e12/3350e9 = <b>590.75</b>；1365 &gt; 591 → <b>算力瓶颈</b>。(b) AI_CTA = 2·128·256·64/((128·64+64·256)·1) = 4194304/24576 = <b>170.67</b>。(c) fp8 把 e 从 2 砍到 1：AI 的分子不变、分母减半 → AI 翻倍；但峰值也翻倍 → ridge 同步翻倍（295.22 → 590.75）。<b>AI 与 ridge 同比例移动，bound 判定不变</b>——量化改善的是绝对时间（算力上限翻倍），不是瓶颈类型。CTA 级 170.67 仍低于 590.75，L2 复用的必要性一点没变。(d) C 写 fp8：B = 4096²·1×3 = 50331648 B → AI = 137438953472/50331648 = <b>2730.67</b>（再翻倍）。注意 fp32 累加器仍在寄存器里，只是落盘时转 fp8——精度损失发生在 epilogue 的转换，不在累加。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 23 章 Advanced matmul</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本章内容为原创中文教学，引用只到章级）。</li>
+  <li>NVIDIA. <i>CUTLASS</i> 仓库与文档 — ThreadblockShape / WarpShape / InstructionShape、CollectiveMma、CuTe Layout 与 Swizzle、threadblock swizzle 与 stream-K 调度。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a>（docs 目录：efficient_gemm.md、cute 相关文档）。</li>
+  <li>NVIDIA. <i>PTX ISA</i> — <code>mma.sync</code>（含 fragment 布局表）、<code>wgmma.mma_async</code> / <code>commit_group</code> / <code>wait_group</code>、<code>cp.async.bulk.tensor</code>、smem 矩阵描述符。<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">docs.nvidia.com/cuda/parallel-thread-execution</a>。具体操作数约束依 ISA 版本。</li>
+  <li>NVIDIA. <i>Hopper 架构白皮书</i> — TMA、warpgroup、distributed shared memory、第四代 Tensor Core。<a href="https://resources.nvidia.com/en-us-tensor-core/gtc22-whitepaper-hopper">resources.nvidia.com/en-us-tensor-core/gtc22-whitepaper-hopper</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Compute Capabilities（寄存器/smem/线程/block 上限，表 0-1 出处）、<code>cp.async</code>、local memory 与 spill。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>Triton 官方文档与 matmul tutorial — <code>tl.dot</code>、<code>num_warps</code> / <code>num_stages</code>、autotune。<a href="https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html">triton-lang.org · 03-matrix-multiplication</a>。</li>
+  <li>本仓库：<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 三线对照</a>（§1 的 80–95% 峰值口径出处）、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> 之 <code>sec_c23_gemm()</code> — 本章 16384 B/stage、AI 64.0、4096³ 的 F=137.438953 GFLOP / B=134.218 MB / AI=1024.0 与其断言逐字一致；§2/§3/§4/§6/§9 的 python 片段均本机实跑，输出贴在片段下方。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c24-advanced-practices.html">第 24 章 Advanced practices</a>——把本章的三级分解装进 Hopper 的完整武器库：TMA 多播、cluster 与 distributed shared memory、warp specialization 的 producer-consumer 流水，以及一张可交互的优化 checklist 排查表：当你的 GEMM 达不到峰值时，按什么顺序怀疑哪个约束。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 23 章（第 5 版新增章，主题依据出版社章节标题与要点说明；原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var HW = {
+    a100:  { name: 'A100 SXM4', sm: 108, smem: 164 * 1024, tsm: 2048, wsm: 64, bsm: 32, bw: 2039, peak: { fp16: 312, bf16: 312, fp8: null } },
+    h100:  { name: 'H100 SXM5', sm: 132, smem: 228 * 1024, tsm: 2048, wsm: 64, bsm: 32, bw: 3350, peak: { fp16: 989, bf16: 989, fp8: 1979 } },
+    r4090: { name: 'RTX 4090', sm: 128, smem: 100 * 1024, tsm: 1536, wsm: 48, bsm: 24, bw: 1008, peak: { fp16: 165.2, bf16: 165.2, fp8: 330.3 } }
+  };
+  var BMS = [64, 128, 256], BKS = [16, 32, 64], WMS = [32, 64, 128];
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function fmt(x, d) { return (x == null || !isFinite(x)) ? '—' : x.toFixed(d == null ? 2 : d); }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  /* 纯函数模型：与 python 对账脚本逐字段一致（见交付自检） */
+  function compute(p) {
+    var hw = HW[p.gpu];
+    var e = p.prec === 'fp8' ? 1 : 2;
+    var wg = p.instr === 'wgmma';
+    var IM = wg ? 64 : 16, IN = wg ? 128 : 8, IK = (wg || p.instr === 'm16n8k16') ? 16 : 8;
+    var o = { legal: true, reason: '', wg: wg, IM: IM, IN: IN, IK: IK, e: e, hw: hw, wgs: 0 };
+    if (wg && p.gpu !== 'h100') { o.legal = false; o.reason = 'wgmma 仅 Hopper（sm_90）支持'; }
+    else if (wg && (p.bm % 64 || p.bn % 128 || p.bk % 16)) { o.legal = false; o.reason = 'wgmma m64n128k16 要求 BM%64=0、BN%128=0、BK%16=0'; }
+    else if (!wg && (p.bm % p.wm || p.bn % p.wn)) { o.legal = false; o.reason = 'BM、BN 须分别为 WM、WN 的整数倍'; }
+    else if (!wg && (p.wm % IM || p.wn % IN || p.bk % IK)) { o.legal = false; o.reason = '须 WM%IM=0、WN%IN=0、BK%IK=0'; }
+    if (!o.legal) return o;
+    var wgs = 0;
+    if (wg) {
+      wgs = (p.bm / 64) * (p.bn / 128);
+      o.warps = wgs * 4; o.mmaUnit = wgs; o.mmaPerUnit = p.bk / 16;
+      o.acc = 64; o.overhead = 24;
+    } else {
+      o.warps = (p.bm / p.wm) * (p.bn / p.wn);
+      o.mmaUnit = o.warps; o.mmaPerUnit = (p.wm / IM) * (p.wn / IN) * (p.bk / IK);
+      o.acc = p.wm * p.wn / 32; o.overhead = 40;
+    }
+    o.wgs = wgs;
+    o.threads = o.warps * 32;
+    o.mmaPerCta = o.mmaUnit * o.mmaPerUnit;
+    o.flopPerMma = 2 * IM * IN * IK;
+    o.flopCtaK = o.mmaPerCta * o.flopPerMma;
+    o.consistent = o.flopCtaK === 2 * p.bm * p.bn * p.bk;
+    var raw = o.acc + o.overhead;
+    o.regs = Math.ceil(raw / 8) * 8;
+    o.spill = raw > 255;
+    o.regsEff = Math.min(o.regs, 255);
+    o.smemStage = (p.bm * p.bk + p.bk * p.bn) * e;
+    o.smemTotal = o.smemStage * p.stages;
+    o.smemOver = o.smemTotal > hw.smem;
+    o.limS = Math.floor(hw.smem / o.smemTotal);
+    o.limR = Math.floor(65536 / (o.threads * o.regsEff));
+    o.limT = Math.floor(hw.tsm / o.threads);
+    o.limB = hw.bsm;
+    o.ctas = Math.min(o.limS, o.limR, o.limT, o.limB);
+    o.occ = o.ctas * o.warps / hw.wsm * 100;
+    o.aiCta = 2 * p.bm * p.bn * p.bk / o.smemStage;
+    o.F = 2 * p.m * p.n * p.k;
+    o.B = p.m * p.k * e + p.k * p.n * e + p.m * p.n * 4;
+    o.aiFull = o.F / o.B;
+    o.peak = hw.peak[p.prec];
+    o.ridge = o.peak == null ? null : o.peak * 1e12 / (hw.bw * 1e9);
+    o.bound = o.peak == null ? 'unsupported' : (o.aiFull >= o.ridge ? 'compute' : 'bandwidth');
+    o.gridMN = Math.ceil(p.m / p.bm) * Math.ceil(p.n / p.bn);
+    o.grid = o.gridMN * p.splitK;
+    o.smCover = Math.min(o.grid, hw.sm) / hw.sm * 100;
+    if (o.ctas > 0) {
+      var cap = hw.sm * o.ctas;
+      o.waves = Math.ceil(o.grid / cap);
+      o.waveUtil = o.grid / (o.waves * cap) * 100;
+    } else { o.waves = null; o.waveUtil = null; }
+    o.tmin = o.peak == null ? null : o.F / (Math.min(o.peak, o.aiFull * hw.bw / 1000) * 1e12) * 1e6;
+    return o;
+  }
+
+  function params() {
+    var mn = parseInt(g('c23s-mn').value, 10);
+    return {
+      bm: BMS[parseInt(g('c23s-bm').value, 10)],
+      bn: BMS[parseInt(g('c23s-bn').value, 10)],
+      bk: BKS[parseInt(g('c23s-bk').value, 10)],
+      wm: WMS[parseInt(g('c23s-wm').value, 10)],
+      wn: WMS[parseInt(g('c23s-wn').value, 10)],
+      stages: parseInt(g('c23s-stages').value, 10),
+      instr: g('c23s-instr').value, prec: g('c23s-prec').value, gpu: g('c23s-gpu').value,
+      m: mn, n: mn, k: parseInt(g('c23s-k').value, 10),
+      splitK: parseInt(g('c23s-split').value, 10)
+    };
+  }
+
+  function render() {
+    var p = params(), o = compute(p), hw = o.hw;
+    txt('c23v-bm', String(p.bm)); txt('c23v-bn', String(p.bn)); txt('c23v-bk', String(p.bk));
+    txt('c23v-wm', String(p.wm)); txt('c23v-wn', String(p.wn)); txt('c23v-stages', String(p.stages));
+
+    /* ---- 状态行 ---- */
+    if (!o.legal) { txt('c23dm-status', '非法配置：' + o.reason); set('c23dm-status', 'fill', '#b3261e'); }
+    else if (o.spill) { txt('c23dm-status', '合法但寄存器 spill（acc ' + o.acc + ' + ' + o.overhead + ' > 255）→ 性能断崖'); set('c23dm-status', 'fill', '#b3261e'); }
+    else if (o.smemOver) { txt('c23dm-status', 'smem 超限：' + (o.smemTotal / 1024) + ' KB > ' + (hw.smem / 1024) + ' KB，无法启动'); set('c23dm-status', 'fill', '#b3261e'); }
+    else { txt('c23dm-status', '合法配置 · ' + hw.name + ' · ' + p.prec); set('c23dm-status', 'fill', '#1f7a49'); }
+
+    /* ---- 左：三级嵌套几何 ---- */
+    var s = 300 / Math.max(p.bm, p.bn);
+    var cw = p.bm * s, ch = p.bn * s;
+    set('c23dm-cta', 'width', cw.toFixed(1)); set('c23dm-cta', 'height', ch.toFixed(1));
+    txt('c23dm-ctatxt', 'CTA tile ' + p.bm + '×' + p.bn + (o.wg ? '（warpgroup 网格）' : ''));
+    var warpsHtml = '', instHtml = '', cellW, cellH, cols, rows, i, j;
+    if (o.legal) {
+      if (o.wg) { cellW = 64 * s; cellH = 128 * s; cols = p.bm / 64; rows = p.bn / 128; }
+      else { cellW = p.wm * s; cellH = p.wn * s; cols = p.bm / p.wm; rows = p.bn / p.wn; }
+      for (i = 1; i < cols; i++) warpsHtml += '<line x1="' + (60 + i * cellW).toFixed(1) + '" y1="110" x2="' + (60 + i * cellW).toFixed(1) + '" y2="' + (110 + ch).toFixed(1) + '" stroke="#e8862a" stroke-width="1.4"/>';
+      for (j = 1; j < rows; j++) warpsHtml += '<line x1="60" y1="' + (110 + j * cellH).toFixed(1) + '" x2="' + (60 + cw).toFixed(1) + '" y2="' + (110 + j * cellH).toFixed(1) + '" stroke="#e8862a" stroke-width="1.4"/>';
+      set('c23dm-warp0', 'x', '60'); set('c23dm-warp0', 'y', '110');
+      set('c23dm-warp0', 'width', cellW.toFixed(1)); set('c23dm-warp0', 'height', cellH.toFixed(1));
+      if (o.wg) {
+        instHtml = '<rect x="60" y="110" width="' + cellW.toFixed(1) + '" height="' + cellH.toFixed(1) + '" fill="#dfe6f6" fill-opacity="0.8" stroke="#163a86" stroke-width="1.2"/>';
+      } else {
+        var iw = o.IN * s, ih = o.IM * s, ic = p.wn / o.IN, ir = p.wm / o.IM;
+        for (i = 0; i < ir; i++) for (j = 0; j < ic; j++)
+          instHtml += '<rect x="' + (60 + j * iw).toFixed(2) + '" y="' + (110 + i * ih).toFixed(2) + '" width="' + iw.toFixed(2) + '" height="' + ih.toFixed(2) + '" fill="#d9f0e2" fill-opacity="0.85" stroke="#2f9e63" stroke-width="0.7"/>';
+      }
+      txt('c23dm-warptxt', o.wg
+        ? 'warpgroup tile 64×128 · ' + o.wgs + ' warpgroup = ' + o.warps + ' warp（' + o.threads + ' 线程）'
+        : 'warp tile ' + p.wm + '×' + p.wn + ' · ' + o.warps + ' warp/CTA（' + o.threads + ' 线程）');
+      txt('c23dm-insttxt', o.wg
+        ? 'wgmma m64n128k16 · ' + o.mmaPerUnit + ' 条/warpgroup/K步'
+        : '指令 m' + o.IM + 'n' + o.IN + 'k' + o.IK + ' · ' + o.mmaPerUnit + ' mma/warp/K步');
+      txt('c23dm-ktxt', 'K步 BK=' + p.bk + ' = ' + (p.bk / o.IK) + ' × IK=' + o.IK + ' · mma/CTA/K步 = ' + o.mmaPerCta);
+    } else {
+      set('c23dm-warp0', 'width', '0'); set('c23dm-warp0', 'height', '0');
+      txt('c23dm-warptxt', 'warp 网格：配置非法，未定义');
+      txt('c23dm-insttxt', '指令分解：' + o.reason);
+      txt('c23dm-ktxt', '调整滑块使各级形状整除');
+    }
+    g('c23dm-warps').innerHTML = warpsHtml;
+    g('c23dm-insts').innerHTML = instHtml;
+
+    /* ---- 右上：smem 条（分段 = stage） ---- */
+    txt('c23dm-smemcap', (hw.smem / 1024) + ' KB');
+    if (o.legal) {
+      var segW = o.smemStage / hw.smem * 380, stHtml = '', x = 480, w;
+      for (i = 0; i < p.stages; i++) {
+        w = segW; if (x + w > 860) w = 860 - x; if (w <= 0) break;
+        stHtml += '<rect x="' + x.toFixed(1) + '" y="92" width="' + w.toFixed(1) + '" height="26" fill="' + (o.smemOver ? '#f3c1bd' : (i % 2 ? '#eef3fc' : '#c9d8f5')) + '" stroke="' + (o.smemOver ? '#b3261e' : '#2456c4') + '" stroke-width="0.8"/>';
+        x += w;
+      }
+      g('c23dm-stages').innerHTML = stHtml;
+      txt('c23dm-smemtxt', (o.smemTotal / 1024) + ' KB / ' + (hw.smem / 1024) + ' KB · smem 限 ' + o.limS + ' CTA/SM' + (o.smemOver ? '（超限，无法启动）' : ''));
+      set('c23dm-smemtxt', 'fill', o.smemOver ? '#b3261e' : '#1a1f2e');
+    } else {
+      g('c23dm-stages').innerHTML = '';
+      txt('c23dm-smemtxt', 'smem 账：配置非法，未定义');
+      set('c23dm-smemtxt', 'fill', '#b3261e');
+    }
+
+    /* ---- 寄存器条 ---- */
+    if (o.legal) {
+      set('c23dm-regbar', 'width', (o.regsEff / 255 * 380).toFixed(1));
+      set('c23dm-regbar', 'fill', o.spill ? '#b3261e' : '#2456c4');
+      txt('c23dm-regtxt', o.regs + ' regs/线程（acc ' + o.acc + ' + 其它 ' + o.overhead + '）' + (o.spill ? ' → 超 255，spill！' : '') + ' · ' + (o.threads * o.regsEff) + ' regs/CTA');
+      set('c23dm-regtxt', 'fill', o.spill ? '#b3261e' : '#1a1f2e');
+    } else {
+      set('c23dm-regbar', 'width', '0');
+      txt('c23dm-regtxt', '寄存器账：配置非法，未定义');
+      set('c23dm-regtxt', 'fill', '#b3261e');
+    }
+
+    /* ---- 右中：驻留账与 roofline ---- */
+    if (o.legal) {
+      txt('c23dm-l1', 'smem 限 ' + o.limS + ' · 寄存器限 ' + o.limR + ' · 线程限 ' + o.limT + ' · block 限 ' + o.limB);
+      txt('c23dm-l2', '→ ' + o.ctas + ' CTA/SM · occupancy ' + fmt(o.occ) + '%（' + (o.ctas * o.warps) + '/' + hw.wsm + ' warp）');
+      txt('c23dm-l3', 'grid ' + o.grid + ' CTA · split-K=' + p.splitK + ' · SM 覆盖 ' + fmt(o.smCover, 1) + '%');
+      txt('c23dm-l4', o.waves == null ? 'smem 超限：无驻留，无法启动' : o.waves + ' 波 · wave 利用率 ' + fmt(o.waveUtil, 1) + '%');
+      txt('c23dm-l5', 'CTA 级 AI ' + fmt(o.aiCta, 1) + ' · 整矩阵 AI ' + fmt(o.aiFull, 1) + ' FLOP/B');
+      txt('c23dm-l6', o.ridge == null ? 'A100 不支持 FP8 Tensor（表 0-1）' : 'ridge ' + fmt(o.ridge) + ' → 整矩阵' + (o.bound === 'compute' ? '算力瓶颈' : '带宽瓶颈'));
+      txt('c23dm-l7', o.tmin == null ? '理论最短时间 —（精度不支持）' : '理论最短时间 ' + fmt(o.tmin, 1) + ' µs（官方峰值账，非实测）');
+    } else {
+      txt('c23dm-l1', '四资源账：配置非法，未定义');
+      txt('c23dm-l2', o.reason);
+      txt('c23dm-l3', 'grid — CTA'); txt('c23dm-l4', 'wave —');
+      txt('c23dm-l5', 'CTA 级 AI — · 整矩阵 AI —');
+      txt('c23dm-l6', 'ridge —'); txt('c23dm-l7', '理论最短时间 —');
+    }
+
+    /* ---- 输出卡片 ---- */
+    var html = '';
+    if (!o.legal) {
+      html += card('配置', '非法', o.reason, 'warnv');
+      html += card('CTA tile', p.bm + '×' + p.bn + '×' + p.bk, '几何仍画出，分解未定义');
+    } else {
+      html += card('CTA 内 warp 数', String(o.warps), o.wg ? o.wgs + ' warpgroup × 4 warp · ' + o.threads + ' 线程' : o.threads + ' 线程/CTA');
+      html += card(o.wg ? 'wgmma/warpgroup/K步' : 'mma/warp/K步', String(o.mmaPerUnit), o.wg ? 'atom m64n128k16，K 方向 ' + (p.bk / 16) + ' 条' : '(WM/IM)·(WN/IN)·(BK/IK)');
+      html += card('mma/CTA/K步', String(o.mmaPerCta), '每条 ' + o.flopPerMma + ' FLOP');
+      html += card('FLOP/CTA/K步', String(o.flopCtaK), '2·BM·BN·BK = ' + (2 * p.bm * p.bn * p.bk) + (o.consistent ? ' ✓ 一致' : ' ✗ 不一致'), o.consistent ? 'okv' : 'warnv');
+      html += card('smem/stage', o.smemStage + ' B', (o.smemStage / 1024) + ' KB · (BM·BK+BK·BN)×' + o.e + ' B');
+      html += card('总 smem', (o.smemTotal / 1024) + ' KB', p.stages + ' stage · 容量 ' + (hw.smem / 1024) + ' KB', o.smemOver ? 'warnv' : '');
+      html += card('acc 寄存器/线程', String(o.acc), 'WM·WN/32（wgmma: 64·128/128）');
+      html += card('估算 regs/线程', String(o.regs), 'acc+' + o.overhead + '，粒度 8' + (o.spill ? ' · 超 255 → spill' : ''), o.spill ? 'warnv' : '');
+      html += card('CTA/SM', String(o.ctas), 'min(smem ' + o.limS + ', reg ' + o.limR + ', thread ' + o.limT + ', block ' + o.limB + ')', o.ctas === 0 ? 'warnv' : '');
+      html += card('occupancy', fmt(o.occ) + '%', (o.ctas * o.warps) + '/' + hw.wsm + ' warp 驻留');
+      html += card('CTA 级 AI', fmt(o.aiCta, 1), '每 K 步、只算 A/B 载入（§4.1）');
+      html += card('整矩阵 AI', fmt(o.aiFull, 1), 'M=N=' + p.m + ', K=' + p.k + '，含 C 写 fp32');
+      html += card('grid / wave', o.grid + ' CTA', o.waves == null ? '无法启动' : o.waves + ' 波 · 利用率 ' + fmt(o.waveUtil, 1) + '% · SM 覆盖 ' + fmt(o.smCover, 1) + '%');
+      html += card('bound 判定', o.bound === 'compute' ? '算力瓶颈' : (o.bound === 'bandwidth' ? '带宽瓶颈' : '精度不支持'), o.ridge == null ? 'A100 无 FP8 Tensor' : 'ridge ' + fmt(o.ridge) + ' · t_min ' + fmt(o.tmin, 1) + ' µs', o.bound === 'bandwidth' ? 'warnv' : 'okv');
+    }
+    g('c23dm-out').innerHTML = html;
+
+    /* ---- 提示 ---- */
+    var note;
+    if (!o.legal) note = '非法配置：' + o.reason + '。整除关系是三级分解无重叠无遗漏的前提（§2）。';
+    else if (o.spill) note = 'acc ' + o.acc + ' + 开销 ' + o.overhead + ' = ' + (o.acc + o.overhead) + ' > 255：多出的累加器 spill 到 local memory（物理在 HBM），性能断崖（§3.2）。把 WM/WN 调回 64 试试。';
+    else if (o.smemOver) note = '总 smem ' + (o.smemTotal / 1024) + ' KB 超过 ' + hw.name + ' 的 ' + (hw.smem / 1024) + ' KB：kernel 无法启动。减 stage 或减 tile（§3.1）。';
+    else if (o.ridge != null && o.aiCta < o.ridge) note = 'CTA 级 AI ' + fmt(o.aiCta, 1) + ' 低于 ridge ' + fmt(o.ridge) + '：若无 L2 跨 CTA 复用，HBM 流量停在 64 口径就是带宽瓶颈。整矩阵 AI ' + fmt(o.aiFull, 1) + ' 是理想下界，bridging 两者靠调度顺序与 L2（§4.3），多 stage 只隐藏延迟。';
+    else note = '当前配置自洽：FLOP 一致性 ✓，四资源 min = ' + o.ctas + ' CTA/SM。试试「大 warp 寄存器爆」与「split-K 瘦长矩阵」预置，观察红条与覆盖率。';
+    txt('c23dm-note', note);
+  }
+
+  /* ---- 预置 ---- */
+  var PRE = {
+    typical:   { bm: 128, bn: 128, bk: 32, wm: 64, wn: 64, stages: 3, instr: 'm16n8k16', prec: 'bf16', gpu: 'a100', mn: 4096, k: 4096, split: 1 },
+    bigwarp:   { bm: 128, bn: 128, bk: 32, wm: 128, wn: 128, stages: 3, instr: 'm16n8k16', prec: 'bf16', gpu: 'a100', mn: 4096, k: 4096, split: 1 },
+    smalltile: { bm: 64, bn: 64, bk: 16, wm: 32, wn: 32, stages: 2, instr: 'm16n8k16', prec: 'bf16', gpu: 'a100', mn: 4096, k: 4096, split: 1 },
+    hopper:    { bm: 128, bn: 256, bk: 64, wm: 64, wn: 64, stages: 4, instr: 'wgmma', prec: 'bf16', gpu: 'h100', mn: 4096, k: 4096, split: 1 },
+    splitk:    { bm: 128, bn: 128, bk: 32, wm: 64, wn: 64, stages: 3, instr: 'm16n8k16', prec: 'bf16', gpu: 'h100', mn: 128, k: 4096, split: 32 },
+    fp8:       { bm: 128, bn: 256, bk: 64, wm: 64, wn: 64, stages: 3, instr: 'wgmma', prec: 'fp8', gpu: 'h100', mn: 4096, k: 4096, split: 1 },
+    ada:       { bm: 128, bn: 128, bk: 32, wm: 64, wn: 64, stages: 4, instr: 'm16n8k16', prec: 'bf16', gpu: 'r4090', mn: 4096, k: 4096, split: 1 }
+  };
+  function applyPreset(v) {
+    g('c23s-bm').value = String(BMS.indexOf(v.bm));
+    g('c23s-bn').value = String(BMS.indexOf(v.bn));
+    g('c23s-bk').value = String(BKS.indexOf(v.bk));
+    g('c23s-wm').value = String(WMS.indexOf(v.wm));
+    g('c23s-wn').value = String(WMS.indexOf(v.wn));
+    g('c23s-stages').value = String(v.stages);
+    g('c23s-instr').value = v.instr;
+    g('c23s-prec').value = v.prec;
+    g('c23s-gpu').value = v.gpu;
+    g('c23s-mn').value = String(v.mn);
+    g('c23s-k').value = String(v.k);
+    g('c23s-split').value = String(v.split);
+    render();
+  }
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var b = 0; b < btns.length; b++) {
+    btns[b].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (v) applyPreset(v);
+    });
+  }
+  var ids = ['c23s-bm', 'c23s-bn', 'c23s-bk', 'c23s-wm', 'c23s-wn', 'c23s-stages',
+             'c23s-instr', 'c23s-prec', 'c23s-gpu', 'c23s-mn', 'c23s-k', 'c23s-split'];
+  for (var q = 0; q < ids.length; q++) g(ids[q]).addEventListener('input', render);
+  render();
+})();
+</script>
+</body>
+</html>

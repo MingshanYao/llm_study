@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 8 章：Stencil——halo 的立方账单：3D tiling 为什么比 2D 难一个量级</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 8 章：Stencil——halo 的立方账单：3D tiling 为什么比 2D 难一个量级</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">← 7 卷积</a>
+  <a class="here">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a class="here">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 8 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 8 章 Stencil</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表（表 0-1 / 0-2）与 §7 roofline 账本；<a href="pmpp-c05-memory-locality.html">第 5 章</a>的 tiling 与共享内存；<a href="pmpp-c07-convolution.html">第 7 章</a>的 halo 概念（本章把它从 2D 推广到 3D）。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「邻域计算的 tiling 收益与 halo 开销比是多少」。卷积的 halo 是平方账，stencil 的 halo 是<b>立方账</b>——本章用一笔笔可复核的小整数算出：3D tile 被共享内存硬卡在边长 30 以内，而 halo 想要 124 以上。这个矛盾逼出 2.5D blocking 与时间维 tiling，它们是 HPC stencil 代码的真正骨架。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 分清 stencil 与卷积——<b>固定的少数几个差分系数 + 多轮时间迭代</b>，决定了它深度 memory bound，也送来了时间维 tiling 的机会；② 手算 7-point 3D Laplacian 的算术强度：朴素口径 <b>13 FLOP / 32 B = 0.406 FLOP/B</b>，对照 H100 脊点 20.0，差 49 倍；③ 本章核心账单：halo 载入放大比 \(((T+2r)/T)^3\)，r=2 时 T=8 要<b>多搬 237.5%</b>，想压到 10% 以下需 T≥124——而 A100 的 smem 只装得下 T≤30；④ 用 2.5D blocking（z 方向寄存器滑动窗口）和时间维 tiling 绕开立方爆炸，并写清各自的收益/代价公式；⑤ 交互 demo：拖 T、r、维度、时间步 t，实时看几何、halo 曲线、smem 是否超限。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#what">stencil 与卷积：固定系数 + 时间迭代</a></li>
+  <li><a href="#op">7-point 3D Laplacian：FLOP 与字节的口径账</a></li>
+  <li><a href="#hand">手算例题：4×4×4 网格上的 7-point stencil</a></li>
+  <li><a href="#halo">halo 开销比：维度越高，tiling 越难</a></li>
+  <li><a href="#smem">smem 容量硬约束：T 被卡死在 30 以内</a></li>
+  <li><a href="#reg">2.5D blocking：用寄存器滑动窗口绕开立方爆炸</a></li>
+  <li><a href="#temporal">时间维 tiling：省 t 倍往返，halo 扩 t 倍</a></li>
+  <li><a href="#kernel">完整 kernel：朴素版与 smem 版，以及 grid 同步问题</a></li>
+  <li><a href="#demo">交互 demo：tile + halo 几何与开销曲线</a></li>
+  <li><a href="#eng">工程侧栏：Toeplitz / SpMV 视角与真实 HPC 代码</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="what">1. stencil 与卷积：固定系数 + 时间迭代</h2>
+
+<p>第 7 章的卷积和 stencil 在代码形态上几乎是 twins：都是「每个输出点读一个邻域、加权求和」。但两者的<b>负载性质</b>差别很大，优化策略也因此分道扬镳。先看对照表：</p>
+
+<table>
+<tr><th>维度</th><th>卷积（第 7 章）</th><th>stencil（本章）</th></tr>
+<tr><td>权重</td><td>核是可学习 / 可变的稠密权重，尺寸任意（3×3 到 11×11）</td><td><b>固定的少数几个系数</b>，来自差分算子（如 Laplacian 的 −6 与 1），编译期已知</td></tr>
+<tr><td>迭代结构</td><td>通常一次前向：一层卷积算完就进下一层（换权重）</td><td><b>同一套系数迭代成百上千轮</b>（时间步）：热传导、波动方程、扩散</td></tr>
+<tr><td>典型维度</td><td>2D 图像为主（batch/channel 是额外维度）</td><td>3D 体网格为主（物理场离散化）</td></tr>
+<tr><td>算术强度</td><td>核越大 AI 越高，大核可以算力瓶颈</td><td>7 个系数封顶，AI 天然极低，<b>深度 memory bound</b></td></tr>
+<tr><td>优化主战场</td><td>im2col / implicit GEMM、constant memory 放核、Tensor Core</td><td>halo 开销比、smem 容量、2.5D blocking、<b>时间维 tiling</b></td></tr>
+<tr><td>典型负载</td><td>CNN、depthwise 卷积</td><td>热传导 / 地震波正演 / Lattice QCD / 扩散方程</td></tr>
+</table>
+
+<p>两个差别各带来一个后果。<b>系数固定且少</b>：每输出点只有十几次浮点运算，却要读 7 个邻居——算术强度被钉死在 1 FLOP/B 以下（§2 算给你看），任何「提高计算效率」的优化都没有意义，唯一的杠杆是<b>减少显存搬运</b>。<b>多轮迭代</b>：第 k 步的输出是第 k+1 步的输入，数据要在显存里往返成百上千次——如果能让一个 tile 在片上连续算 t 步再写回，就省掉 t−1 次往返。这是卷积没有的机会，本章 §7 专门算这笔账。</p>
+
+<div class="keypoint"><b>一句话定位：</b>stencil 是「系数最少、迭代最多」的邻域计算。它把第 5 章 tiling 的全部矛盾推到极端——<b>复用收益想要大 tile，halo 开销和 smem 容量却联手把 tile 往小里压</b>。本章就是把这个矛盾量化。</div>
+
+<h2 id="op">2. 7-point 3D Laplacian：FLOP 与字节的口径账</h2>
+
+<p>本章的主角是 3D 七点差分算子。网格函数 \(u[i,j,k]\)，每个输出点读自己加六个轴向邻居：</p>
+
+<div class="formula">
+\[ u'[i,j,k] = c_0\,u[i,j,k] + c_1\big(u[i\pm1,j,k] + u[i,j\pm1,k] + u[i,j,k\pm1]\big) \]
+</div>
+
+<p>取 \(c_0=-6,\ c_1=1\) 就是（未缩放的）离散 Laplacian \(\nabla^2 u\)。热传导方程的显式时间步进 \(u^{(k+1)} = u^{(k)} + \alpha\,\nabla^2 u^{(k)}\) 每一步都是一次这样的 stencil——这就是「迭代多轮」的来源。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="7-point stencil 的三层平面画法：中间平面十字邻域，上下平面各一个 z 方向邻居">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="30" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">7-point stencil：把 3D 十字拆成三个 z 平面</text>
+  <text x="144" y="70" font-size="13" fill="#5a6272" text-anchor="middle">z = k−1 平面</text>
+  <text x="416" y="70" font-size="13" fill="#5a6272" text-anchor="middle">z = k 平面（当前层）</text>
+  <text x="688" y="70" font-size="13" fill="#5a6272" text-anchor="middle">z = k+1 平面</text>
+  <g stroke="#c9d2e0" stroke-width="1">
+    <rect x="72" y="84" width="48" height="48" fill="#f6f8fa"/><rect x="120" y="84" width="48" height="48" fill="#f6f8fa"/><rect x="168" y="84" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="72" y="132" width="48" height="48" fill="#f6f8fa"/><rect x="120" y="132" width="48" height="48" fill="#fbe3cc" stroke="#e8862a" stroke-width="2"/><rect x="168" y="132" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="72" y="180" width="48" height="48" fill="#f6f8fa"/><rect x="120" y="180" width="48" height="48" fill="#f6f8fa"/><rect x="168" y="180" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="344" y="84" width="48" height="48" fill="#f6f8fa"/><rect x="392" y="84" width="48" height="48" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><rect x="440" y="84" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="344" y="132" width="48" height="48" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><rect x="392" y="132" width="48" height="48" fill="#eef3fc" stroke="#2456c4" stroke-width="2.4"/><rect x="440" y="132" width="48" height="48" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/>
+    <rect x="344" y="180" width="48" height="48" fill="#f6f8fa"/><rect x="392" y="180" width="48" height="48" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><rect x="440" y="180" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="616" y="84" width="48" height="48" fill="#f6f8fa"/><rect x="664" y="84" width="48" height="48" fill="#f6f8fa"/><rect x="712" y="84" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="616" y="132" width="48" height="48" fill="#f6f8fa"/><rect x="664" y="132" width="48" height="48" fill="#fbe3cc" stroke="#e8862a" stroke-width="2"/><rect x="712" y="132" width="48" height="48" fill="#f6f8fa"/>
+    <rect x="616" y="180" width="48" height="48" fill="#f6f8fa"/><rect x="664" y="180" width="48" height="48" fill="#f6f8fa"/><rect x="712" y="180" width="48" height="48" fill="#f6f8fa"/>
+  </g>
+  <text x="144" y="162" font-size="12" fill="#e8862a" text-anchor="middle">−z</text>
+  <text x="416" y="114" font-size="12" fill="#2f9e63" text-anchor="middle">−y</text>
+  <text x="368" y="162" font-size="12" fill="#2f9e63" text-anchor="middle">−x</text>
+  <text x="416" y="162" font-size="12" font-weight="bold" fill="#2456c4" text-anchor="middle">中心</text>
+  <text x="464" y="162" font-size="12" fill="#2f9e63" text-anchor="middle">+x</text>
+  <text x="416" y="210" font-size="12" fill="#2f9e63" text-anchor="middle">+y</text>
+  <text x="688" y="162" font-size="12" fill="#e8862a" text-anchor="middle">+z</text>
+  <text x="440" y="262" font-size="13" fill="#1a1f2e" text-anchor="middle">7 次读 = 中心 1 + 层内十字 4 + 跨层 2；1 次写。层内 4 邻居与相邻输出点共享，跨层 2 邻居与上下层 tile 共享。</text>
+  <rect x="180" y="284" width="16" height="16" fill="#eef3fc" stroke="#2456c4" stroke-width="1.6"/>
+  <text x="204" y="297" font-size="12" fill="#5a6272">输出点（中心）</text>
+  <rect x="360" y="284" width="16" height="16" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/>
+  <text x="384" y="297" font-size="12" fill="#5a6272">层内邻居（±x, ±y）</text>
+  <rect x="580" y="284" width="16" height="16" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.6"/>
+  <text x="604" y="297" font-size="12" fill="#5a6272">跨层邻居（±z）</text>
+</svg>
+</div>
+<p class="cap"><b>图 8-1</b>｜7-point 十字邻域的三层平面画法。3D 十字不好画，拆成三个 z 平面就一目了然：中间平面贡献 5 个点（中心 + 层内十字），上下平面各贡献 1 个。注意复用结构：层内邻居被同层相邻输出点共享，跨层邻居被上下层输出点共享——<b>每一个邻居都恰好被 2 个输出点用到</b>（中心被自己用），这是 tiling 能省访存的根源。</p>
+
+<h3>2.1 FLOP 口径：13、12 还是 7？</h3>
+
+<p>数浮点运算之前先定口径，否则后面全是糊涂账：</p>
+
+<table>
+<tr><th>口径</th><th>数法</th><th>FLOP / 输出点</th><th>用在哪</th></tr>
+<tr><td>A：逐系数独立乘</td><td>7 次乘 + 6 次加</td><td><b>13</b></td><td>本章主口径（通用 \(c_0,c_1\)）</td></tr>
+<tr><td>B：中心项不计独立乘</td><td>6 次乘 + 6 次加</td><td><b>12</b></td><td><a href="pmpp-t0-overview.html#roofline">t0 §7.1 ⑤</a> 的口径</td></tr>
+<tr><td>C：对称系数化简</td><td>\(c_1=1, c_0=-6\)：邻居和 5 加 + \(6c\) 1 乘 + 1 减</td><td><b>7</b></td><td>系数已知时的手写优化</td></tr>
+</table>
+
+<p>口径 C 利用了差分算子的结构：\(u' = \sum_{6\text{邻居}} u - 6u_c\)，不再需要 7 次独立乘法。<b>系数固定</b>（§1 的第一个差别）在这里兑现成实打实的 FLOP 节省——卷积的可变核做不到这一点。</p>
+
+<h3>2.2 字节口径与算术强度（python3 复核）</h3>
+
+<p>fp32，每元素 4 B。<b>朴素口径</b>：每输出点读 7 个邻居（28 B）+ 写 1 个（4 B）= 32 B。于是</p>
+
+<div class="formula">
+\[ \mathrm{AI}_{\text{naive}} = \frac{13}{32} = 0.406\ \text{FLOP/B} \]
+</div>
+
+<p>对照 <a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a>：H100 FP32 脊点 = 67 TFLOPS / 3350 GB/s = <b>20.0 FLOP/B</b>。0.406 比 20.0 低 <b>49 倍</b>——深度 memory bound，可达算力只有 \(0.406\times3350 = 1361\) GFLOPS ≈ 1.36 TFLOPS，是峰值 67 TFLOPS 的 2%。性能上限完全由带宽决定。</p>
+
+<p><b>t0 那笔 AI=1.5 的账是另一个口径，两者不矛盾。</b>t0 §7.1 ⑤ 用的是：12 FLOP（口径 B）+ <b>理想复用</b>字节——tiling 之后每个网格点只从显存读一次、写一次，8 B/点 → 12/8 = 1.5。本章的 0.406 是<b>无任何复用</b>的朴素上界。真实 tiling 落在两者之间：载入放大比 \(\rho=((T+2r)/T)^3\) 时，每输出点字节 = \(4(\rho+1)\)，AI = \(13/(4(\rho+1))\)。T=32、r=1 时 \(\rho=1.1995\)，AI = 1.478——几乎贴上 t0 的理想值 1.5。下面的片段把三种口径一次算清：</p>
+
+<pre><code class="language-python"># 口径 A（本章，朴素）：7 读 + 1 写，7 乘 + 6 加
+F_naive, B_naive = 13, 7*4 + 4          # 每输出点 FLOP / Byte
+# 口径 B（t0 §7.1 ⑤，理想）：每点读一次写一次，6 乘 + 6 加
+F_ideal, B_ideal = 12, 2*4
+print("naive AI =", F_naive/B_naive, " ideal AI =", F_ideal/B_ideal)
+ridge_h100 = 67e12/3350e9
+print("H100 FP32 ridge =", ridge_h100)
+print("naive attainable TFLOPS =", F_naive/B_naive*3350/1000)
+# tiling 后：载入放大 rho，每输出点字节 = 4*(rho+1)
+for T, r in [(8,2),(16,2),(32,1),(64,2)]:
+    rho = ((T+2*r)/T)**3
+    print(f"T={T} r={r}: rho={rho:.4f}  bytes/out={4*(rho+1):.3f}  AI={13/(4*(rho+1)):.4f}")
+# 256^3 网格，理论最短时间 = 字节 / 带宽（表 0-2）
+n = 256**3
+for name, B, bw in [("naive", 32*n, 3350), ("ideal", 8*n, 2039), ("tiled T32 r1", 4*(((34/32)**3)+1)*n, 3350)]:
+    print(f"{name}: {B/1e6:.2f} MB -&gt; {B/(bw*1e9)*1e6:.1f} us")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>naive AI = 0.40625  ideal AI = 1.5</code>；<code>H100 FP32 ridge = 20.0</code>；<code>naive attainable TFLOPS = 1.3609375</code>；<code>T=8 r=2: rho=3.3750 bytes/out=17.500 AI=0.7429</code>；<code>T=16 r=2: rho=1.9531 bytes/out=11.812 AI=1.1005</code>；<code>T=32 r=1: rho=1.1995 bytes/out=8.798 AI=1.4776</code>；<code>T=64 r=2: rho=1.1995 bytes/out=8.798 AI=1.4776</code>；<code>naive: 536.87 MB -&gt; 160.3 us</code>（H100）；<code>ideal: 134.22 MB -&gt; 65.8 us</code>（A100，与 t0 §7.2 ⑤ 一致）；<code>tiled T32 r1: 147.60 MB -&gt; 44.1 us</code>（H100）。</p>
+
+<div class="trap">「AI = 1.5」和「AI = 0.406」都对，但<b>说的不是同一件事</b>：前者是理想复用下界（每点一读一写），后者是无复用朴素上界（每点七读一写）。比较任何两个 stencil 性能数字前，先问清 FLOP 口径（13/12/7）和字节口径（朴素/理想/带 halo）。本系列一律在算式旁写明口径。</div>
+
+<div class="infer">「tiling 把 7 读降到接近 1 读」只在 tile 内部成立：halo 部分仍被相邻 tile 重复载入，且真实 kernel 还有 L2 命中、sector 对齐等修正。上面的 \(4(\rho+1)\) 是<b>只计显存流量、忽略 L2 吸收</b>的模型——它高估了大 T 时的流量（L2 会吸收一部分 halo 重复读），低估了小 T 时的流量（halo 比模型更碎）。作为方向性账本足够，作为实测预言不够。另：t0 的 12 与本章的 13 只差 1 FLOP，属计数约定（中心项是否计独立乘法）；本系列理解 t0 把中心项并入了加法链，原书正文未获取，无从核对原意，但两种数法都不影响「深度带宽瓶颈」的结论。</div>
+
+<h2 id="hand">3. 手算例题：4×4×4 网格上的 7-point stencil</h2>
+
+<p>用一个纸上能算完的小网格把整个过程走一遍。取 \(4\times4\times4\) 网格，\(u[i,j,k]=i^2+j^2+k^2\)（\(i,j,k\in\{0,1,2,3\}\)），系数 \(c_0=-6,\ c_1=1\)，边界外按 0 处理（Dirichlet 零边界）。</p>
+
+<p><b>手算中心点 (1,1,1)</b>：\(u(1,1,1)=1+1+1=3\)。六个邻居：</p>
+
+<table>
+<tr><th>邻居</th><th>(0,1,1)</th><th>(2,1,1)</th><th>(1,0,1)</th><th>(1,2,1)</th><th>(1,1,0)</th><th>(1,1,2)</th></tr>
+<tr><td>值</td><td>0+1+1=2</td><td>4+1+1=6</td><td>1+0+1=2</td><td>1+4+1=6</td><td>1+1+0=2</td><td>1+1+4=6</td></tr>
+</table>
+
+<p>邻居和 = 2+6+2+6+2+6 = 24，于是 \(u'(1,1,1) = -6\times3 + 24 = \mathbf{6}\)。</p>
+
+<p>这不是巧合：\(i^2\) 的二阶中心差分恒等于 2（\((i-1)^2 - 2i^2 + (i+1)^2 = 2\)），三个方向各贡献 2，所以<b>任何内部点的输出都是 6</b>。内部点共 \(2^3=8\) 个（每维去掉两端），全部得 6——这是一个可以用物理直觉验收的不变量：二次场的 Laplacian 是常数。边界点则因为「邻居被 0 替代」而偏离 6，例如 (0,1,1)：邻居和 = 0+6+2+6+2+6 = 22，输出 = −12+22 = 10。</p>
+
+<pre><code class="language-python">import numpy as np
+u = np.zeros((4,4,4), dtype=np.int64)
+for i in range(4):
+    for j in range(4):
+        for k in range(4):
+            u[i,j,k] = i*i + j*j + k*k
+c = int(u[1,1,1])
+nb = [int(u[0,1,1]), int(u[2,1,1]), int(u[1,0,1]), int(u[1,2,1]), int(u[1,1,0]), int(u[1,1,2])]
+print("center =", c, "neighbors =", nb, "sum =", sum(nb))
+print("u'(1,1,1) =", -6*c + sum(nb))
+out = np.zeros((4,4,4), dtype=np.int64)
+for i in range(1,3):
+    for j in range(1,3):
+        for k in range(1,3):
+            s = u[i-1,j,k]+u[i+1,j,k]+u[i,j-1,k]+u[i,j+1,k]+u[i,j,k-1]+u[i,j,k+1]
+            out[i,j,k] = -6*u[i,j,k] + s
+print("interior outputs =", out[1:3,1:3,1:3].ravel())
+p = np.pad(u, 1)                     # 零边界：外圈补 0
+full = np.zeros((4,4,4), dtype=np.int64)
+for i in range(4):
+    for j in range(4):
+        for k in range(4):
+            a,b,c2 = i+1,j+1,k+1
+            s = p[a-1,b,c2]+p[a+1,b,c2]+p[a,b-1,c2]+p[a,b+1,c2]+p[a,b,c2-1]+p[a,b,c2+1]
+            full[i,j,k] = -6*u[i,j,k] + s
+print("zero-padded full output =")
+print(full)
+print("tiny-grid halo account: load 4^3 =", 4**3, "output 2^3 =", 2**3, "ratio =", 4**3/2**3)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>center = 3 neighbors = [2, 6, 2, 6, 2, 6] sum = 24</code>；<code>u'(1,1,1) = 6</code>；<code>interior outputs = [6 6 6 6 6 6 6 6]</code>；零边界全网格输出（按 k=0..3 四个平面）：<code>k=0: [[3,2,-4,-30],[2,3,0,-22],[-4,0,-3,-28],[-30,-22,-28,-63]]</code>；<code>k=1: [[2,3,0,-22],[3,6,6,-12],[0,6,6,-15],[-22,-12,-15,-46]]</code>；<code>k=2: [[-4,0,-3,-28],[0,6,6,-15],[-3,6,6,-18],[-28,-15,-18,-52]]</code>；<code>k=3: [[-30,-22,-28,-63],[-22,-12,-15,-46],[-28,-15,-18,-52],[-63,-46,-52,-96]]</code>；<code>tiny-grid halo account: load 4^3 = 64 output 2^3 = 8 ratio = 8.0</code>。</p>
+
+<p>最后一行是本章主题的预演：这个 4³ 网格若只算内部 2³ 个点，载入 64、输出 8，<b>放大比 8.0</b>——tile 太小，halo 吃掉一切。把它放大到 T=8、r=1 也还有 1.953。下一节正式开账。</p>
+
+<h2 id="halo">4. halo 开销比：维度越高，tiling 越难</h2>
+
+<p>tile 边长 \(T\)、stencil 半径 \(r\)（7-point 的 r=1；更宽的高阶差分算子 r=2、3）。要算出 tile 内部 \(T^3\) 个点，必须载入带 halo 的 \((T+2r)^3\) 个点。载入放大比：</p>
+
+<div class="formula">
+\[ \rho_d(T,r) = \frac{(T+2r)^d}{T^d} = \left(1+\frac{2r}{T}\right)^{d},\qquad \text{额外开销} = (\rho_d - 1)\times100\% \]
+</div>
+
+<p>其中 \(d\) 是维度。这个公式是本章的核心账单，<a href="pmpp-t0-overview.html#roofline">t0 §7 的习题参考答案</a>已经验证过 r=2 的一组数字，本节直接复用并补上 r=1 对照列（全部经 python3 再次复核一致）：</p>
+
+<table>
+<tr><th>T</th><th>r=2：\(((T+4)/T)^3\)</th><th>额外开销</th><th>r=1：\(((T+2)/T)^3\)</th><th>额外开销</th></tr>
+<tr><td>8</td><td>(12/8)³ = <b>3.375</b></td><td><b>237.5%</b></td><td>(10/8)³ = 1.9531</td><td>95.3%</td></tr>
+<tr><td>16</td><td>(20/16)³ = <b>1.9531</b></td><td><b>95.3%</b></td><td>(18/16)³ = 1.4238</td><td>42.4%</td></tr>
+<tr><td>32</td><td>(36/32)³ = <b>1.4238</b></td><td><b>42.4%</b></td><td>(34/32)³ = 1.1995</td><td>19.9%</td></tr>
+<tr><td>64</td><td>(68/64)³ = <b>1.1995</b></td><td><b>19.9%</b></td><td>(66/64)³ = 1.0967</td><td>9.7%</td></tr>
+</table>
+
+<p>要让 r=2 的额外开销低于 10%：\(((T+4)/T)^3 < 1.1 \Rightarrow (T+4)/T < 1.0323 \Rightarrow T > 123.9\)，即 <b>T≥124</b>（复核：T=123 时 1.10077 > 1.1，T=124 时 1.09993 < 1.1）。而 \(124^3\times4\,\text{B} = 7.6\,\text{MB}\)——任何 GPU 的共享内存都装不下（§5）。<b>「halo 想要的 T」和「smem 装得下的 T」差了一个数量级</b>，这就是 3D stencil 的核心矛盾。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="3D tile 加 halo 的立方几何：外立方体边长 T+2r，内立方体边长 T，右侧列出 T=16 r=2 的载入输出账">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c08f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="440" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">立方账：载入 (T+2r)³，输出 T³（示例 T=16, r=2）</text>
+  <polygon points="140,140 210,85 410,85 340,140" fill="#fdf0e3" stroke="#e8862a" stroke-width="1.4"/>
+  <polygon points="340,140 410,85 410,285 340,340" fill="#f8d9b8" stroke="#e8862a" stroke-width="1.4"/>
+  <rect x="140" y="140" width="200" height="200" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.6"/>
+  <rect x="165" y="165" width="150" height="150" fill="#eef3fc" stroke="#2456c4" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="240" y="245" font-size="14" font-weight="bold" fill="#2456c4" text-anchor="middle">T³ = 4096</text>
+  <text x="240" y="266" font-size="12" fill="#2456c4" text-anchor="middle">（输出）</text>
+  <line x1="140" y1="128" x2="163" y2="128" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f2a)"/>
+  <text x="152" y="118" font-size="12" fill="#5a6272" text-anchor="middle">r</text>
+  <line x1="140" y1="358" x2="340" y2="358" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f2a)"/>
+  <text x="240" y="374" font-size="12" fill="#5a6272" text-anchor="middle">T + 2r = 20</text>
+  <text x="470" y="110" font-size="14" font-weight="bold" fill="#1a1f2e">T=16, r=2 的账</text>
+  <text x="470" y="146" font-size="13" fill="#2a3040">载入 (T+2r)³ = 20³ = 8000 个</text>
+  <text x="470" y="176" font-size="13" fill="#2a3040">输出 T³ = 16³ = 4096 个</text>
+  <text x="470" y="206" font-size="13" fill="#2a3040">比值 8000/4096 = 1.9531</text>
+  <text x="470" y="236" font-size="13" fill="#b3261e">额外 95.3%：近一半载入是 halo</text>
+  <text x="470" y="280" font-size="13" fill="#2a3040">同参数 2D：(20/16)² = 1.5625</text>
+  <text x="470" y="310" font-size="13" fill="#2a3040">同参数 1D：20/16 = 1.25</text>
+  <text x="470" y="344" font-size="12" fill="#5a6272">橙色 = halo 区，蓝色虚线内 = 输出区</text>
+</svg>
+</div>
+<p class="cap"><b>图 8-2</b>｜3D tile + halo 的立方几何（斜投影画法，非等比例）。halo 是包在输出立方体外面的一层「壳」，厚度 r。壳的体积占比随维度恶化：同样 T=16、r=2，1D 多搬 25%，2D 多搬 56.25%，3D 多搬 95.3%。图中数字均经 python3 复核（1.25² = 1.5625，1.25³ = 1.953125）。</p>
+
+<div class="trap">3D 的 halo 比是<b>立方</b>增长，2D 是平方（第 7 章），1D 是线性。同样 T=8、r=2：1D 是 12/8 = <b>1.5</b>，2D 是 (12/8)² = <b>2.25</b>，3D 是 (12/8)³ = <b>3.375</b>。把第 7 章「tile 取 16 就差不多」的直觉直接搬进 3D 会错得离谱——维度每加一，同样的 T 和 r，开销比就再乘一次 (1+2r/T)。<b>维度越高 tiling 越难</b>，这是本章最重要的直觉。</div>
+
+<div class="fig">
+<svg viewBox="0 0 880 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="1D 2D 3D halo 额外开销百分比随 tile 边长 T 的三条曲线，r=2">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c08f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">halo 额外开销 % vs T（r=2，t=1）：三条维度曲线</text>
+  <g stroke="#e3e7ee" stroke-width="1">
+    <line x1="90" y1="294" x2="820" y2="294"/><line x1="90" y1="258" x2="820" y2="258"/>
+    <line x1="90" y1="222" x2="820" y2="222"/><line x1="90" y1="186" x2="820" y2="186"/>
+    <line x1="90" y1="150" x2="820" y2="150"/><line x1="90" y1="114" x2="820" y2="114"/>
+    <line x1="90" y1="78" x2="820" y2="78"/>
+  </g>
+  <line x1="90" y1="330" x2="840" y2="330" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f3a)"/>
+  <line x1="90" y1="330" x2="90" y2="50" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f3a)"/>
+  <g font-size="11" fill="#5a6272">
+    <text x="84" y="334" text-anchor="end">0</text>
+    <text x="84" y="298" text-anchor="end">100</text>
+    <text x="84" y="262" text-anchor="end">200</text>
+    <text x="84" y="226" text-anchor="end">300</text>
+    <text x="84" y="190" text-anchor="end">400</text>
+    <text x="84" y="154" text-anchor="end">500</text>
+    <text x="84" y="118" text-anchor="end">600</text>
+    <text x="84" y="82" text-anchor="end">700</text>
+    <text x="90" y="348" text-anchor="middle">4</text>
+    <text x="138.7" y="348" text-anchor="middle">8</text>
+    <text x="236" y="348" text-anchor="middle">16</text>
+    <text x="430.7" y="348" text-anchor="middle">32</text>
+    <text x="625.3" y="348" text-anchor="middle">48</text>
+    <text x="820" y="348" text-anchor="middle">64</text>
+  </g>
+  <text x="840" y="368" font-size="12" fill="#5a6272" text-anchor="end">tile 边长 T</text>
+  <text x="96" y="46" font-size="12" fill="#5a6272">额外开销 (%)</text>
+  <polyline fill="none" stroke="#2f9e63" stroke-width="2.2" points="90.0,294.0 138.7,312.0 187.3,318.0 236.0,321.0 284.7,322.8 333.3,324.0 382.0,324.9 430.7,325.5 479.3,326.0 528.0,326.4 576.7,326.7 625.3,327.0 674.0,327.2 722.7,327.4 771.3,327.6 820.0,327.8"/>
+  <polyline fill="none" stroke="#e8862a" stroke-width="2.2" points="90.0,222.0 138.7,285.0 187.3,302.0 236.0,309.8 284.7,314.2 333.3,317.0 382.0,319.0 430.7,320.4 479.3,321.6 528.0,322.4 576.7,323.2 625.3,323.8 674.0,324.2 722.7,324.7 771.3,325.0 820.0,325.4"/>
+  <polyline fill="none" stroke="#2456c4" stroke-width="2.6" points="90.0,78.0 138.7,244.5 187.3,280.7 236.0,295.7 284.7,303.8 333.3,308.8 382.0,312.3 430.7,314.7 479.3,316.6 528.0,318.1 576.7,319.3 625.3,320.2 674.0,321.0 722.7,321.7 771.3,322.3 820.0,322.8"/>
+  <text x="152" y="238" font-size="12" font-weight="bold" fill="#2456c4">3D: 237.5%</text>
+  <text x="152" y="278" font-size="12" fill="#e8862a">2D: 125%</text>
+  <text x="152" y="306" font-size="12" fill="#2f9e63">1D: 50%</text>
+  <rect x="560" y="66" width="16" height="16" fill="#2456c4"/>
+  <text x="584" y="79" font-size="12" fill="#2a3040">3D：((T+4)/T)³ − 1</text>
+  <rect x="560" y="92" width="16" height="16" fill="#e8862a"/>
+  <text x="584" y="105" font-size="12" fill="#2a3040">2D：((T+4)/T)² − 1</text>
+  <rect x="560" y="118" width="16" height="16" fill="#2f9e63"/>
+  <text x="584" y="131" font-size="12" fill="#2a3040">1D：4/T</text>
+  <text x="440" y="388" font-size="12" fill="#5a6272" text-anchor="middle">T=8 处三条线分别标注开销值；曲线坐标经 python3 逐点计算（线性轴）</text>
+</svg>
+</div>
+<p class="cap"><b>图 8-3</b>｜同样 r=2，三个维度的 halo 额外开销随 T 的衰减曲线。3D（蓝）在 T=8 时高达 237.5%，T=32 仍有 42.4%；1D（绿）几乎贴着零轴。要把 3D 压到 10% 以下需要 T≥124，远超图上范围——这正是 §5 smem 约束要解决的矛盾。标注点：T=8 时 1D 50%、2D 125%、3D 237.5%。</p>
+
+<pre><code class="language-python">print("r=2:")
+for T in (8,16,32,64):
+    rho = ((T+4)/T)**3
+    print(f"  T={T}: ({T+4}/{T})^3 = {rho:.7f}  extra {(rho-1)*100:.1f}%")
+print("T=123:", (127/123)**3, " T=124:", (128/124)**3)
+print("r=1:")
+for T in (8,16,32,64):
+    rho = ((T+2)/T)**3
+    print(f"  T={T}: {rho:.7f}  extra {(rho-1)*100:.1f}%")
+print("T=8, r=2: 1D", 12/8, "2D", (12/8)**2, "3D", (12/8)**3)
+print("T=16, r=2: 1D", 20/16, "2D", (20/16)**2, "3D", (20/16)**3)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：r=2：<code>T=8: 3.3750000 extra 237.5%</code>；<code>T=16: 1.9531250 extra 95.3%</code>；<code>T=32: 1.4238281 extra 42.4%</code>；<code>T=64: 1.1994629 extra 19.9%</code>；<code>T=123: 1.1007680828345066  T=124: 1.0999295089120875</code>。r=1：<code>T=8: 1.9531250 extra 95.3%</code>；<code>T=16: 1.4238281 extra 42.4%</code>；<code>T=32: 1.1994629 extra 19.9%</code>；<code>T=64: 1.0967102 extra 9.7%</code>。维度对照：<code>T=8, r=2: 1D 1.5 2D 2.25 3D 3.375</code>；<code>T=16, r=2: 1D 1.25 2D 1.5625 3D 1.953125</code>。r=2 四个值与 t0 习题参考答案完全一致。</p>
+
+<div class="keypoint"><b>本章核心问题的答案（上半句）：</b>tiling 的收益是把每点 7 读压到接近 1 读（AI 从 0.406 抬向 1.5）；代价是 halo 放大 \(((T+2r)/T)^3\)。r=1、T=32 时代价只有 19.9%，收益几乎拿满；r=2、T=8 时代价 237.5%，<b>tiling 反而比不 tiling 搬得更多</b>（朴素 7 读 = 放大 7 倍 vs halo 载入 3.375 倍——注意此时 tiling 仍赢，但赢得很有限）。下半句在 §5：smem 根本装不下「划算的 T」。</div>
+
+<h2 id="smem">5. smem 容量硬约束：T 被卡死在 30 以内</h2>
+
+<p>把整个 \((T+2r)^3\) tile 放进共享内存是最直接的 tiling 实现。fp32 下字节数 = \(4(T+2r)^3\)。对照 <a href="pmpp-t0-overview.html#hw">表 0-1</a> 的 \(S_{sm}\)：A100 = 164 KB、H100 = 228 KB、4090 = 100 KB（KB = 1024 B，硬件口径）：</p>
+
+<table>
+<tr><th>T（r=2）</th><th>载入元素 (T+4)³</th><th>字节</th><th>KB</th><th>A100 164KB</th><th>H100 228KB</th><th>4090 100KB</th></tr>
+<tr><td>8</td><td>1728</td><td>6912</td><td>6.75</td><td class="okv">装得下</td><td class="okv">装得下</td><td class="okv">装得下</td></tr>
+<tr><td>16</td><td>8000</td><td>32000</td><td>31.25</td><td class="okv">装得下</td><td class="okv">装得下</td><td class="okv">装得下</td></tr>
+<tr><td>28</td><td>32768</td><td>131072</td><td>128.00</td><td class="okv">装得下</td><td class="okv">装得下</td><td class="warnv">超限</td></tr>
+<tr><td>30</td><td>39304</td><td>157216</td><td>153.53</td><td class="okv">装得下（贴边）</td><td class="okv">装得下</td><td class="warnv">超限</td></tr>
+<tr><td>31</td><td>42875</td><td>171500</td><td>167.48</td><td class="warnv">超限</td><td class="okv">装得下</td><td class="warnv">超限</td></tr>
+<tr><td>32</td><td>46656</td><td>186624</td><td>182.25</td><td class="warnv">超限</td><td class="okv">装得下</td><td class="warnv">超限</td></tr>
+</table>
+
+<pre><code class="language-python">KB = 1024
+caps = {"A100": 164*KB, "H100": 228*KB, "4090": 100*KB}
+for T in (8,16,28,30,31,32):
+    b = (T+4)**3*4
+    fits = " ".join(f"{g}:{'Y' if b&lt;=c else 'N'}" for g,c in caps.items())
+    print(f"T={T} r=2: {(T+4)**3} elems = {b} B = {b/KB:.2f} KB  {fits}")
+for g,c in caps.items():
+    T = 1
+    while (T+5)**3*4 &lt;= c: T += 1   # r=2：载入边长 T+4
+    print(g, "r=2 max T =", T, f"({(T+4)**3*4/KB:.2f} KB); T+1 needs {(T+5)**3*4/KB:.2f} KB")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<code>T=8 r=2: 1728 elems = 6912 B = 6.75 KB A100:Y H100:Y 4090:Y</code>；<code>T=16 r=2: 8000 elems = 32000 B = 31.25 KB A100:Y H100:Y 4090:Y</code>；<code>T=28 r=2: 32768 elems = 131072 B = 128.00 KB A100:Y H100:Y 4090:N</code>；<code>T=30 r=2: 39304 elems = 157216 B = 153.53 KB A100:Y H100:Y 4090:N</code>；<code>T=31 r=2: 42875 elems = 171500 B = 167.48 KB A100:N H100:Y 4090:N</code>；<code>T=32 r=2: 46656 elems = 186624 B = 182.25 KB A100:N H100:Y 4090:N</code>；<code>A100 r=2 max T = 30 (153.53 KB); T+1 needs 167.48 KB</code>；<code>H100 r=2 max T = 34 (214.34 KB); T+1 needs 231.71 KB</code>；<code>4090 r=2 max T = 25 (95.27 KB); T+1 needs 105.47 KB</code>。</p>
+
+<p>结论：<b>3D 全立方 smem tiling 的 T 被硬卡在 30 以内（A100，r=2）</b>。T=28 用 128 KB 是留有余量的实用选择；T=30 贴着 164 KB 上限（还需 <code>cudaFuncSetAttribute</code> 开启动态 smem 上限，且一个 SM 只能驻留 1 个 block，occupancy 被 smem 单独卡死——第 4 章的公式）。H100 的 228 KB 也只放宽到 T=34。而 §4 说 halo 想要 T≥124。<b>差 4 倍边长 = 差 64 倍容量</b>，纯 smem 路线在 3D 大半径 stencil 上是死路。</p>
+
+<div class="infer">「T=28 是实用选择」是经验判断而非定理：它假设你想在 A100 上给每 SM 留一点 L1 缓存余量、或未来给 double-buffering 留空间。若只驻留 1 block/SM 且用满 164 KB，T=30 也合法。真实代码的最优 T 还受寄存器压力、block 形状（T³ 线程数不能超过 1024，即 T≤10 若一线程一输出点！）约束——T=16 的立方 block 有 4096 线程，早已超过 block 上限，必须让一个线程负责多个输出点或改用 2D block 扫 z。这些实现细节正是下一节 2.5D blocking 的动机之一。</div>
+
+<div class="keypoint"><b>本章最有价值的定量结论：</b>halo 开销比要求 T 越大越好（r=2 想 &lt;10% 需 T≥124），smem 容量却把 3D 全立方 tile 卡死在 T≤30（A100）/ 34（H100）/ 25（4090）。两个约束方向相反、量级悬殊——<b>3D stencil 不能照搬 2D 卷积的「整块塞 smem」套路</b>，必须换几何：要么降维（2.5D），要么降往返（时间维 tiling）。</div>
+
+<h2 id="reg">6. 2.5D blocking：用寄存器滑动窗口绕开立方爆炸</h2>
+
+<p>立方爆炸的根源是「把 z 方向也铺进 smem」。但 z 方向的复用结构其实最简单：算第 k 层只需要 k−r…k+r 共 2r+1 个平面，且沿 k 滑动时<b>旧平面整体作废、新平面整体进来</b>——这是天然的滑动窗口，用寄存器队列就能维护，不需要把整个立方体留在片上。</p>
+
+<p>2.5D blocking（也叫 register tiling / sliding window）的分工：</p>
+
+<table>
+<tr><th>数据</th><th>放哪</th><th>容量（T=32, r=2, fp32）</th></tr>
+<tr><td>当前 xy 平面 + halo：\((T+2r)^2\)</td><td>shared memory</td><td>36² × 4 = 5184 B / 平面</td></tr>
+<tr><td>z 方向窗口：每线程 2r+1 个值</td><td>寄存器</td><td>每线程 5 个 fp32 寄存器</td></tr>
+<tr><td>smem 总占用（双缓冲 2 平面）</td><td>—</td><td>2 × 5184 = 10368 B ≈ 10.1 KB</td></tr>
+</table>
+
+<p>对比 §5：全立方 T=32、r=2 要 186624 B；2.5D 只要约 10 KB——<b>缩小 18 倍</b>，T 不再被 smem 卡死，可以一路加到 64 甚至更大（此时限制变成寄存器数与 block 线程形状）。每个线程拥有输出立方体里的一根 (x,y) 「柱」，沿 z 滑动：z 方向邻居从自己的寄存器队列拿，xy 方向邻居从 smem 平面拿。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：2.5D blocking 伪代码（r=1；未编译未运行，本机无 CUDA 工具链）
+// 每线程负责一根 (x,y) 柱，沿 z 滑动；smem 只放当前 xy 平面 + halo。
+// T=32, r=1 时 plane 为 34x34 fp32 = 4624 B；block 取 32x32 = 1024 线程。
+__global__ void stencil7_25d(const float* u, float* out,
+                             int nx, int ny, int nz, float c0, float c1) {
+    __shared__ float plane[34][34];          // (T+2r)^2，双缓冲可再开一份
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int i = blockIdx.x * 32 + tx;            // 本线程的 (x,y) 柱
+    int j = blockIdx.y * 32 + ty;
+    float zm = 0.f, zc = 0.f, zp = 0.f;      // 寄存器窗口：z-1, z, z+1
+    // 序言：载入 k0-1 与 k0 两个平面，建立窗口（load_plane 含 halo 与边界守卫）
+    load_plane(plane, u, i, j, /*k=*/blockIdx.z * ZT - 1, nx, ny, nz);
+    __syncthreads();  zm = plane[ty + 1][tx + 1];
+    load_plane(plane, u, i, j, /*k=*/blockIdx.z * ZT, nx, ny, nz);
+    __syncthreads();  zc = plane[ty + 1][tx + 1];
+    for (int k = blockIdx.z * ZT; k &lt; min(nz, (blockIdx.z + 1) * ZT); ++k) {
+        load_plane(plane, u, i, j, k + 1, nx, ny, nz);   // 载入下一平面
+        __syncthreads();
+        zp = plane[ty + 1][tx + 1];
+        // xy 邻居读 smem，z 邻居读寄存器 —— 全片上，零额外显存读
+        float s = plane[ty + 1][tx] + plane[ty + 1][tx + 2]
+                + plane[ty][tx + 1] + plane[ty + 2][tx + 1] + zm + zp;
+        out[(size_t)k * nx * ny + (size_t)j * nx + i] = c0 * zc + c1 * s;
+        zm = zc; zc = zp;                    // 窗口向下滑一层
+        __syncthreads();                     // 防下一轮载入覆盖未读数据
+    }
+}
+</code></pre>
+
+<p class="cap"><b>代码 8-1</b>｜2.5D blocking 教学简化示意（伪代码级：<code>load_plane</code> 与常量 <code>ZT</code> 未展开）。r=2 时窗口扩为 5 个寄存器（z−2…z+2），平面 halo 扩为 2。每轮两次 <code>__syncthreads()</code> 是最保守的写法，双缓冲 smem 可以省掉一次。z 方向每线程只多花 2r+1 个寄存器，却把 smem 从立方降成平方——这就是「2.5D」名字的由来：介于 2D tiling 与 3D tiling 之间。</p>
+
+<div class="infer">2.5D blocking 是 HPC stencil 文献与生产代码的主流做法（Datta et al. 与 Nguyen et al. 的论文都以此为核心，见参考文献），但「T 可以一路加到 64」有前提：每线程一根柱意味着 block 线程数 = T²，T=64 时 4096 线程超 block 上限，需要每线程多柱或 T×(T/4) 之类的扁 block；寄存器窗口也会随 r 与展开因子吃掉 \(R_t\)，压低 occupancy。方向正确，具体参数必须按第 4 章的 occupancy 账重新配平。</div>
+
+<h2 id="temporal">7. 时间维 tiling：省 t 倍往返，halo 扩 t 倍</h2>
+
+<p>stencil 迭代 t 个时间步，朴素做法是 t 次「全网格读 + 全网格写」：每输出点每步 8 B，t 步共 8t B。时间维 tiling（temporal blocking）让一个 tile 在片上<b>连续算 t 步再写回</b>：只载入一次、写回一次，中间 t−1 步的数据不出片。代价是依赖锥——第 t 步的输出依赖输入端半径 r·t 的邻域，所以载入 tile 要扩到 \((T+2rt)^d\)：</p>
+
+<div class="formula">
+\[ \rho_t = \left(1+\frac{2rt}{T}\right)^{d},\qquad \frac{B_{\text{temporal}}}{B_{\text{naive}}} = \frac{4(\rho_t+1)}{8t} \]
+</div>
+
+<p>分子是「载入 + 最终写回」摊到 t 步的每点字节，分母是朴素 t 步的每点字节。<b>盈亏平衡条件</b>：比值 &lt; 1 等价于</p>
+
+<div class="formula">
+\[ \rho_t < 2t - 1 \]
+</div>
+
+<p>直觉：省下的往返是 t 倍，halo 放大必须吃掉不到 t 倍才划算。3D 下 \(\rho_t\) 随 t <b>立方</b>增长而收益只线性增长——t 不能贪。r=1、t=4 时要求 \(((T+8)/T)^3 < 7\)，解得 T &gt; 8.76，即 <b>T≥9</b>；T=8 时 \(\rho_t=8>7\)，时间维 tiling 反而多搬 12.5%。</p>
+
+<pre><code class="language-python">def traffic_ratio(T, r, t, d=3):
+    rho = ((T+2*r*t)/T)**d          # halo 扩到 r*t 后的载入放大
+    return 4*(rho+1) / (8*t), rho   # temporal 流量 / 朴素 t 步流量
+for T,r,t in [(16,1,2),(16,1,4),(32,1,4),(8,1,4),(16,2,2)]:
+    ratio, rho = traffic_ratio(T,r,t)
+    print(f"T={T} r={r} t={t}: rho={rho:.4f} traffic ratio={ratio:.4f} saving={(1-ratio)*100:+.1f}%")
+print("T_min =", 8/(7**(1/3)-1))
+for T in (8,9,16):
+    print(f"T={T}: rho={((T+8)/T)**3:.4f} &lt; 7 ? {((T+8)/T)**3 &lt; 7}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<code>T=16 r=1 t=2: rho=1.9531 traffic ratio=0.7383 saving=+26.2%</code>；<code>T=16 r=1 t=4: rho=3.3750 traffic ratio=0.5469 saving=+45.3%</code>；<code>T=32 r=1 t=4: rho=1.9531 traffic ratio=0.3691 saving=+63.1%</code>；<code>T=8 r=1 t=4: rho=8.0000 traffic ratio=1.1250 saving=-12.5%</code>；<code>T=16 r=2 t=2: rho=3.3750 traffic ratio=1.0938 saving=-9.4%</code>；<code>T_min = 8.76298252372715</code>；<code>T=8: rho=8.0000 &lt; 7 ? False</code>；<code>T=9: rho=6.7394 &lt; 7 ? True</code>；<code>T=16: rho=3.3750 &lt; 7 ? True</code>。</p>
+
+<table>
+<tr><th>参数（3D）</th><th>\(\rho_t\)</th><th>流量比</th><th>结论</th></tr>
+<tr><td>T=16, r=1, t=2</td><td>1.9531</td><td>0.7383</td><td class="okv">省 26.2%</td></tr>
+<tr><td>T=16, r=1, t=4</td><td>3.3750</td><td>0.5469</td><td class="okv">省 45.3%</td></tr>
+<tr><td>T=32, r=1, t=4</td><td>1.9531</td><td>0.3691</td><td class="okv">省 63.1%</td></tr>
+<tr><td>T=8, r=1, t=4</td><td>8.0000</td><td>1.1250</td><td class="warnv">亏 12.5%（T 太小）</td></tr>
+<tr><td>T=16, r=2, t=2</td><td>3.3750</td><td>1.0938</td><td class="warnv">亏 9.4%（r 太大）</td></tr>
+</table>
+
+<div class="infer">适用条件（经验判断）：① 时间步之间<b>没有全局耦合</b>（纯显式差分；隐式格式每步要解全局方程组，时间维 tiling 失效）；② 片上装得下中间状态——全立方 \((T+2rt)^3\) 在 t=4、T=16、r=1 时是 24³×4 = 54 KB，已逼近实用上限，所以生产代码几乎总是把时间维 tiling 叠在 2.5D blocking 上（z 窗口随 t 加深），而不是真存整个扩大的立方；③ 边界物理条件允许 halo 区「多算几步」——依赖锥边缘的中间值精度略降，对刚性问题可能不可接受。另一条路线是<b>冗余计算</b>：每个 block 多算一圈依赖锥、不交换中间结果，用额外 FLOP 换流量——stencil 深度 memory bound，FLOP 几乎免费，这笔交换通常划算。</div>
+
+<h2 id="kernel">8. 完整 kernel：朴素版与 smem 版，以及 grid 同步问题</h2>
+
+<h3>8.1 朴素版：为什么靠 L2 也能拿到一部分复用</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：未编译未运行（本机无 CUDA 工具链）。
+// 7-point stencil，零边界，fp32。一个线程一个输出点，无 shared memory。
+__global__ void stencil7_naive(const float* __restrict__ u,
+                               float* __restrict__ out,
+                               int nx, int ny, int nz,
+                               float c0, float c1) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int j = blockIdx.y * blockDim.y + threadIdx.y;
+    int k = blockIdx.z * blockDim.z + threadIdx.z;
+    if (i >= nx || j >= ny || k >= nz) return;
+    size_t idx = (size_t)k * nx * ny + (size_t)j * nx + i;
+    float c = u[idx];
+    float s = 0.f;
+    s += (i > 0)        ? u[idx - 1]                : 0.f;
+    s += (i &lt; nx - 1)   ? u[idx + 1]                : 0.f;
+    s += (j > 0)        ? u[idx - nx]               : 0.f;
+    s += (j &lt; ny - 1)   ? u[idx + nx]               : 0.f;
+    s += (k > 0)        ? u[idx - (size_t)nx * ny]  : 0.f;
+    s += (k &lt; nz - 1)   ? u[idx + (size_t)nx * ny]  : 0.f;
+    out[idx] = c0 * c + c1 * s;
+}
+// 启动示意：block(8,8,8)，grid(ceil(nx/8), ceil(ny/8), ceil(nz/8))
+</code></pre>
+
+<p class="cap"><b>代码 8-2</b>｜朴素 7-point kernel（教学简化示意）。每线程 7 读 1 写，账面流量 32 B/点。但实际显存流量远小于此：相邻线程的邻居高度重叠，L1/L2 会吸收大部分重复读。</p>
+
+<p>为什么朴素版没有账面上那么糟？看复用的空间结构：x 方向邻居被 warp 内相邻线程共享（L1 命中）；z 方向邻居是整张 xy 平面——256²×4 B = 256 KB，相邻 k 层的 block 在时间上接近时，这张平面还热在 L2 里（A100 L2 = 40 MB、H100 = 50 MB、4090 = 72 MB，见<a href="pmpp-t0-overview.html#hw">表 0-1</a>，能装下上百张平面）。<b>L2 是一个「不由你管理的 halo 缓存」</b>：它把朴素版的 7 读悄悄压到接近 1–2 读。这解释了一个常见困惑——手写 smem 版有时跑不赢朴素版：你显式管理的复用，L2 已经免费给了一部分，而 smem 版还多付了载入指令与同步的成本。</p>
+
+<div class="infer">「L2 吸收后朴素版接近 1–2 读」是方向性推断，具体倍数取决于网格尺寸、block 调度顺序与 L2 容量：网格越大、block 调度越乱，平面被逐出 L2 的概率越高，复用越差。这正是大网格（超出 L2 工作集）上 smem/2.5D tiling 重新拉开差距的原因。本机无 GPU，无法实测验证，只给机制不给倍数承诺。</div>
+
+<h3>8.2 smem 版：T=8、r=1 的完整立方 tile</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：未编译未运行。T=8, r=1：tile 10^3 fp32 = 4000 B。
+// block(8,8,8) = 512 线程，每线程一个输出点；载入 1000 元素用循环补齐。
+#define T 8
+#define R 1
+#define TS (T + 2 * R)              // 10
+__global__ void stencil7_smem(const float* __restrict__ u,
+                              float* __restrict__ out,
+                              int nx, int ny, int nz,
+                              float c0, float c1) {
+    __shared__ float tile[TS][TS][TS];
+    int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
+    int i = blockIdx.x * T + tx;    // 输出点全局坐标
+    int j = blockIdx.y * T + ty;
+    int k = blockIdx.z * T + tz;
+    // 512 线程载入 1000 元素：每人最多 2 个。halo 越界处补 0（零边界）。
+    for (int e = tz * 64 + ty * 8 + tx; e &lt; TS * TS * TS; e += 512) {
+        int lz = e / (TS * TS), ly = (e / TS) % TS, lx = e % TS;
+        int gi = blockIdx.x * T + lx - R;
+        int gj = blockIdx.y * T + ly - R;
+        int gk = blockIdx.z * T + lz - R;
+        bool in = (gi >= 0 &amp;&amp; gi &lt; nx &amp;&amp; gj >= 0 &amp;&amp; gj &lt; ny &amp;&amp; gk >= 0 &amp;&amp; gk &lt; nz);
+        tile[lz][ly][lx] = in ? u[(size_t)gk * nx * ny + (size_t)gj * nx + gi] : 0.f;
+    }
+    __syncthreads();                // 全 tile 就绪后才可读邻居
+    if (i >= nx || j >= ny || k >= nz) return;   // 尾块守卫（同步之后才 return）
+    float c = tile[tz + R][ty + R][tx + R];
+    float s = tile[tz + R][ty + R][tx]     + tile[tz + R][ty + R][tx + 2]
+            + tile[tz + R][ty][tx + R]     + tile[tz + R][ty + 2][tx + R]
+            + tile[tz][ty + R][tx + R]     + tile[tz + 2][ty + R][tx + R];
+    out[(size_t)k * nx * ny + (size_t)j * nx + i] = c0 * c + c1 * s;
+}
+</code></pre>
+
+<p class="cap"><b>代码 8-3</b>｜smem 立方 tile 版（教学简化示意）。三个要点：① 载入索引与输出索引错开 R——tile 局部坐标 (tx+R, ty+R, tz+R) 才是本线程的输出点；② <code>__syncthreads()</code> 必须在任何线程读邻居之前、且所有线程都到达（尾块守卫放在同步之后，否则部分线程提前 return 会死锁）；③ T=8 是受 block 线程上限约束的选择：T³=512≤1024。T=16 需要 4096 线程，必须改「一线程多输出点」或 2.5D——§5 的推断框说过这笔账。</p>
+
+<p>smem 版的账面收益：每 tile 载入 10³=1000、输出 8³=512，\(\rho=1.953\)，每输出点显存字节 \(4\times(1.953+1)=11.81\) B，对比朴素账面 32 B 省 63%。但注意 §4 的结论：r=1 时 T=8 的 halo 开销高达 95.3%——这个「教学尺寸」其实并不划算，它只是受 block 上限约束的演示。真实代码用 2.5D 把 T 放大到 32+（\(\rho=1.1995\)，开销 19.9%）。</p>
+
+<h3>8.3 为什么不能在一个 kernel 里做多个时间步</h3>
+
+<p>时间维 tiling 的片上多步只在 <b>tile 内部 + 依赖锥</b>成立。对整个网格做 t 步而不写回，需要第 1 步<b>所有</b> block 的结果对第 2 步可见——这是 <b>grid 级同步</b>。而 <code>__syncthreads()</code> 只同步一个 block 内部；block 之间没有执行顺序保证（第 4 章：block 按 SM 资源分批调度，甚至不同时驻留）。三条出路：</p>
+
+<table>
+<tr><th>方案</th><th>机制</th><th>代价</th></tr>
+<tr><td>多次 launch（默认）</td><td>每个时间步一个 kernel，launch 边界天然全局同步</td><td>每次 launch 微秒级开销；t 步 = t 次。单步 kernel 时间远大于 launch 开销时可忽略（256³ 朴素 H100 单步约 160 µs，§2）</td></tr>
+<tr><td>cooperative groups</td><td><code>grid.sync()</code> 在一个 kernel 内做 grid 级同步</td><td>需 <code>cudaLaunchCooperativeKernel</code>，且所有 block 必须同时驻留——grid 大小被 occupancy 反卡，大网格放不下</td></tr>
+<tr><td>tile 内 temporal blocking</td><td>每 block 在自己的依赖锥里连算 t 步（§7）</td><td>halo 扩到 r·t + 冗余计算；不需要 grid 同步，因为 block 之间仍每 t 步交换一次</td></tr>
+</table>
+
+<div class="infer">「launch 开销微秒级、可忽略」的量化判断依赖具体平台与驱动版本，此处只给量级（CUDA Best Practices Guide 建议 kernel 执行时间应显著大于 launch 开销）。小网格 + 多时间步的场景（单步几微秒、迭代上万步）launch 开销会占主导，那时 cooperative groups 或 CUDA Graphs 才是正解。本机无 CUDA 工具链，未做任何实测。</div>
+
+<h2 id="demo">9. 交互 demo：tile + halo 几何与开销曲线</h2>
+
+<p>拖四个参数：<b>T</b>（tile 边长 4–64）、<b>r</b>（stencil 半径 1–3）、<b>维度</b>（1D/2D/3D）、<b>t</b>（时间步 1–8，halo 按 r·t 扩张）。左图实时重画 tile + halo 几何，右图是「额外开销 % vs T」曲线（对数轴）与当前点。输出卡片给出载入/输出元素数、halo 比、smem 占用与是否超限、算术强度、以及按<a href="pmpp-t0-overview.html#hw">表 0-2</a> 带宽折算的理论最短时间。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c08p-1" data-p="p1">3D r=1 T=16</button>
+    <button type="button" id="c08p-2" data-p="p2">3D r=2 T=8</button>
+    <button type="button" id="c08p-3" data-p="p3">3D r=2 T=32 smem 超限</button>
+    <button type="button" id="c08p-4" data-p="p4">2D r=2 T=16 对照</button>
+    <button type="button" id="c08p-5" data-p="p5">1D r=2 T=8 对照</button>
+    <button type="button" id="c08p-6" data-p="p6">3D r=1 T=16 t=4 时间维</button>
+  </div>
+  <div class="ctl">
+    <label>T 边长 <input type="range" id="c08s-tile" min="4" max="64" step="1" value="16"><span class="val" id="c08v-tile">16</span></label>
+    <label>r 半径 <input type="range" id="c08s-rad" min="1" max="3" step="1" value="1"><span class="val" id="c08v-rad">1</span></label>
+    <label>t 时间步 <input type="range" id="c08s-time" min="1" max="8" step="1" value="1"><span class="val" id="c08v-time">1</span></label>
+    <label>维度 <select id="c08s-dim"><option value="1">1D</option><option value="2">2D</option><option value="3" selected>3D</option></select><span class="val" id="c08v-dim">3D</span></label>
+    <label>GPU <select id="c08s-gpu"><option value="a100" selected>A100 SXM4 80GB</option><option value="h100">H100 SXM5 80GB</option><option value="4090">RTX 4090</option></select><span class="val" id="c08v-gpu">A100</span></label>
+  </div>
+  <div class="out-grid" id="c08dm-out"></div>
+  <p class="dnote" id="c08dm-note">载入中…</p>
+</div>
+
+<div class="fig">
+<svg id="c08dm-svg" viewBox="0 0 880 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="左：当前维度下 tile 加 halo 几何；右：halo 额外开销百分比随 T 的对数曲线与当前点">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c08f4a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="440" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">tile + halo 几何与开销曲线（拖滑块实时更新）</text>
+  <text x="215" y="56" font-size="13" fill="#5a6272" text-anchor="middle">当前 tile 几何（橙 = halo，蓝 = 输出区）</text>
+  <text x="665" y="56" font-size="13" fill="#5a6272" text-anchor="middle">额外开销 % vs T（对数轴，当前 d / r·t）</text>
+  <g id="c08dm-geo">
+    <polygon points="100,170 156,125 336,125 280,170" fill="#fdf0e3" stroke="#e8862a" stroke-width="1.3"/>
+    <polygon points="280,170 336,125 336,305 280,350" fill="#f8d9b8" stroke="#e8862a" stroke-width="1.3"/>
+    <rect x="100" y="170" width="180" height="180" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.5"/>
+    <rect x="110" y="180" width="160" height="160" fill="#eef3fc" stroke="#2456c4" stroke-width="1.8" stroke-dasharray="6 4"/>
+    <text x="190" y="264" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">T=16</text>
+    <text x="346" y="140" font-size="12" fill="#5a6272">halo 厚 rt=1</text>
+    <text x="190" y="372" font-size="12" fill="#5a6272" text-anchor="middle">L = T+2rt = 18</text>
+    <text x="190" y="394" font-size="12" fill="#5a6272" text-anchor="middle">载入 18³=5832 / 输出 16³=4096</text>
+  </g>
+  <g stroke="#e3e7ee" stroke-width="1">
+    <line x1="480" y1="305" x2="850" y2="305"/><line x1="480" y1="260" x2="850" y2="260"/>
+    <line x1="480" y1="215" x2="850" y2="215"/><line x1="480" y1="170" x2="850" y2="170"/>
+    <line x1="480" y1="125" x2="850" y2="125"/><line x1="480" y1="80" x2="850" y2="80"/>
+  </g>
+  <line x1="480" y1="350" x2="862" y2="350" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f4a)"/>
+  <line x1="480" y1="350" x2="480" y2="66" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c08f4a)"/>
+  <g font-size="11" fill="#5a6272">
+    <text x="474" y="354" text-anchor="end">1%</text>
+    <text x="474" y="309" text-anchor="end">10%</text>
+    <text x="474" y="264" text-anchor="end">100%</text>
+    <text x="474" y="219" text-anchor="end">1000%</text>
+    <text x="474" y="174" text-anchor="end">1e4%</text>
+    <text x="474" y="129" text-anchor="end">1e5%</text>
+    <text x="474" y="84" text-anchor="end">1e6%</text>
+    <text x="480" y="368" text-anchor="middle">4</text>
+    <text x="554" y="368" text-anchor="middle">16</text>
+    <text x="653.3" y="368" text-anchor="middle">32</text>
+    <text x="752.7" y="368" text-anchor="middle">48</text>
+    <text x="850" y="368" text-anchor="middle">64</text>
+  </g>
+  <text x="862" y="388" font-size="12" fill="#5a6272" text-anchor="end">tile 边长 T</text>
+  <line x1="480" y1="305" x2="850" y2="305" stroke="#9aa2b1" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="846" y="299" font-size="11" fill="#9aa2b1" text-anchor="end">10% 目标线</text>
+  <polyline id="c08dm-curve" fill="none" stroke="#2456c4" stroke-width="2.4" points="480.0,243.1 492.3,253.8 504.7,260.9 517.0,266.2 529.3,270.4 541.7,273.8 554.0,276.8 566.3,279.3 578.7,281.6 591.0,283.6 603.3,285.5 615.7,287.2 628.0,288.7 640.3,290.2 652.7,291.5 665.0,292.8 677.3,293.9 689.7,295.1 702.0,296.1 714.3,297.1 726.7,298.1 739.0,299.0 751.3,299.8 763.7,300.7 776.0,301.5 788.3,302.2 800.7,303.0 813.0,303.7 825.3,304.4 837.7,305.0 850.0,305.7"/>
+  <circle id="c08dm-dot" cx="554" cy="276.8" r="6.5" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="c08dm-dottxt" x="562" y="268" font-size="12" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">T=16: 42.4%</text>
+  <text x="440" y="416" font-size="12" fill="#5a6272" text-anchor="middle">几何为示意投影（非等比例）；曲线纵轴对数刻度，横轴线性；smem 判定按表 0-1 的 S_sm</text>
+</svg>
+</div>
+<p class="cap"><b>图 8-4</b>｜动态 demo。左图按当前维度画 tile + halo：1D 是三段条、2D 是回字框、3D 是斜投影立方（橙色壳厚 r·t）。右图曲线随当前 d 与 r·t 重算，红点是当前 T。读数口径：载入 = \((T+2rt)^d\)，输出 = \(T^d\)（t 步合计），halo 比 = 载入/输出；smem 字节 = 载入×4（<b>全立方上界口径</b>，真实 temporal 实现用 2.5D 会小得多，见 §7 推断框）；AI = \(13t/(4(\rho+1))\)；理论最短时间按「与 256³ 等元素数的网格、t 步总搬运 = 元素数×4×(\(\rho\)+1)」除以表 0-2 带宽，忽略网格边界与 L2 吸收。</p>
+
+<h2 id="eng">10. 工程侧栏：Toeplitz / SpMV 视角与真实 HPC 代码</h2>
+
+<div class="eng">
+
+<h3>10.1 差分算子就是稀疏矩阵：Toeplitz 与 SpMV 视角</h3>
+
+<p>把 1D 网格函数拉成向量，stencil \(u'_i = c_1 u_{i-1} + c_0 u_i + c_1 u_{i+1}\) 等价于乘一个<b>带状 Toeplitz 矩阵</b>（三条对角线，元素沿对角线恒定）。3D 7-point 拉平后是一个 \(N\times N\)（\(N=n_xn_yn_z\)）的<b>极稀疏矩阵</b>：每行恰好 7 个非零，非零元位置由网格几何决定。所以 stencil 优化文献大量借用 <a href="pmpp-c15-sparse.html">第 15 章</a> SpMV 的工具箱：格式选择（逐点 stencil 相当于「免索引的 ELL」——每行非零数恒定、偏移可解析计算，连列索引都不用存）、负载均衡、以及「SpMV 是带宽瓶颈」的全部 roofline 结论。stencil 的 AI=0.406 与 SpMV 的典型 AI（每非零 2 FLOP / 约 12–16 B）同量级，不是巧合——它们本来就是同一类计算。</p>
+
+<h3>10.2 Flash-DWC 的 Toeplitz GEMM 思路能搬到 stencil 上吗？</h3>
+
+<p>仓库报告 <a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：Depthwise 卷积上 Tensor Core</a> 把 depthwise 卷积重排成 Toeplitz 矩阵乘，让带宽受限的小核卷积喂进 Tensor Core 的 mma 指令。同一思路用在 stencil 上会怎样？<b>方向上成立，收益上存疑</b>：stencil 的瓶颈是显存带宽（AI=0.406，H100 脊点 20.0），Tensor Core 把算力上限抬高只会让脊点更高、带宽瓶颈更深——<b>算得更快不等于搬得更快</b>。</p>
+
+<div class="infer">唯一可能划算的组合是「时间维融合 + Toeplitz 化」：把 t 个时间步的算子复合成 \(A^t\)（A 是 stencil 矩阵），其非零带扩到半径 r·t，但一次矩阵乘完成 t 步——FLOP 涨（\(A^t\) 更稠密）、显存往返降 t 倍，AI 被人为抬高，这时 Tensor Core 的高算力才有用武之地。代价是 \(A^t\) 的系数要预计算、边界条件要特殊处理、且 t 大了矩阵稠密到失去稀疏优势。这是「用算力换带宽」的极端版本，是否净赚取决于 t、r 与硬件脊点的具体账，本系列未见到可引用的 stencil 版实测，不下结论。</div>
+
+<h3>10.3 真实 HPC stencil 代码长什么样</h3>
+
+<p>地震波正演（RTM 逆时偏移）、Lattice QCD 的 Dslash 算子、计算流体的扩散步——这些生产级 stencil 代码的标配组合是：<b>2.5D blocking（§6）+ 时间维 tiling（§7）+ MPI halo 交换</b>。多卡/多节点时每个 rank 持有子网格，边界 halo 通过 MPI 与邻居交换（通信量 = 表面积×halo 厚×4 B，又是「体积算、面积换」的立方/平方账），计算与通信用 streams 重叠——这正是 <a href="pmpp-c22-cluster.html">第 22 章</a>异构集群的主题，通信原语口径见仓库 <a href="../misc/collective-communication.html">集合通信零基础指南</a>。Datta et al.（SC09）与 Nguyen et al.（SC10，3.5D blocking）是这条技术路线的代表性文献，后者把时间维与空间维分块统一成一个「3.5D」框架。</p>
+
+<h3>10.4 Hopper distributed shared memory：halo 重复载入的潜在解药</h3>
+
+<p>Hopper 的 thread block cluster 允许相邻 block 直接读对方的 shared memory（distributed smem，<a href="pmpp-c24-advanced-practices.html">第 24 章</a>展开）。对 stencil 的含义：相邻 tile 的 halo 本来就是对方 tile 的内部数据——如果 block A 能直接读 block B 的 smem，理论上可以省掉一部分 halo 的<b>重复显存载入</b>（每个元素仍只从显存读一次，但被两个 block 片上共享）。</p>
+
+<div class="infer">这是方向而非现成方案：① cluster 内 block 必须共同调度、同时驻留，cluster 尺寸受 SM 数与 occupancy 约束（最大 8 block/cluster，portable 上限），3D 网格的 6 邻接关系很难塞进一个 cluster；② 跨 block smem 读的延迟高于本地 smem，halo 读又是 stencil 的关键路径；③ 省掉的只是「halo 重复读显存」这一项，而 §8.1 说过 L2 已经吸收了其中相当部分。净收益需要实测，本机无 H100，不声称任何加速数字。值得关注的信号是：硬件厂商正在把「block 间片上共享」做成一等公民，这与 stencil 的邻域结构天然契合。</div>
+
+</div>
+
+<h2 id="check">11. 自查清单</h2>
+
+<ul class="checklist">
+  <li>stencil 与卷积的两个本质区别是什么？各带来什么优化后果？<span class="ans">→ ① 权重是固定的少数几个差分系数（编译期已知，可化简 FLOP，AI 天然极低 → 深度 memory bound）；② 同一套系数迭代多轮时间步（数据反复往返显存 → 时间维 tiling 的机会）。见 §1 对照表。</span></li>
+  <li>7-point stencil 朴素口径的 FLOP、字节、AI 各是多少？对照 H100 脊点得出什么结论？<span class="ans">→ 13 FLOP（7 乘 6 加）、32 B（7 读 1 写 ×4 B）、AI=0.406 FLOP/B；H100 FP32 脊点 20.0，低 49 倍，深度带宽瓶颈，可达算力仅 1.36 TFLOPS（峰值的 2%）。见 §2.2。</span></li>
+  <li>t0 的 AI=1.5 与本章的 0.406 矛盾吗？两个口径如何调和？<span class="ans">→ 不矛盾：t0 是理想复用口径（12 FLOP / 8 B），本章是无复用朴素口径（13 FLOP / 32 B）。tiling 后 AI=13/(4(ρ+1))，T=32 r=1 时 ρ=1.1995 → AI=1.478，几乎贴上理想值。见 §2.2 与陷阱框。</span></li>
+  <li>r=2 时 T=8/16/32/64 的载入放大比与额外开销？想压到 10% 以下 T 至少多大？<span class="ans">→ 3.375（237.5%）、1.9531（95.3%）、1.4238（42.4%）、1.1995（19.9%）；T≥124（T=123 时 1.10077 仍超 1.1）。与 t0 习题参考答案一致，见 §4。</span></li>
+  <li>同样 T=8、r=2，1D/2D/3D 的 halo 比各是多少？这说明什么？<span class="ans">→ 1.5 / 2.25 / 3.375——线性 / 平方 / 立方。维度每加一，开销比再乘一次 (1+2r/T)；2D 卷积的 tile 直觉不能搬进 3D。见 §4 陷阱框与图 8-3。</span></li>
+  <li>A100 上 r=2 的全立方 smem tile，T 最大多少？T=32 为什么不行？<span class="ans">→ T=30（153.53 KB ≤ 164 KB）；T=31 需 167.48 KB 超限。T=32 需 36³×4=186624 B=182.25 KB &gt; 164 KB。H100 放宽到 34，4090 只有 25。见 §5。</span></li>
+  <li>2.5D blocking 如何绕开 smem 立方爆炸？z 方向邻居从哪拿？<span class="ans">→ smem 只放当前 xy 平面+halo（平方），每线程用 2r+1 个寄存器维护 z 方向滑动窗口，沿 k 滑动；z 邻居读寄存器，xy 邻居读 smem。T=32 r=2 时 smem 从 186624 B 降到约 10 KB（双缓冲）。见 §6。</span></li>
+  <li>时间维 tiling 的盈亏平衡条件？T=8、r=1、t=4 为什么亏？<span class="ans">→ ρ_t &lt; 2t−1。T=8 r=1 t=4：ρ_t=(16/8)³=8 &gt; 7，流量比 1.125，反而多搬 12.5%；T≥9 才转正。见 §7。</span></li>
+  <li>为什么不能在一个普通 kernel 里对全网格连做多个时间步？<span class="ans">→ 第 2 步需要第 1 步所有 block 的结果，即 grid 级同步；__syncthreads() 只管 block 内，block 间无顺序保证。出路：多次 launch、cooperative groups（grid 受驻留约束）、或 tile 内依赖锥 temporal blocking。见 §8.3。</span></li>
+</ul>
+
+<h2 id="ex">12. 习题</h2>
+
+<ol>
+  <li><b>高阶差分算子的 halo 账。</b>某 3D 高阶 stencil 半径 r=3。(a) 算 T=16 与 T=32 的载入放大比与额外开销。(b) T=32 的全立方 tile 需要多少 smem？A100 与 H100 各装得下吗？(c) 对比 r=1 同 T 的开销，说明「半径翻倍」的代价为什么不是翻倍。</li>
+  <li><b>时间维 tiling 的盈亏平衡。</b>3D、r=1、t=4。(a) 从流量比公式推出盈亏平衡条件 \(\rho_t&lt;2t-1\)。(b) 求最小可行 T（整数）。(c) T=8 时流量比是多少？亏多少？(d) 若把 t 加到 8，最小可行 T 变成多少？（提示：\(((T+16)/T)^3&lt;15\)）</li>
+  <li><b>2.5D 的容量账。</b>T=32、r=2、fp32。(a) 全立方 smem 需要多少字节？(b) 2.5D 方案：smem 放 3 个 xy 平面（含 halo）、z 窗口进寄存器，smem 需要多少字节？缩小几倍？(c) 每线程 z 窗口要几个寄存器？(d) 为什么 2.5D 之后 T 不再被 smem 卡死，新的约束是什么？</li>
+  <li><b>带宽折算的理论加速。</b>512³ 网格、fp32、r=1，在 RTX 4090 上（带宽取表 0-2）。(a) 朴素口径（32 B/点）的理论最短时间。(b) T=32 smem/2.5D tiling（ρ=1.1995）的理论最短时间。(c) 理论加速比。(d) 这个加速比是实测承诺吗？列出至少三个会让实测偏离的因素。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) T=16：(22/16)³ = 1.375³ = <b>2.5996</b>，额外 <b>159.96%</b>；T=32：(38/32)³ = 1.1875³ = <b>1.6746</b>，额外 <b>67.46%</b>。(b) 38³×4 = 54872×4 = <b>219488 B = 214.34 KB</b>：A100（164 KB）<b>装不下</b>，H100（228 KB）装得下（余量仅 13.7 KB）。(c) r=1、T=32 时开销 19.9%；r=3 时 67.5%——是 3.4 倍而非 3 倍。因为开销比是 \((1+2r/T)^3-1\)，对 r 是<b>三次多项式</b>而非线性：展开后含 \(3(2r/T)^2\) 与 \((2r/T)^3\) 项，r 越大高次项越占主导。直觉：halo 壳的体积随厚度非线性膨胀（角块被三个方向同时加厚）。</li>
+  <li>(a) 流量比 = \(4(\rho_t+1)/(8t)&lt;1 \Leftrightarrow \rho_t+1&lt;2t \Leftrightarrow \rho_t&lt;2t-1\)。(b) t=4：\(((T+8)/T)^3&lt;7 \Rightarrow (T+8)/T&lt;7^{1/3}=1.9129 \Rightarrow 8/T&lt;0.9129 \Rightarrow T&gt;8.76\)，最小整数 <b>T=9</b>（复核：T=9 时 ρ=6.7394&lt;7；T=8 时 ρ=8&gt;7）。(c) T=8：ρ_t=8，流量比 = 4×9/32 = <b>1.125</b>，亏 <b>12.5%</b>。(d) t=8：\(((T+16)/T)^3&lt;15 \Rightarrow 16/T&lt;15^{1/3}-1=1.4662 \Rightarrow T&gt;10.91\)，最小整数 <b>T=11</b>（复核：T=11 时 (27/11)³=14.788&lt;15；T=10 时 2.6³=17.576&gt;15）。t 翻倍，最小 T 只从 9 涨到 11——因为约束是立方根级别；但注意 smem/寄存器压力随 r·t 线性涨，t=8 的依赖锥半径 8 已接近实用上限。</li>
+  <li>(a) 36³×4 = <b>186624 B（182.25 KB）</b>，A100 超限。(b) 3×36²×4 = 3×1296×4 = <b>15552 B（15.19 KB）</b>；缩小 186624/15552 = <b>12 倍</b>（恰好 = 36/3，即立方边长/平面数）。(c) r=2 需 z−2…z+2 共 <b>5 个</b> fp32 寄存器（r=1 则 3 个）。(d) smem 占用变成 \(O(T^2)\) 而非 \(O(T^3)\)，T=64 也只要 3×68²×4=55488 B；新约束：① block 线程数 = T²（或每线程多柱），T=64 单柱方案 4096 线程超 1024 上限；② 每线程寄存器总量（窗口 + 展开 + 地址）受 \(R_t\) 与 occupancy 约束（第 4 章）；③ 每轮两次 __syncthreads 的同步成本随 T² 线程数上升。</li>
+  <li>(a) 512³ = 134217728 点；朴素字节 = 32×512³ = 4.295 GB；t = 4.295e9/1008e9 = <b>4260.9 µs ≈ 4.26 ms</b>。(b) tiling 字节 = 4×(1.1995+1)×512³ = 8.7979×134217728 = 1.1808 GB；t = <b>1171.5 µs ≈ 1.17 ms</b>。(c) 加速比 = 4260.9/1171.5 = <b>3.64×</b>（= 32/8.7979，纯字节比）。(d) <b>不是实测承诺</b>，是带宽上界之比。偏离因素：① 朴素版的 7 读被 L1/L2 大量吸收，实际显存流量远小于 32 B/点，分子被高估（§8.1）；② tiling 版有载入指令、同步、尾块守卫与 occupancy 损失，达不到带宽上界；③ 4090 的 1008 GB/s 是理论峰值，实际可达带宽通常打八到九折，且两版打折程度不同；④ 网格边界 halo 补零的额外分支、kernel launch 开销（多时间步时）。本机无 GPU，未编译未运行，任何实测数字都无从谈起。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 8 章 Stencil</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — shared memory、__syncthreads、cooperative groups、Compute Capabilities（smem 上限与 block 线程上限）。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — kernel launch 开销与带宽优化方法论。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a>。</li>
+  <li>Datta, K., et al. <i>Stencil Computation Optimization and Auto-tuning on State-of-the-Art Multicore Architectures</i>. SC 2009 — 2.5D/register blocking 与自动调优的代表性工作。</li>
+  <li>Nguyen, A., Satish, N., Chhugani, J., Kim, C., Dubey, P. <i>3.5-D Blocking Optimization for Stencil Computations on Modern CPUs and GPUs</i>. SC 2010 — 空间维与时间维分块的统一框架。</li>
+  <li>硬件常数：本系列 <a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 0-2</a>（A100 SXM4 80GB / H100 SXM5 80GB / RTX 4090 官方 datasheet 与白皮书口径）；halo 账与 <a href="pmpp-t0-overview.html#roofline">t0 §7 roofline 账本</a>及其习题参考答案一致。</li>
+  <li>本仓库 <a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：Depthwise 卷积上 Tensor Core</a>（§10.2 的 Toeplitz GEMM 对照）、<a href="../misc/collective-communication.html">集合通信零基础指南</a>（§10.3 MPI halo 交换的通信量口径）。</li>
+  <li>系列内接续：<a href="pmpp-c07-convolution.html">第 7 章</a>（2D halo 与 constant memory）、<a href="pmpp-c15-sparse.html">第 15 章</a>（SpMV 格式）、<a href="pmpp-c22-cluster.html">第 22 章</a>（MPI + streams 重叠）、<a href="pmpp-c24-advanced-practices.html">第 24 章</a>（Hopper cluster / distributed smem）。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c09-histogram.html">第 9 章 Parallel histogram</a>——从「每个输出读邻域」换到「每个输入写 bucket」：原子操作冲突怎么把吞吐打崩，私有副本 + 归约又怎么救回来。stencil 的矛盾是「读复用 vs halo」，histogram 的矛盾是「写冲突 vs 副本成本」——两章合起来就是邻域/散射两类访存模式的完整账本。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 8 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var GPU = {
+    a100: { name: 'A100', capKB: 164, bw: 2039 },
+    h100: { name: 'H100', capKB: 228, bw: 3350 },
+    '4090': { name: '4090', capKB: 100, bw: 1008 }
+  };
+  var GRID_N = 16777216; /* 256^3，等元素数口径 */
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function fmt(x) {
+    if (x >= 1000) return x.toFixed(0);
+    if (x >= 100) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(3);
+    return x.toFixed(4);
+  }
+
+  function model(T, r, d, t, gpu) {
+    var re = r * t;
+    var L = T + 2 * re;
+    var load = Math.pow(L, d);
+    var out = Math.pow(T, d);
+    var rho = load / out;
+    var extra = (rho - 1) * 100;
+    var smemB = load * 4;
+    var capB = GPU[gpu].capKB * 1024;
+    var over = smemB > capB;
+    var ai = 13 * t / (4 * (rho + 1));
+    var bytesGrid = GRID_N * 4 * (rho + 1);
+    var timeUs = bytesGrid / (GPU[gpu].bw * 1e9) * 1e6;
+    return { re: re, L: L, load: load, out: out, rho: rho, extra: extra,
+             smemB: smemB, capB: capB, over: over, ai: ai,
+             bytesGrid: bytesGrid, timeUs: timeUs, timeStepUs: timeUs / t };
+  }
+
+  function curveXY(T, d, re) {
+    var p = (Math.pow((T + 2 * re) / T, d) - 1) * 100;
+    var x = 480 + (T - 4) / 60 * 370;
+    var lp = Math.log(Math.max(p, 1)) / Math.LN10;
+    var y = 350 - Math.min(Math.max(lp, 0), 6) / 6 * 270;
+    return { x: x, y: y, p: p };
+  }
+
+  function drawGeo(d, T, re, m) {
+    var s = '';
+    var L = m.L;
+    if (d === 1) {
+      var W = 360, x0 = 50, y0 = 210, h = 48;
+      var hw = W * re / L, cw = W * T / L;
+      s += '<rect x="' + x0 + '" y="' + y0 + '" width="' + hw.toFixed(1) + '" height="' + h + '" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4"/>';
+      s += '<rect x="' + (x0 + hw).toFixed(1) + '" y="' + y0 + '" width="' + cw.toFixed(1) + '" height="' + h + '" fill="#eef3fc" stroke="#2456c4" stroke-width="1.8"/>';
+      s += '<rect x="' + (x0 + hw + cw).toFixed(1) + '" y="' + y0 + '" width="' + hw.toFixed(1) + '" height="' + h + '" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4"/>';
+      s += '<text x="' + (x0 + hw / 2).toFixed(1) + '" y="' + (y0 - 10) + '" font-size="12" fill="#e8862a" text-anchor="middle">halo rt=' + re + '</text>';
+      s += '<text x="' + (x0 + hw + cw / 2).toFixed(1) + '" y="' + (y0 + 29) + '" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">T=' + T + '</text>';
+      s += '<text x="230" y="300" font-size="12" fill="#5a6272" text-anchor="middle">L = T+2rt = ' + L + '</text>';
+      s += '<text x="230" y="324" font-size="12" fill="#5a6272" text-anchor="middle">载入 ' + L + ' / 输出 ' + T + '</text>';
+    } else if (d === 2) {
+      var S = 230, x1 = 95, y1 = 110;
+      var h2 = S * re / L;
+      s += '<rect x="' + x1 + '" y="' + y1 + '" width="' + S + '" height="' + S + '" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.5"/>';
+      s += '<rect x="' + (x1 + h2).toFixed(1) + '" y="' + (y1 + h2).toFixed(1) + '" width="' + (S - 2 * h2).toFixed(1) + '" height="' + (S - 2 * h2).toFixed(1) + '" fill="#eef3fc" stroke="#2456c4" stroke-width="1.8" stroke-dasharray="6 4"/>';
+      s += '<text x="' + (x1 + S / 2) + '" y="' + (y1 + S / 2 + 5) + '" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">T=' + T + '</text>';
+      s += '<text x="' + (x1 + S + 12) + '" y="' + (y1 + 16) + '" font-size="12" fill="#5a6272">halo 厚 rt=' + re + '</text>';
+      s += '<text x="210" y="372" font-size="12" fill="#5a6272" text-anchor="middle">L = T+2rt = ' + L + '</text>';
+      s += '<text x="210" y="394" font-size="12" fill="#5a6272" text-anchor="middle">载入 ' + L + '²=' + m.load + ' / 输出 ' + T + '²=' + m.out + '</text>';
+    } else {
+      var S3 = 180, x3 = 100, y3 = 170, dx = 56, dy = -45;
+      var h3 = S3 * re / L;
+      s += '<polygon points="' + x3 + ',' + y3 + ' ' + (x3 + dx) + ',' + (y3 + dy) + ' ' + (x3 + S3 + dx) + ',' + (y3 + dy) + ' ' + (x3 + S3) + ',' + y3 + '" fill="#fdf0e3" stroke="#e8862a" stroke-width="1.3"/>';
+      s += '<polygon points="' + (x3 + S3) + ',' + y3 + ' ' + (x3 + S3 + dx) + ',' + (y3 + dy) + ' ' + (x3 + S3 + dx) + ',' + (y3 + S3 + dy) + ' ' + (x3 + S3) + ',' + (y3 + S3) + '" fill="#f8d9b8" stroke="#e8862a" stroke-width="1.3"/>';
+      s += '<rect x="' + x3 + '" y="' + y3 + '" width="' + S3 + '" height="' + S3 + '" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.5"/>';
+      s += '<rect x="' + (x3 + h3).toFixed(1) + '" y="' + (y3 + h3).toFixed(1) + '" width="' + (S3 - 2 * h3).toFixed(1) + '" height="' + (S3 - 2 * h3).toFixed(1) + '" fill="#eef3fc" stroke="#2456c4" stroke-width="1.8" stroke-dasharray="6 4"/>';
+      s += '<text x="' + (x3 + S3 / 2) + '" y="' + (y3 + S3 / 2 + 5) + '" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">T=' + T + '</text>';
+      s += '<text x="346" y="140" font-size="12" fill="#5a6272">halo 厚 rt=' + re + '</text>';
+      s += '<text x="190" y="372" font-size="12" fill="#5a6272" text-anchor="middle">L = T+2rt = ' + L + '</text>';
+      s += '<text x="190" y="394" font-size="12" fill="#5a6272" text-anchor="middle">载入 ' + L + '³=' + m.load + ' / 输出 ' + T + '³=' + m.out + '</text>';
+    }
+    g('c08dm-geo').innerHTML = s;
+  }
+
+  function render() {
+    var T = parseInt(g('c08s-tile').value, 10);
+    var r = parseInt(g('c08s-rad').value, 10);
+    var t = parseInt(g('c08s-time').value, 10);
+    var d = parseInt(g('c08s-dim').value, 10);
+    var gpu = g('c08s-gpu').value;
+    txt('c08v-tile', String(T));
+    txt('c08v-rad', String(r));
+    txt('c08v-time', String(t));
+    txt('c08v-dim', d + 'D');
+    txt('c08v-gpu', GPU[gpu].name);
+
+    var m = model(T, r, d, t, gpu);
+    drawGeo(d, T, m.re, m);
+
+    var pts = [];
+    for (var Ti = 4; Ti <= 64; Ti += 2) {
+      var c = curveXY(Ti, d, m.re);
+      pts.push(c.x.toFixed(1) + ',' + c.y.toFixed(1));
+    }
+    set('c08dm-curve', 'points', pts.join(' '));
+    var cur = curveXY(T, d, m.re);
+    set('c08dm-dot', 'cx', cur.x.toFixed(1));
+    set('c08dm-dot', 'cy', cur.y.toFixed(1));
+    var label = 'T=' + T + ': ' + (m.extra >= 1000 ? m.extra.toFixed(0) : m.extra.toFixed(1)) + '%';
+    txt('c08dm-dottxt', label);
+    if (cur.x > 740) {
+      set('c08dm-dottxt', 'x', (cur.x - 10).toFixed(1));
+      set('c08dm-dottxt', 'text-anchor', 'end');
+    } else {
+      set('c08dm-dottxt', 'x', (cur.x + 10).toFixed(1));
+      set('c08dm-dottxt', 'text-anchor', 'start');
+    }
+    set('c08dm-dottxt', 'y', Math.max(cur.y - 10, 70).toFixed(1));
+
+    var html = '';
+    html += card('载入元素 / tile', String(m.load), '(T+2rt)^' + d + ' = ' + m.L + '^' + d + '（t 步合计）');
+    html += card('输出元素 / tile', String(m.out), 'T^' + d + ' = ' + T + '^' + d + '（t 步合计）');
+    html += card('halo 比 ρ', fmt(m.rho), '载入 / 输出', m.rho > 2 ? 'warnv' : '');
+    html += card('额外开销', (m.extra >= 1000 ? m.extra.toFixed(0) : m.extra.toFixed(1)) + '%', '(ρ−1)×100%，目标 <10%', m.extra > 10 ? 'warnv' : 'okv');
+    html += card('smem 占用', (m.smemB / 1024).toFixed(2) + ' KB', GPU[gpu].name + ' 上限 ' + GPU[gpu].capKB + ' KB（全立方口径）', m.over ? 'warnv' : 'okv');
+    html += card('是否超限', m.over ? '超限！' : '装得下', m.over ? '需减 T / 减 r / 改 2.5D（§6）' : '按表 0-1 的 S_sm 判定', m.over ? 'warnv' : 'okv');
+    html += card('算术强度', fmt(m.ai) + ' FLOP/B', '13t / (4(ρ+1))，脊点见 t0 表', 'okv');
+    html += card('理论最短时间', m.timeUs.toFixed(1) + ' µs', '等 256³ 元素网格 t 步：' + (m.bytesGrid / 1e6).toFixed(1) + ' MB / ' + GPU[gpu].bw + ' GB/s；每步 ' + m.timeStepUs.toFixed(1) + ' µs');
+    g('c08dm-out').innerHTML = html;
+
+    var note;
+    if (m.over) {
+      note = 'smem 超限：' + (m.smemB / 1024).toFixed(1) + ' KB > ' + GPU[gpu].capKB + ' KB，这个 tile 无法以全立方方案启动。出路：减小 T、减小 r、换 2.5D blocking（§6，smem 降为平方），或依赖 L2 的朴素版（§8.1）。';
+    } else if (t > 1) {
+      var breakeven = 2 * t - 1;
+      note = m.rho < breakeven
+        ? '时间维 tiling 划算：ρ_t=' + fmt(m.rho) + ' < 2t−1=' + breakeven + '，t 步总流量只有朴素的 ' + (4 * (m.rho + 1) / (8 * t) * 100).toFixed(1) + '%。注意 smem 卡片是全立方上界口径，真实实现叠 2.5D 后小得多（§7）。'
+        : '时间维 tiling 亏损：ρ_t=' + fmt(m.rho) + ' ≥ 2t−1=' + breakeven + '，halo 扩张吃掉了省下的往返。增大 T 或减小 t/r 才能转正（§7 盈亏平衡条件）。';
+    } else {
+      note = m.extra > 10
+        ? '额外开销 ' + m.extra.toFixed(1) + '% 高于 10% 目标线：halo 正在吃掉 tiling 收益。增大 T 有效，但注意 smem 卡片——3D 全立方在 A100 上 T>30 就超限（§5），这正是 2.5D blocking 的动机。'
+        : '额外开销 ' + m.extra.toFixed(1) + '% 已低于 10% 目标线：tiling 收益几乎拿满（AI 逼近理想值 1.5，§2）。试试把 r 拖到 2 或 3，看立方账如何迅速恶化。';
+    }
+    txt('c08dm-note', note);
+  }
+
+  var PRE = {
+    p1: [16, 1, 1, 3, 'a100'],
+    p2: [8, 2, 1, 3, 'a100'],
+    p3: [32, 2, 1, 3, 'a100'],
+    p4: [16, 2, 1, 2, 'a100'],
+    p5: [8, 2, 1, 1, 'a100'],
+    p6: [16, 1, 4, 3, 'a100']
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c08s-tile').value = v[0];
+      g('c08s-rad').value = v[1];
+      g('c08s-time').value = v[2];
+      g('c08s-dim').value = String(v[3]);
+      g('c08s-gpu').value = v[4];
+      render();
+    });
+  }
+  g('c08s-tile').addEventListener('input', render);
+  g('c08s-rad').addEventListener('input', render);
+  g('c08s-time').addEventListener('input', render);
+  g('c08s-dim').addEventListener('change', render);
+  g('c08s-gpu').addEventListener('change', render);
+  render();
+})();
+</script>
+</body>
+</html>

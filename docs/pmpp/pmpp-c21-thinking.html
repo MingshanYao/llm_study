@@ -1,0 +1,1450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 21 章：Computational thinking——分解策略、work–span 账与粒度窗口</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 21 章：Computational thinking——分解策略、work–span 账与粒度窗口</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c20-electrostatic.html">← 20 静电势</a>
+  <a class="here">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a class="here">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 21 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 21 章 Computational thinking</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-c01-introduction.html">第 1 章</a>的 Amdahl、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的占用率、<a href="pmpp-c10-reduction.html">第 10 章</a>与<a href="pmpp-c11-scan.html">第 11 章</a>的 work/step 账。本章是前 20 章的<b>方法论回收</b>，不需要新的 CUDA 语法。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>前面 20 章教你「怎么写一个模式的 kernel」，本章教你<b>在写之前怎么决定切法</b>。三个问题——切什么、切多细、谁来切——决定了后面所有优化的上限。本章给出一个可算的 <b>work–span 模型</b>与一条<b>粒度窗口</b>公式，把「计算思维」从口号变成能代入数字的账。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 把问题分解拆成三个独立决策——<b>切什么</b>（数据/任务/流水线）、<b>切多细</b>（粒度 g）、<b>谁来切</b>（静态/动态），并说明它们各自对应前面哪一章；② 掌握 <b>work–span（T₁/T∞）模型</b>与 Brent 定理，能用手算小例给出并行时间的<b>上下界</b>而不是一个假装精确的数；③ 推出<b>粒度窗口</b> \(g\in[c/\varepsilon,\;W/P]\)——左端被调度开销顶住，右端被关键路径顶住，两端都会让加速比塌掉；④ 用 <a href="pmpp-c11-scan.html">第 11 章</a>的两种 scan 做一个反直觉的结论：<b>哪个算法更好取决于机器有多少并行槽</b>，交叉点可以算出来（P≈461）。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#three">分解的三个问题：切什么、切多细、谁来切</a></li>
+  <li><a href="#workspan">work–span 模型与 Brent 定理：给区间，不给假精确</a></li>
+  <li><a href="#strategies">四种分解策略对照表</a></li>
+  <li><a href="#granularity">粒度窗口：左端开销，右端关键路径</a></li>
+  <li><a href="#balance">负载均衡：静态切分的代价与动态切分的收益</a></li>
+  <li><a href="#amdahl">Amdahl 再访：它是 span 界的一个松弛</a></li>
+  <li><a href="#algorithm">算法层 vs 实现层：scan 的交叉点 P≈461</a></li>
+  <li><a href="#kernel">真实 kernel：行和的三种切法</a></li>
+  <li><a href="#demo">交互 demo：分解策略盈亏计算器</a></li>
+  <li><a href="#eng">工程侧栏：CUTLASS / CUB / CUDA Graphs 里的分解决策</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="three">1. 分解的三个问题：切什么、切多细、谁来切</h2>
+
+<p>拿到一个负载，绝大多数人的第一反应是「写个 kernel，每个线程算一个元素」。这个反应在<a href="pmpp-c02-heterogeneous.html">第 2 章</a>的 vecadd 上是对的，在<a href="pmpp-c15-sparse.html">第 15 章</a>的 SpMV 上就会让你掉进负载不均的坑，在<a href="pmpp-c16-wavefront.html">第 16 章</a>的波前依赖上根本跑不出正确结果。</p>
+
+<p>差别不在语法，在于<b>动手之前有没有把三个决策分开想清楚</b>。这三个决策彼此独立，可以分别改：</p>
+
+<table>
+<tr><th>决策</th><th>问的是什么</th><th>取值空间</th><th>本系列对应章</th></tr>
+<tr><td><b>① 切什么</b></td><td>并行的单位是「数据的一块」、「一件独立的事」，还是「流水线的一道工序」？</td><td>数据并行 / 任务并行 / 流水线并行 / 混合</td><td><a href="pmpp-c03-grids-data.html">3</a>（数据）、<a href="pmpp-c17-graph-traversal.html">17</a>（任务）、<a href="pmpp-c22-cluster.html">22</a>（流水线）</td></tr>
+<tr><td><b>② 切多细</b></td><td>一个任务承担多少工作量 g？任务数 nT = ⌈W/g⌉ 是多少？</td><td>1 个元素 → 1 个 warp → 1 个 block → 1 个 tile → 整个数组</td><td><a href="pmpp-c04-arch-scheduling.html">4</a>（占用率）、<a href="pmpp-c05-memory-locality.html">5</a>（tile）、<a href="pmpp-c23-advanced-matmul.html">23</a>（三级 tile）</td></tr>
+<tr><td><b>③ 谁来切</b></td><td>划分在编译期/host 侧定死，还是运行期由设备自己抢？</td><td>静态均分 / 静态按权重 / 动态原子队列 / work stealing / decoupled lookback</td><td><a href="pmpp-c09-histogram.html">9</a>（原子）、<a href="pmpp-c11-scan.html">11</a>（lookback）、<a href="pmpp-c15-sparse.html">15</a>、<a href="pmpp-c17-graph-traversal.html">17</a></td></tr>
+</table>
+
+<div class="keypoint"><b>三个决策的顺序不能颠倒。</b>先定「切什么」，因为它决定了依赖结构（也就是 span）；再定「切多细」，因为粒度必须同时满足开销与关键路径两个约束（§4）；最后才定「谁来切」，因为只有前两步定下来，你才知道负载均不均、值不值得为动态调度付原子操作的代价。<b>反过来做——先挑一个炫酷的 dynamic work stealing，再回头找问题——是绝大多数「优化了但更慢了」的根源。</b></div>
+
+<h3>1.1 一个具体例子：同一份数据，三种切法</h3>
+
+<p>设要算一个 \(R\times C\) 矩阵的<b>每行和</b>（segmented reduction，段长固定为 C）。总 work \(W = R\cdot C\) 次加法。三种切法：</p>
+
+<table>
+<tr><th>切法</th><th>任务是什么</th><th>任务数 nT</th><th>单任务内部 span</th><th>主要风险</th></tr>
+<tr><td>A 线程 per 元素</td><td>读一个元素，<code>atomicAdd</code> 到它所属行的计数器</td><td>\(R\cdot C\)</td><td>1</td><td>同行 C 个线程争同一个地址 → 串行化（<a href="pmpp-c09-histogram.html">第 9 章</a>）</td></tr>
+<tr><td>B warp per 行</td><td>32 个线程协作归约一行，shuffle 收尾</td><td>\(R\)</td><td>\(\lceil\log_2 C\rceil\)（树形）</td><td>C ≫ 32 时每线程要串行处理 C/32 个元素；C ≪ 32 时 warp 空转</td></tr>
+<tr><td>C block per 行</td><td>整个 block 归约一行，共享内存树</td><td>\(R\)</td><td>\(\lceil\log_2 C\rceil\)（树形）</td><td>R 小于 SM 数时大量 SM 闲置；行长度不齐时尾块拖尾</td></tr>
+</table>
+
+<p>代入 \(R=128,\;C=8192\)（少而长的行）与 \(R=8192,\;C=128\)（多而短的行），三种切法的任务数分别是：</p>
+
+<pre><code class="language-python">import math
+for R, C in [(128, 8192), (8192, 128), (1024, 1024)]:
+    W = R * C
+    nT_A = W                      # 线程 per 元素
+    nT_B = R                      # warp per 行
+    nT_C = R                      # block per 行
+    span_B = math.ceil(math.log2(C))
+    print(f"R={R:5d} C={C:5d} W={W:8d}  nT_A={nT_A:8d} nT_B={nT_B:5d} nT_C={nT_C:5d}  span_row={span_B}")
+</code></pre>
+
+<pre><code class="language-plaintext">R=  128 C= 8192 W= 1048576  nT_A= 1048576 nT_B=  128 nT_C=  128  span_row=13
+R= 8192 C=  128 W= 1048576  nT_A= 1048576 nT_B= 8192 nT_C= 8192  span_row=7
+R= 1024 C= 1024 W= 1048576  nT_A= 1048576 nT_B= 1024 nT_C= 1024  span_row=10
+</code></pre>
+
+<p>三行的总 work 完全一样（都是 1048576 次加法），但<b>任务数差了 8192 倍</b>。在 A100 的 108 个 SM 上：</p>
+
+<ul>
+<li>\(R=128\)：切法 B/C 只有 128 个任务，勉强够每 SM 一个，<b>没有第二波来掩盖延迟</b>（<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的占用率论证在这里直接失效——不是寄存器不够，是任务不够）。切法 A 有 1048576 个任务，但每行 8192 个原子加到同一地址，冲突把并行度吃回去。</li>
+<li>\(R=8192\)：切法 B/C 有 8192 个任务，约 76 波，调度开销可忽略，负载天然均衡（每行等长）。这是<b>最舒服的情形</b>。</li>
+</ul>
+
+<div class="infer">上表「切法 A 的冲突把并行度吃回去」是定性判断，不是实测倍数。真实退化程度取决于同一行的 C 个原子请求在时间上有多集中、L2 原子单元的同地址吞吐是多少——这两个量都没有公开的稳定规格，应以 profiling 为准。本章后面所有数值都出自 §2 的教学模型，<b>不是实测加速比</b>。</div>
+
+<h2 id="workspan">2. work–span 模型与 Brent 定理：给区间，不给假精确</h2>
+
+<p>要比较切法，需要一个不依赖具体硬件的抽象。标准做法是把计算画成一张<b>有向无环图（DAG）</b>：节点是一个不可再分的工作单元，边是依赖。然后定义两个量：</p>
+
+<div class="formula">
+\[ T_1 = W = \text{节点总数（总 work，串行执行时间）} \]
+\[ T_\infty = D = \text{最长依赖链的节点数（span，无限多处理器时的时间）} \]
+</div>
+
+<p>这两个量一出来，任何处理器数 P 下的时间 \(T_P\) 就被夹住了：</p>
+
+<div class="formula">
+\[ \max\!\left(\frac{W}{P},\; D\right) \;\le\; T_P \;\le\; \frac{W}{P} + D \]
+</div>
+
+<p>左边是两个显然的下界——你不可能比「把活均分给 P 个人」更快，也不可能比「顺着最长依赖链走一遍」更快。右边是 <b>Brent 定理</b>（1974）给出的构造性上界：任何贪心的层级调度都能做到 \(W/P + D\)。定义<b>平均并行度</b>：</p>
+
+<div class="formula">
+\[ \pi = \frac{W}{D} \quad\Longrightarrow\quad P > \pi \text{ 时加机器基本无用} \]
+</div>
+
+<div class="trap">本章及 demo 一律把 \(T_P\) 报成<b>区间</b> \([\,\max(W'/P,\,D_{\text{eff}}),\; W'/P + D_{\text{eff}}\,]\)，对应加速比区间 \([\,W/T_{\text{ub}},\; W/T_{\text{lb}}\,]\)。<b>不要只报上界或只报下界</b>：上界是「最坏的合法调度」，下界是「最好的可能」，两者可以差一倍以上（§2.2 的小例就差 2 倍）。凡是你看到某个资料给出一个精确到小数点后两位的「理论加速比」而没说它取的是哪个界，那个数字就没有意义。</div>
+
+<h3>2.1 手算小例：12 个节点、span 4、3 个工人</h3>
+
+<div class="fig">
+<svg id="c21f1" viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="12 节点 DAG 及其在 3 个工人上的两种调度：乐观 4 拍与保守 8 拍">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c21m1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">W = 12，D = 4，P = 3：时间被夹在 [4, 8]，加速比被夹在 [1.5, 3]</text>
+
+  <text x="40" y="60" font-size="12" font-weight="bold" fill="#2456c4">DAG（4 层，每层 3 个独立节点）</text>
+  <rect x="40" y="72" width="300" height="200" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4" rx="8"/>
+  <circle cx="90" cy="106" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="90" y="111" font-size="11" fill="#1a1f2e" text-anchor="middle">1</text>
+  <circle cx="190" cy="106" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="190" y="111" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+  <circle cx="290" cy="106" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="290" y="111" font-size="11" fill="#1a1f2e" text-anchor="middle">3</text>
+  <circle cx="90" cy="156" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="90" y="161" font-size="11" fill="#1a1f2e" text-anchor="middle">4</text>
+  <circle cx="190" cy="156" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="190" y="161" font-size="11" fill="#1a1f2e" text-anchor="middle">5</text>
+  <circle cx="290" cy="156" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="290" y="161" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+  <circle cx="90" cy="206" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="90" y="211" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+  <circle cx="190" cy="206" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="190" y="211" font-size="11" fill="#1a1f2e" text-anchor="middle">8</text>
+  <circle cx="290" cy="206" r="15" fill="#fff" stroke="#2456c4" stroke-width="1.6"/><text x="290" y="211" font-size="11" fill="#1a1f2e" text-anchor="middle">9</text>
+  <circle cx="90" cy="248" r="15" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><text x="90" y="253" font-size="10" fill="#1a1f2e" text-anchor="middle">10</text>
+  <circle cx="190" cy="248" r="15" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><text x="190" y="253" font-size="10" fill="#1a1f2e" text-anchor="middle">11</text>
+  <circle cx="290" cy="248" r="15" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/><text x="290" y="253" font-size="10" fill="#1a1f2e" text-anchor="middle">12</text>
+  <line x1="90" y1="121" x2="90" y2="139" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="190" y1="121" x2="190" y2="139" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="290" y1="121" x2="290" y2="139" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="90" y1="171" x2="90" y2="189" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="190" y1="171" x2="190" y2="189" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="290" y1="171" x2="290" y2="189" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="90" y1="221" x2="90" y2="231" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="190" y1="221" x2="190" y2="231" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <line x1="290" y1="221" x2="290" y2="231" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m1a)"/>
+  <text x="352" y="110" font-size="11" fill="#5a6272">层 1</text>
+  <text x="352" y="160" font-size="11" fill="#5a6272">层 2</text>
+  <text x="352" y="210" font-size="11" fill="#5a6272">层 3</text>
+  <text x="352" y="252" font-size="11" fill="#5a6272">层 4</text>
+
+  <text x="440" y="60" font-size="12" font-weight="bold" fill="#2f9e63">调度甲：T = 4（达到下界）</text>
+  <rect x="440" y="72" width="200" height="122" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="452" y="94" font-size="11" fill="#1a1f2e">拍 1：工人①②③ 各取 1,2,3</text>
+  <text x="452" y="116" font-size="11" fill="#1a1f2e">拍 2：各取 4,5,6</text>
+  <text x="452" y="138" font-size="11" fill="#1a1f2e">拍 3：各取 7,8,9</text>
+  <text x="452" y="160" font-size="11" fill="#1a1f2e">拍 4：各取 10,11,12</text>
+  <text x="452" y="182" font-size="11" font-weight="bold" fill="#1f7a49">S = 12/4 = 3.00 = P</text>
+
+  <text x="670" y="60" font-size="12" font-weight="bold" fill="#e8862a">调度乙：T = 8（Brent 上界）</text>
+  <rect x="670" y="72" width="200" height="122" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="8"/>
+  <text x="682" y="94" font-size="11" fill="#1a1f2e">拍 1–4：只让工人①顺着</text>
+  <text x="682" y="112" font-size="11" fill="#1a1f2e">左链走 1→4→7→10</text>
+  <text x="682" y="134" font-size="11" fill="#1a1f2e">拍 5–8：工人②③ 补完</text>
+  <text x="682" y="152" font-size="11" fill="#1a1f2e">剩下 8 个节点</text>
+  <text x="682" y="182" font-size="11" font-weight="bold" fill="#b3261e">S = 12/8 = 1.50</text>
+
+  <rect x="440" y="212" width="430" height="60" fill="#fff8e8" stroke="#e6c96a" stroke-width="1.2" stroke-dasharray="5 4" rx="8"/>
+  <text x="452" y="234" font-size="11" fill="#1a1f2e">下界 max(W/P, D) = max(12/3, 4) = max(4, 4) = 4</text>
+  <text x="452" y="254" font-size="11" fill="#1a1f2e">上界 W/P + D = 4 + 4 = 8　→　S ∈ [12/8, 12/4] = [1.50, 3.00]</text>
+  <text x="450" y="304" font-size="11" fill="#5a6272" text-anchor="middle">π = W/D = 12/4 = 3 = P：这台机器刚好被喂饱，多一个工人也不会更快</text>
+</svg>
+</div>
+<p class="cap"><b>图 21-1</b>｜12 节点、4 层、每层 3 个独立节点的 DAG。左侧是依赖结构，中间是达到下界的调度（4 拍），右侧是达到 Brent 上界的调度（8 拍）。<b>同一个 DAG、同一个 P，时间可以差 2 倍</b>——这就是为什么本章只报区间。绿色层是最后一层，三条竖链各有 4 个节点，所以 D = 4。</p>
+
+<pre><code class="language-python">W, D, P = 12, 4, 3
+T_lb = max(W / P, D)
+T_ub = W / P + D
+print("T_lb =", T_lb, " T_ub =", T_ub)
+print("S_hi =", W / T_lb, " S_lo =", W / T_ub)
+print("pi = W/D =", W / D, " P =", P, " 喂得饱" if P <= W / D else " 喂不饱")
+</code></pre>
+
+<pre><code class="language-plaintext">T_lb = 4.0  T_ub = 8.0
+S_hi = 3.0  S_lo = 1.5
+pi = W/D = 3.0  P = 3  喂得饱
+</code></pre>
+
+<h3>2.2 把开销与「任务不可分」加进模型</h3>
+
+<p>裸的 Brent 界假设任务可以任意细分、调度免费。GPU 上两条都不成立。本章 demo 用的<b>教学模型</b>在裸界上加了三件事：</p>
+
+<div class="formula">
+\[ n_T = \lceil W/g \rceil,\qquad O = n_T\cdot c,\qquad W' = W + O \]
+\[ d_{\text{task}} = \begin{cases} g & \text{任务内部串行} \\ \lceil\log_2 g\rceil & \text{任务内部树形} \\ 1 & \text{任务内部完全并行} \end{cases} \]
+\[ D_{\text{eff}} = \max\big(D,\; s\cdot W,\; d_{\text{task}}\big) \]
+\[ T_{\text{lb}} = \max\!\left(\frac{W'}{P},\, D_{\text{eff}}\right),\qquad T_{\text{ub}} = \frac{W'}{P} + D_{\text{eff}} \]
+</div>
+
+<p>其中 \(c\) 是<b>每个任务的调度/同步开销</b>（折算成 work 单位），\(s\) 是串行份额。三条修正各自的理由：</p>
+
+<ul>
+<li><b>\(W' = W + n_T c\)</b>：任务不是免费的。GPU 上 \(c\) 包含 block 启动、共享内存分配、<code>__syncthreads()</code>、以及尾部归约。任务越碎，这笔账越大。</li>
+<li><b>\(D_{\text{eff}} \ge d_{\text{task}}\)</b>：<b>一个任务是不可分的原子单位</b>。如果你把整个数组切成 1 个任务，那么无论有多少 SM，span 至少是这个任务自己跑完的时间。这一条是 §4 粒度窗口右端的来源，也是最容易被忽略的一条。</li>
+<li><b>\(D_{\text{eff}} \ge sW\)</b>：串行部分本身就是一条长度 \(sW\) 的依赖链。这一条把 Amdahl 收进同一个模型（§6）。</li>
+</ul>
+
+<div class="infer">\(c\) 是一个<b>教学折算参数，不是硬件规格</b>。NVIDIA 没有公开「每个 block 的启动开销等于多少次浮点运算」这种数字，而且它随驱动、kernel 大小、是否用 CUDA Graphs 变化极大。本章预置里取 \(c=0.02\) 与 \(c=0.5\) 只是为了让两端的效应看得见；<b>要用这个模型做真实决策，必须先用 profiling 标定你自己 kernel 的 \(c\)</b>（方法见 §4.3）。</div>
+
+<h2 id="strategies">3. 四种分解策略对照表</h2>
+
+<div class="fig">
+<svg id="c21f2" viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="数据并行、任务并行、流水线并行三种分解的示意对比">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c21m2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三种「切什么」：同一份计算，三种并行单位</text>
+
+  <text x="30" y="62" font-size="12" font-weight="bold" fill="#2456c4">① 数据并行：切数据，每个工人跑同一份代码</text>
+  <rect x="30" y="74" width="120" height="52" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4" rx="6"/>
+  <text x="90" y="96" font-size="11" fill="#1a1f2e" text-anchor="middle">数组 A[0:N]</text>
+  <text x="90" y="114" font-size="10" fill="#5a6272" text-anchor="middle">同一 kernel</text>
+  <line x1="150" y1="100" x2="196" y2="100" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m2a)"/>
+  <rect x="200" y="74" width="60" height="24" fill="#fff" stroke="#2456c4" stroke-width="1.2" rx="4"/><text x="230" y="91" font-size="10" fill="#1a1f2e" text-anchor="middle">A[0:¼]</text>
+  <rect x="200" y="102" width="60" height="24" fill="#fff" stroke="#2456c4" stroke-width="1.2" rx="4"/><text x="230" y="119" font-size="10" fill="#1a1f2e" text-anchor="middle">A[¼:½]</text>
+  <rect x="270" y="74" width="60" height="24" fill="#fff" stroke="#2456c4" stroke-width="1.2" rx="4"/><text x="300" y="91" font-size="10" fill="#1a1f2e" text-anchor="middle">A[½:¾]</text>
+  <rect x="270" y="102" width="60" height="24" fill="#fff" stroke="#2456c4" stroke-width="1.2" rx="4"/><text x="300" y="119" font-size="10" fill="#1a1f2e" text-anchor="middle">A[¾:N]</text>
+  <text x="350" y="92" font-size="11" fill="#5a6272">span 小、work 大 → π 大</text>
+  <text x="350" y="112" font-size="11" fill="#5a6272">例：vecadd、GEMM、卷积</text>
+  <text x="640" y="92" font-size="11" fill="#2f9e63">GPU 的默认形态</text>
+  <text x="640" y="112" font-size="11" fill="#5a6272">SIMT 就是为它设计的</text>
+
+  <text x="30" y="166" font-size="12" font-weight="bold" fill="#e8862a">② 任务并行：切事情，每个工人跑不同代码</text>
+  <rect x="30" y="178" width="120" height="52" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="6"/>
+  <text x="90" y="200" font-size="11" fill="#1a1f2e" text-anchor="middle">一批独立任务</text>
+  <text x="90" y="218" font-size="10" fill="#5a6272" text-anchor="middle">大小可能不齐</text>
+  <line x1="150" y1="204" x2="196" y2="204" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m2a)"/>
+  <rect x="200" y="178" width="60" height="24" fill="#fff" stroke="#e8862a" stroke-width="1.2" rx="4"/><text x="230" y="195" font-size="10" fill="#1a1f2e" text-anchor="middle">卷积</text>
+  <rect x="200" y="206" width="60" height="24" fill="#fff" stroke="#e8862a" stroke-width="1.2" rx="4"/><text x="230" y="223" font-size="10" fill="#1a1f2e" text-anchor="middle">归约</text>
+  <rect x="270" y="178" width="60" height="24" fill="#fff" stroke="#e8862a" stroke-width="1.2" rx="4"/><text x="300" y="195" font-size="10" fill="#1a1f2e" text-anchor="middle">排序</text>
+  <rect x="270" y="206" width="60" height="24" fill="#fff" stroke="#e8862a" stroke-width="1.2" rx="4"/><text x="300" y="223" font-size="10" fill="#1a1f2e" text-anchor="middle">拷贝</text>
+  <text x="350" y="196" font-size="11" fill="#5a6272">负载不均风险高</text>
+  <text x="350" y="216" font-size="11" fill="#5a6272">例：BFS 前沿、稀疏行、多算子并发</text>
+  <text x="640" y="196" font-size="11" fill="#e8862a">需要动态调度</text>
+  <text x="640" y="216" font-size="11" fill="#5a6272">streams / 原子队列 / stealing</text>
+
+  <text x="30" y="270" font-size="12" font-weight="bold" fill="#2f9e63">③ 流水线并行：切工序，工人串成一条线</text>
+  <rect x="30" y="282" width="90" height="44" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="6"/>
+  <text x="75" y="300" font-size="11" fill="#1a1f2e" text-anchor="middle">H2D</text>
+  <text x="75" y="316" font-size="10" fill="#5a6272" text-anchor="middle">工序 1</text>
+  <line x1="120" y1="304" x2="156" y2="304" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m2a)"/>
+  <rect x="160" y="282" width="90" height="44" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="6"/>
+  <text x="205" y="300" font-size="11" fill="#1a1f2e" text-anchor="middle">kernel</text>
+  <text x="205" y="316" font-size="10" fill="#5a6272" text-anchor="middle">工序 2</text>
+  <line x1="250" y1="304" x2="286" y2="304" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m2a)"/>
+  <rect x="290" y="282" width="90" height="44" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="6"/>
+  <text x="335" y="300" font-size="11" fill="#1a1f2e" text-anchor="middle">D2H</text>
+  <text x="335" y="316" font-size="10" fill="#5a6272" text-anchor="middle">工序 3</text>
+  <text x="400" y="296" font-size="11" fill="#5a6272">span = 各工序之和（不能压缩）</text>
+  <text x="400" y="316" font-size="11" fill="#5a6272">但吞吐 = 1/最慢工序（可以重叠）</text>
+  <text x="640" y="296" font-size="11" fill="#2f9e63">批处理才划算</text>
+  <text x="640" y="316" font-size="11" fill="#5a6272">单批延迟反而变长（第 22 章）</text>
+
+  <text x="450" y="366" font-size="11" fill="#5a6272" text-anchor="middle">三者可叠加：多卡之间是流水线（③），每卡内部是数据并行（①），卡上的多个算子是任务并行（②）</text>
+  <text x="450" y="386" font-size="11" fill="#5a6272" text-anchor="middle">这正是第 19 / 22 / 23 章合起来的部署形态</text>
+</svg>
+</div>
+<p class="cap"><b>图 21-2</b>｜三种分解的并行单位不同：数据并行切<b>同一份代码的输入</b>，任务并行切<b>不同的事</b>，流水线并行切<b>同一件事的工序</b>。注意第三行——流水线不降低单批延迟（span 是各工序之和），它提高的是<b>吞吐</b>。这个区别是<a href="pmpp-c22-cluster.html">第 22 章</a>全部重叠账的基础。</p>
+
+<table>
+<tr><th>策略</th><th>并行单位</th><th>典型 span</th><th>负载均不均</th><th>GPU 上的实现手段</th><th>本系列章</th></tr>
+<tr><td>数据并行</td><td>数据块 / 元素 / tile</td><td>小（\(O(1)\) 或 \(O(\log)\)）</td><td>天然均衡（等长块）</td><td>grid-stride loop、tile 索引</td><td><a href="pmpp-c02-heterogeneous.html">2</a> <a href="pmpp-c03-grids-data.html">3</a> <a href="pmpp-c05-memory-locality.html">5</a> <a href="pmpp-c23-advanced-matmul.html">23</a></td></tr>
+<tr><td>任务并行</td><td>一件独立的事</td><td>取决于最长的那件事</td><td>常常不均</td><td>多 stream、原子工作队列、persistent kernel</td><td><a href="pmpp-c15-sparse.html">15</a> <a href="pmpp-c17-graph-traversal.html">17</a> <a href="pmpp-c22-cluster.html">22</a></td></tr>
+<tr><td>流水线并行</td><td>一道工序</td><td>各工序之和</td><td>由最慢工序决定</td><td>CUDA streams + events、双缓冲、CUDA Graphs</td><td><a href="pmpp-c22-cluster.html">22</a> <a href="pmpp-c24-advanced-practices.html">24</a></td></tr>
+<tr><td>混合（分层）</td><td>层间流水线、层内数据</td><td>层间串、层内并</td><td>分层治理</td><td>多卡 PP + 卡内 TP/DP</td><td><a href="pmpp-c19-multi-gpu.html">19</a> <a href="pmpp-c23-advanced-matmul.html">23</a></td></tr>
+</table>
+
+<div class="keypoint"><b>选策略的第一问不是「哪个更快」，而是「依赖结构允许哪个」。</b>如果计算里有跨元素的递推依赖（scan 的朴素形式、波前、BFS 层间），数据并行的 span 就是 \(O(N)\)，此时无论怎么调 occupancy 都救不回来——你必须<b>换算法</b>把依赖打断（§7），或者<b>换策略</b>承认它是流水线。第 16 章的波前并行就是「承认依赖、沿对角线切」的典范。</div>
+
+<h2 id="granularity">4. 粒度窗口：左端开销，右端关键路径</h2>
+
+<p>「切多细」是三个决策里最容易凭感觉的一个。常见直觉是「越细越并行」，这在 GPU 上是错的。本节把两端的墙都算出来。</p>
+
+<h3>4.1 左墙：调度开销占比</h3>
+
+<p>任务数 \(n_T=\lceil W/g\rceil\)，每个任务付开销 \(c\)，总开销 \(O=n_T c\)。开销占有效 work 的比例：</p>
+
+<div class="formula">
+\[ f = \frac{O}{W'} = \frac{n_T c}{W + n_T c} \;\approx\; \frac{c}{g}\quad(\text{当 } W \text{ 是 } g \text{ 的整数倍且 } c\ll g) \]
+</div>
+
+<p>要求 \(f\le\varepsilon\)（比如 1%），解出<b>粒度下界</b>：</p>
+
+<div class="formula">
+\[ \boxed{\;g \;\ge\; g_{\text{lo}} = \frac{c}{\varepsilon}\;} \]
+</div>
+
+<p>这条式子朴素但有用：<b>要把调度开销压到 1% 以下，每个任务的工作量至少要是单任务开销的 100 倍。</b>取 \(c=0.02\)、\(\varepsilon=1\%\)，得 \(g_{\text{lo}}=2\)。验证：\(g=2\) 时 \(n_T=524288\)，\(f=0.990099\%\)，刚好压线。</p>
+
+<h3>4.2 右墙：任务不可分 ⇒ 关键路径</h3>
+
+<p>另一端的墙来自 §2.2 的 \(D_{\text{eff}}\ge d_{\text{task}}\)。以任务内部串行为例，\(d_{\text{task}}=g\)。要让粒度不至于主导关键路径，需要 \(g \le W'/P \approx W/P\)：</p>
+
+<div class="formula">
+\[ \boxed{\;g \;\le\; g_{\text{hi}} \approx \frac{W}{P}\;} \]
+</div>
+
+<p>直觉解释：<b>\(W/P\) 正是「把活均分给 P 个工人后每人该干多少」</b>。如果你的单个任务比这个数还大，那么必然有工人闲着、而某个工人在啃一个啃不动的大块——span 被这个块顶住，加机器无效。</p>
+
+<div class="keypoint"><b>粒度窗口：</b>\(g\in\left[\dfrac{c}{\varepsilon},\;\dfrac{W}{P}\right]\)。窗口非空的条件是 \(\dfrac{c}{\varepsilon}\le\dfrac{W}{P}\)，即 \(W \ge \dfrac{cP}{\varepsilon}\)。<b>问题太小时窗口是空的——任何切法都亏，这就是「小表喂不饱 GPU」的定量说法</b>（<a href="pmpp-c16-wavefront.html">第 16 章</a>的小表困境、<a href="pmpp-c18-deep-learning.html">第 18 章</a>的 decode GEMV 都是这个窗口塌缩的实例）。</div>
+
+<h3>4.3 数值验证：两端都塌，中间是平台</h3>
+
+<p>取 \(W=2^{20}=1048576\)、\(D=1\)、\(c=0.02\)、\(P=108\)（A100 SM 数，<a href="pmpp-t0-overview.html#hw">表 0-1</a>）、\(s=0.1\%\)、任务内部串行。窗口是 \([2,\;9709.04]\)。扫一遍 g：</p>
+
+<pre><code class="language-python">import math
+W, D, c, P, s, eps = 1048576, 1, 0.02, 108, 0.001, 0.01
+print("g_lo = c/eps =", c/eps, " g_hi = W/P =", round(W/P, 2))
+print("g        nT       f(%)      D_eff     T_lb      S_hi     S_lo")
+for g in [1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576]:
+    nT = math.ceil(W/g); Wp = W + nT*c
+    Deff = max(D, s*W, g)
+    Tlb = max(Wp/P, Deff); Tub = Wp/P + Deff
+    print(f"{g:&lt;8} {nT:&lt;8} {nT*c/Wp*100:&lt;9.6f} {Deff:&lt;9.2f} {Tlb:&lt;9.2f} {W/Tlb:&lt;8.3f} {W/Tub:.3f}")
+</code></pre>
+
+<pre><code class="language-plaintext">g_lo = c/eps = 2.0  g_hi = W/P = 9709.04
+g        nT       f(%)      D_eff     T_lb      S_hi     S_lo
+1        1048576  1.960784  1048.58   9903.22   105.882  95.745
+4        262144   0.497512  1048.58   9757.58   107.463  97.035
+16       65536    0.124844  1048.58   9721.17   107.865  97.363
+64       16384    0.031240  1048.58   9712.07   107.966  97.445
+256      4096     0.007812  1048.58   9709.80   107.992  97.466
+1024     1024     0.001953  1048.58   9709.23   107.998  97.471
+4096     256      0.000488  4096.00   9709.08   107.999  75.956
+16384    64       0.000122  16384.00  16384.00  64.000   40.186
+65536    16       0.000031  65536.00  65536.00  16.000   13.935
+262144   4        0.000008  262144.00 262144.00 4.000    3.857
+1048576  1        0.000002  1048576.00 1048576.00 1.000    0.991
+</code></pre>
+
+<div class="fig">
+<svg id="c21f3" viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="加速比上下界随粒度 g 变化的曲线，左端被开销压低、右端被关键路径压塌，中间是平台">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c21m3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">粒度窗口：W=2²⁰, D=1, c=0.02, P=108, s=0.1%（任务内部串行）</text>
+  <text x="90" y="352" font-size="11" fill="#5a6272">加速比 S（相对串行 W）</text>
+
+  <line x1="90" y1="310" x2="866" y2="310" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m3a)"/>
+  <line x1="90" y1="310" x2="90" y2="52" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m3a)"/>
+  <text x="82" y="64" font-size="11" fill="#5a6272" text-anchor="end">110</text>
+  <text x="82" y="86.7" font-size="11" fill="#5a6272" text-anchor="end">100</text>
+  <text x="82" y="200.4" font-size="11" fill="#5a6272" text-anchor="end">50</text>
+  <text x="82" y="314" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <line x1="90" y1="82.7" x2="850" y2="82.7" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="196.4" x2="850" y2="196.4" stroke="#e3e7ee" stroke-width="1"/>
+
+  <text x="90" y="330" font-size="10" fill="#5a6272" text-anchor="middle">1</text>
+  <text x="166" y="330" font-size="10" fill="#5a6272" text-anchor="middle">4</text>
+  <text x="242" y="330" font-size="10" fill="#5a6272" text-anchor="middle">16</text>
+  <text x="318" y="330" font-size="10" fill="#5a6272" text-anchor="middle">64</text>
+  <text x="394" y="330" font-size="10" fill="#5a6272" text-anchor="middle">256</text>
+  <text x="470" y="330" font-size="10" fill="#5a6272" text-anchor="middle">1024</text>
+  <text x="546" y="330" font-size="10" fill="#5a6272" text-anchor="middle">4096</text>
+  <text x="622" y="330" font-size="10" fill="#5a6272" text-anchor="middle">16384</text>
+  <text x="698" y="330" font-size="10" fill="#5a6272" text-anchor="middle">65536</text>
+  <text x="774" y="330" font-size="10" fill="#5a6272" text-anchor="middle">262144</text>
+  <text x="850" y="330" font-size="10" fill="#5a6272" text-anchor="middle">2²⁰</text>
+  <text x="850" y="352" font-size="11" fill="#5a6272" text-anchor="end">粒度 g（对数轴）</text>
+
+  <line x1="128" y1="60" x2="128" y2="310" stroke="#2f9e63" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="132" y="72" font-size="11" fill="#2f9e63">g_lo = c/ε = 2</text>
+  <line x1="593.3" y1="60" x2="593.3" y2="310" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="589.3" y="72" font-size="11" fill="#e8862a" text-anchor="end">g_hi = W/P ≈ 9709</text>
+
+  <polyline fill="none" stroke="#2456c4" stroke-width="2.4" points="90.0,69.4 166.0,65.8 242.0,64.9 318.0,64.6 394.0,64.6 470.0,64.6 546.0,64.5 622.0,164.5 698.0,273.6 774.0,300.9 850.0,307.7"/>
+  <polyline fill="none" stroke="#b3261e" stroke-width="2.4" stroke-dasharray="6 3" points="90.0,92.4 166.0,89.5 242.0,88.7 318.0,88.5 394.0,88.5 470.0,88.5 546.0,137.4 622.0,218.7 698.0,278.3 774.0,301.2 850.0,307.7"/>
+
+  <text x="300" y="52" font-size="11" fill="#2456c4">— S_hi = W/T_lb（乐观界）</text>
+  <text x="560" y="52" font-size="11" fill="#b3261e">-- S_lo = W/T_ub（保守界）</text>
+  <text x="230" y="140" font-size="11" fill="#5a6272">左墙：g 太小 ⇒ nT 爆炸</text>
+  <text x="230" y="158" font-size="11" fill="#5a6272">开销占比 f ≈ c/g 抬高</text>
+  <text x="640" y="140" font-size="11" fill="#5a6272">右墙：g 太大 ⇒ 任务不可分</text>
+  <text x="640" y="158" font-size="11" fill="#5a6272">D_eff = g 顶住关键路径</text>
+  <text x="394" y="240" font-size="11" font-weight="bold" fill="#1f7a49" text-anchor="middle">平台区 g ∈ [2, 9709]</text>
+  <text x="394" y="258" font-size="11" fill="#1f7a49" text-anchor="middle">S_lo 在 g=1024 处最高 = 97.471</text>
+  <text x="450" y="372" font-size="11" fill="#5a6272" text-anchor="middle">两条曲线在右端重合于 S=1：整个数组一个任务时，108 个 SM 只有 1 个在干活</text>
+</svg>
+</div>
+<p class="cap"><b>图 21-3</b>｜加速比上下界随粒度的变化（横轴对数）。绿虚线是左墙 \(g_{\text{lo}}=c/\varepsilon=2\)，橙虚线是右墙 \(g_{\text{hi}}=W/P\approx9709\)。<b>注意右墙的塌法比左墙陡得多</b>：g 从 1024 涨到 16384（16 倍），保守加速比从 97.47 掉到 40.19；而 g 从 256 降到 1（256 倍），只从 97.47 掉到 95.75。这说明<b>在 GPU 上「切太粗」比「切太细」危险得多</b>——与「越细越并行」的直觉正好相反。</p>
+
+<div class="trap">表里 \(g=4096\) 那一行是个陷阱：\(S_{\text{hi}}=107.999\) 几乎没变，但 \(S_{\text{lo}}\) 已经从 97.47 掉到 75.96。原因是 \(D_{\text{eff}}\) 刚从 1048.58（由 \(sW\) 决定）跳到 4096（由 \(g\) 决定），下界 \(T_{\text{lb}}\) 还没被顶住、上界 \(T_{\text{ub}}\) 已经被顶住了。<b>只看乐观界会完全错过右墙的到来。</b>这就是 §2 那个「必须报区间」的规矩在实际决策里的价值。</div>
+
+<h3>4.4 GPU 上粒度的物理台阶</h3>
+
+<p>模型里的 g 是连续量，真实 GPU 上它只能取几个离散台阶。把窗口公式落到硬件：</p>
+
+<table>
+<tr><th>台阶</th><th>g 的量级</th><th>硬件约束（<a href="pmpp-t0-overview.html#hw">表 0-1</a>）</th><th>对应本系列</th></tr>
+<tr><td>1 线程 1 元素</td><td>1</td><td>必然低于 \(g_{\text{lo}}\) 除非 \(c\) 极小；且 warp 内 32 线程必须同指令</td><td><a href="pmpp-c02-heterogeneous.html">2</a> vecadd（这里成立，因为 c≈0）</td></tr>
+<tr><td>1 warp 1 段</td><td>32 的倍数</td><td>warp = 32 线程，shuffle 归约 span = \(\log_2 32=5\)</td><td><a href="pmpp-c10-reduction.html">10</a> warp shuffle、<a href="pmpp-c15-sparse.html">15</a> SpMV vector</td></tr>
+<tr><td>1 block 1 tile</td><td>\(T^2\) 或 \(T^3\)</td><td>block ≤ 1024 线程；smem ≤ 164 KB(A100)/228 KB(H100)</td><td><a href="pmpp-c05-memory-locality.html">5</a> tiling、<a href="pmpp-c08-stencil.html">8</a> 3D halo</td></tr>
+<tr><td>1 block 多 tile（persistent）</td><td>grid-stride</td><td>block 数 = SM 数 × 每 SM 常驻块数，任务由原子队列分发</td><td><a href="pmpp-c11-scan.html">11</a> decoupled lookback、<a href="pmpp-c17-graph-traversal.html">17</a></td></tr>
+<tr><td>1 CTA cluster</td><td>跨 block 的 tile 组</td><td>Hopper sm_90：cluster ≤ 8 block（可移植上限），分布式共享内存</td><td><a href="pmpp-c23-advanced-matmul.html">23</a>、<a href="pmpp-c24-advanced-practices.html">24</a></td></tr>
+</table>
+
+<div class="infer">「persistent kernel + 原子队列」的开销 \(c\) 与「一次性启动大量 block」的 \(c\) <b>不是同一个数</b>：前者把 block 启动开销摊薄到整个 kernel 生命周期，但每个任务要付一次原子抢单的代价；后者反之。上表把它们并列只是为了展示粒度台阶，<b>不代表它们的 \(c\) 相同</b>。要比较必须分别标定。</div>
+
+<h4>4.4.1 怎么标定你自己 kernel 的 c</h4>
+
+<p>模型要用起来，\(c\) 必须来自测量而不是猜。一个可操作的口径（<b>需在真实 GPU 上执行，本机无 CUDA 工具链，未运行</b>）：</p>
+
+<ol>
+<li>固定总 work \(W\)，扫任务数 \(n_T\)（改 block 大小或 grid-stride 步长），用 <code>cudaEvent</code> 或 Nsight Compute 测 kernel 时间 \(t(n_T)\)。</li>
+<li>在 \(n_T\) 足够小、尚未触及右墙（\(g\le W/P\)）的区间里，\(t\) 对 \(n_T\) 近似线性：\(t \approx W/P_{\text{eff}} + n_T\cdot c_t\)。对 \(n_T\) 做线性回归，<b>斜率就是每任务的时间开销 \(c_t\)</b>。</li>
+<li>把 \(c_t\) 折算成 work 单位：\(c = c_t \times\)（单任务的有效吞吐）。或者干脆全程用时间单位，把 \(W\) 也换成串行时间——模型形式不变。</li>
+<li>截距 \(W/P_{\text{eff}}\) 里的 \(P_{\text{eff}}\) 是<b>实测有效并行槽数</b>，通常远小于 SM 数 × 理论常驻块数（因为访存带宽、原子冲突、尾波效应）。这一步顺便告诉你 §5 的负载不均有多严重。</li>
+</ol>
+
+<h2 id="balance">5. 负载均衡：静态切分的代价与动态切分的收益</h2>
+
+<p>第三个决策「谁来切」只有在负载不均时才值得花钱。先把不均的代价算出来。</p>
+
+<h3>5.1 静态均分：时间由最重的那份决定</h3>
+
+<p>设 P 个工人，静态切分后第 i 个工人拿到 \(w_i\) 的工作量，\(\sum w_i = W\)。没有动态调度时：</p>
+
+<div class="formula">
+\[ T_P^{\text{static}} = \max_i w_i \;\ge\; \frac{W}{P},\qquad \text{不均衡因子 } \beta = \frac{\max_i w_i}{W/P} \ge 1 \]
+</div>
+
+<p>加速比被 \(\beta\) 直接除掉：\(S = \dfrac{W}{\max_i w_i} = \dfrac{P}{\beta}\)。<b>占用率 100% 也救不了 \(\beta=4\)</b>——这是<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>占用率论证的边界：占用率管的是「有没有足够的 warp 掩盖延迟」，不管「warp 之间活儿是否一样多」。</p>
+
+<pre><code class="language-python">P = 108
+cases = {
+    "等长行（理想）":      [1024] * 108,
+    "一个 4 倍重尾块":     [1024] * 107 + [4096],
+    "幂律：1 个占一半":    [55296] + [512] * 107,
+}
+for name, w in cases.items():
+    W = sum(w); mx = max(w); beta = mx / (W / P)
+    print(f"{name:22s} W={W:7d} max={mx:6d} beta={beta:6.3f} S_static={W/mx:7.3f} S_ideal={P}")
+</code></pre>
+
+<pre><code class="language-plaintext">等长行（理想）                W= 110592 max=  1024 beta= 1.000 S_static=108.000 S_ideal=108
+一个 4 倍重尾块              W= 113664 max=  4096 beta= 3.892 S_static= 27.750 S_ideal=108
+幂律：1 个占一半              W= 110080 max= 55296 beta=54.251 S_static=  1.991 S_ideal=108
+</code></pre>
+
+<p>第三行是<a href="pmpp-c15-sparse.html">第 15 章</a>稀疏矩阵与<a href="pmpp-c17-graph-traversal.html">第 17 章</a>幂律图的真实形态：<b>一个超级节点就能把 108 路并行打回 2 路</b>。此时任何 kernel 内部优化（合并访存、bank conflict、寄存器）都是二阶小量。</p>
+
+<h3>5.2 动态切分：付原子开销，买回 β</h3>
+
+<p>动态调度把「静态 max」换成「贪心Makespan」。经典结果：把任务按任意顺序贪心分给最早空闲的工人，</p>
+
+<div class="formula">
+\[ T_P^{\text{greedy}} \;\le\; \frac{W}{P} + \max_i g_i \]
+</div>
+
+<p>其中 \(g_i\) 是单个任务的粒度。<b>这正是 Brent 上界的形式</b>——所以 §2 的模型天然就是动态调度的模型。代价是每任务一次原子抢单，折算进 \(c\)。</p>
+
+<table>
+<tr><th>手段</th><th>怎么切</th><th>每任务开销</th><th>能治什么</th><th>治不了什么</th><th>章</th></tr>
+<tr><td>静态均分</td><td>host 侧按索引均分</td><td>≈0</td><td>等长任务</td><td>任何不均</td><td><a href="pmpp-c02-heterogeneous.html">2</a> <a href="pmpp-c03-grids-data.html">3</a></td></tr>
+<tr><td>静态按权重</td><td>host 侧按 nnz / 度数前缀和切</td><td>一次 scan（\(O(\log)\)）</td><td>权重已知且稳定的不均</td><td>运行期才知道的权重</td><td><a href="pmpp-c15-sparse.html">15</a></td></tr>
+<tr><td>原子工作队列</td><td>设备侧 <code>atomicAdd(&amp;head,1)</code> 抢单</td><td>一次全局原子</td><td>任务数 ≫ P 的任意不均</td><td>单个任务本身就超重（\(\max g_i\) 顶住）</td><td><a href="pmpp-c09-histogram.html">9</a> <a href="pmpp-c17-graph-traversal.html">17</a></td></tr>
+<tr><td>任务再细分</td><td>把重任务拆成子任务（行分段、边分桶）</td><td>细分本身的开销</td><td>\(\max g_i\) 过大</td><td>依赖不允许拆</td><td><a href="pmpp-c12-merge.html">12</a> co-rank、<a href="pmpp-c15-sparse.html">15</a></td></tr>
+<tr><td>decoupled lookback</td><td>块间用状态字传递前缀，无需全局 barrier</td><td>一次 volatile 读写 + 自旋</td><td>scan 的全局同步</td><td>—</td><td><a href="pmpp-c11-scan.html">11</a></td></tr>
+<tr><td>work stealing</td><td>空闲工人从别人的双端队列尾部偷</td><td>一次 CAS + 缓存一致性流量</td><td>任务数少且权重未知</td><td>GPU 上实现复杂，工业界少用</td><td>—</td></tr>
+</table>
+
+<div class="keypoint"><b>动态调度的收益上限是 \(\beta\)，代价下限是 \(n_T\cdot c\)。</b>值不值得做，判据就是 \(\beta\) 带来的损失是否大于 \(n_T c/W\)。用 §4 的语言说：<b>先把粒度调进窗口，再考虑要不要动态调度</b>。粒度对了（\(g\le W/P\)），贪心界里的 \(\max g_i\) 项自动被 \(W/P\) 压住，\(\beta\) 就接近 1 了——很多时候根本不需要原子队列。</div>
+
+<h2 id="amdahl">6. Amdahl 再访：它是 span 界的一个松弛</h2>
+
+<p><a href="pmpp-c01-introduction.html#amdahl">第 1 章 §4</a> 给了 Amdahl 定律 \(S=\dfrac{1}{s+(1-s)/P}\)，上限 \(1/s\)。现在有了 span 模型，可以看出两者的关系。</p>
+
+<p>串行份额 \(s\) 意味着有一条长度至少 \(sW\) 的依赖链，所以 \(D\ge sW\)，于是：</p>
+
+<div class="formula">
+\[ \pi = \frac{W}{D} \;\le\; \frac{W}{sW} = \frac{1}{s} \]
+</div>
+
+<div class="keypoint"><b>span 天花板 \(\pi\) 永远不高于 Amdahl 天花板 \(1/s\)。</b>Amdahl 只用了「串行部分」这一条依赖信息，把其余部分假设为完全并行（\(D=sW\)）；真实的 \(D\) 通常更大（归约的 \(\log N\)、scan 的 \(2\log N\)、波前的 \(2N-1\)），所以 <b>Amdahl 是一个松弛的、偏乐观的上界</b>。第 1 章用它判「值不值得上 GPU」是对的（它给的是最好情况）；但用它估「能到多少加速比」会系统性偏高。</div>
+
+<p>复算第 1 章表 1-1，并补上 span 视角的对照（取 \(W=1048576\)，串行链长 \(sW\)，其余为树形归约 \(D=\log_2 W=20\)）：</p>
+
+<pre><code class="language-python">W = 1048576
+print("s      S(P=8)   S(P=64)  S(P=1024)  E@1024    1/s     D_eff    pi=W/D")
+for s in [0.01, 0.05, 0.10, 0.25, 0.50]:
+    S = [1 / (s + (1 - s) / P) for P in [8, 64, 1024]]
+    Deff = max(s * W, 20)
+    print(f"{s*100:4.0f}%  {S[0]:7.4f}  {S[1]:7.4f}  {S[2]:8.4f}  {S[2]/1024*100:7.4f}%  {1/s:6.1f}  {Deff:9.1f}  {W/Deff:8.2f}")
+</code></pre>
+
+<pre><code class="language-plaintext">s      S(P=8)   S(P=64)  S(P=1024)  E@1024    1/s     D_eff    pi=W/D
+   1%   7.4766  39.2638   91.1843   8.9047%   100.0    10485.8    100.00
+   5%   5.9259  15.4217   19.6357   1.9175%    20.0    52428.8     20.00
+  10%   4.7059   8.7671    9.9129   0.9681%    10.0   104857.6     10.00
+  25%   2.9091   3.8209    3.9883   0.3895%     4.0   262144.0      4.00
+  50%   1.7778   1.9692    1.9980   0.1951%     2.0   524288.0      2.00
+</code></pre>
+
+<p>前四列与<a href="pmpp-c01-introduction.html#amdahl">第 1 章表 1-1</a> 完全一致（7.48 / 39.3 / 91.2 / 8.9% 等）。最后一列显示：当 \(sW \ge 20\) 时 \(D_{\text{eff}}=sW\)，于是 \(\pi\) 恰好等于 \(1/s\)——<b>在这个特意构造的例子里两个天花板重合</b>，因为除了串行链我们没引入别的依赖。真实 kernel 的 \(D\) 更大，\(\pi\) 会更低。</p>
+
+<h3>6.1 Gustafson：换一个问题规模，而不是换一台机器</h3>
+
+<p>Amdahl 固定问题规模问「加机器能快多少」，Gustafson 固定时间问「加机器能多做多少活」：</p>
+
+<div class="formula">
+\[ S_{\text{Gustafson}} = P - s(P-1) \]
+</div>
+
+<p>它没有天花板（随 P 线性增长），因为串行部分的<b>绝对量</b>不变而并行部分随规模长大。这解释了为什么 §4.2 的窗口 \(W\ge cP/\varepsilon\) 在实践中几乎总能满足：<b>真实负载的 W 是跟着机器一起长的</b>。第 18 章的 LLM 训练就是典型—— batch size 与序列长度随卡数一起放大，串行份额被摊薄。</p>
+
+<div class="infer">「真实负载的 W 跟着机器一起长」是一个经验观察，不是定律。推理服务的 decode 阶段就是反例：batch 受延迟 SLA 约束不能无限放大，\(W\) 被钉住，于是 \(P\) 增大时窗口右端 \(W/P\) 收缩——这正是<a href="pmpp-c18-deep-learning.html">第 18 章</a> decode GEMV 是 memory bound 且多卡收益差的结构性原因。</div>
+
+<h2 id="algorithm">7. 算法层 vs 实现层：scan 的交叉点 P≈461</h2>
+
+<p>前面六节都在讲「同一个算法怎么切」。本节讲一件更值钱的事：<b>换算法</b>。而且结论反直觉——哪个算法更好，取决于机器有多少并行槽。</p>
+
+<h3>7.1 两种 scan 的 work–span 账</h3>
+
+<p>沿用<a href="pmpp-c11-scan.html">第 11 章</a>与<a href="pmpp-c25-conclusion.html">第 25 章</a>已冻结的口径（\(N=1024\)，带守卫的实际加法计数）：</p>
+
+<table>
+<tr><th>算法</th><th>总 work \(T_1\)</th><th>步数 = span \(T_\infty\)</th><th>平均并行度 \(\pi=T_1/T_\infty\)</th></tr>
+<tr><td>Hillis-Steele</td><td>\(N\log_2 N-(N-1)=9217\)</td><td>\(\log_2 N=10\)</td><td>921.7</td></tr>
+<tr><td>Blelloch</td><td>\(2(N-1)=2046\)</td><td>\(2\log_2 N=20\)（上扫 10 + 下扫 10）</td><td>102.3</td></tr>
+</table>
+
+<p>work 差 <b>4.50 倍</b>（9217/2046），span 差 <b>2 倍</b>（20/10，Blelloch 更长）。谁更快？用 \(T_P=\max(T_1/P,\;T_\infty)\)（下界口径，忽略调度开销）：</p>
+
+<pre><code class="language-python">WA, DA = 9217, 10      # Hillis-Steele
+WB, DB = 2046, 20      # Blelloch
+print("work ratio =", round(WA/WB, 4), "  pi_A =", WA/DA, "  pi_B =", WB/DB)
+print("P      T_A       T_B       winner  ratio")
+for P in [8, 32, 108, 132, 256, 460, 461, 512, 1024, 2048]:
+    a, b = max(WA/P, DA), max(WB/P, DB)
+    print(f"{P:<6} {a:<9.4f} {b:<9.4f} {'B' if b &lt; a else 'A':&lt;7} {max(a,b)/min(a,b):.4f}")
+print("crossover P = WA/DB =", WA/DB)
+</code></pre>
+
+<pre><code class="language-plaintext">work ratio = 4.5049   pi_A = 921.7   pi_B = 102.3
+P      T_A       T_B       winner  ratio
+8      1152.1250 255.7500  B       4.5049
+32     288.0312  63.9375   B       4.5049
+108    85.3426   20.0000   B       4.2671
+132    69.8258   20.0000   B       3.4913
+256    36.0039   20.0000   B       1.8002
+460    20.0370   20.0000   B       1.0018
+461    19.9935   20.0000   A       1.0003
+512    18.0020   20.0000   A       1.1110
+1024   10.0000   20.0000   A       2.0000
+2048   10.0000   20.0000   A       2.0000
+crossover P = WA/DB = 460.85
+</code></pre>
+
+<div class="keypoint"><b>交叉点 \(P^* = T_1^{\text{HS}} / T_\infty^{\text{Blelloch}} = 9217/20 = 460.85\)。</b>P ≤ 460 时 Blelloch 更快（最多快 4.50 倍）；P ≥ 461 时 Hillis-Steele 更快（最多快 2 倍）。<b>A100 的 108 个 SM、H100 的 132 个 SM 都远在交叉点左侧</b>——所以第 11 章推荐 Blelloch 是对的。但如果把「P」理解为「SM 数 × 每 SM 常驻 warp 数」（A100 是 108×64 = 6912），那就落到右侧了。<b>P 到底取哪个口径，取决于你的 scan 是 block 内还是 device 级</b>——这正是下面那个陷阱。</div>
+
+<div class="trap">上表的 P 是<b>抽象执行槽数</b>，不是 SM 数，也不是线程数。把它代入具体硬件时必须先说清口径：block 内 scan（1024 元素、1 个 block）的 P 是 block 内的线程数 1024，此时 HS 更快；device 级 scan（\(N=2^{20}\)、跨 block）的 P 受限于 block 数与 lookback 的串行依赖，有效 P 远小于线程总数，此时 Blelloch 系的 work-efficient 结构更划算。<b>第 11 章的结论「Blelloch 省 work、HS 省 step」是算法层的陈述，落到哪一层要看该层的有效 P。</b>不要把 460.85 这个数直接当成「SM 数阈值」用。</div>
+
+<h3>7.2 算法层收益 vs 实现层收益的量级差</h3>
+
+<p>把两类优化放在同一把尺子上：</p>
+
+<table>
+<tr><th>优化层</th><th>典型手段</th><th>本系列实测/复算的量级</th><th>章</th></tr>
+<tr><td><b>算法层</b></td><td>换 work-efficient 结构</td><td>scan work 9217 → 2046，<b>4.50 倍</b></td><td><a href="pmpp-c11-scan.html">11</a></td></tr>
+<tr><td><b>算法层</b></td><td>避免物化中间矩阵</td><td>attention 访存 AI 124.12 → 4096，<b>33 倍</b></td><td><a href="pmpp-t0-overview.html#roofline">0 §7.2</a>、<a href="pmpp-c18-deep-learning.html">18</a></td></tr>
+<tr><td><b>算法层</b></td><td>halo 复用（2.5D / temporal blocking）</td><td>3D stencil 访存降一个量级</td><td><a href="pmpp-c08-stencil.html">8</a></td></tr>
+<tr><td>实现层</td><td>tiling 提高复用</td><td>GEMM 访存 \(2N^3 \to 2N^3/T\)，T=32 时 <b>32 倍</b></td><td><a href="pmpp-c05-memory-locality.html">5</a></td></tr>
+<tr><td>实现层</td><td>合并访存</td><td>stride 32 时 sector 利用率 1/32 → <b>32 倍</b>（最坏情形）</td><td><a href="pmpp-c06-performance.html">6</a></td></tr>
+<tr><td>实现层</td><td>消除 warp 分歧</td><td>归约取模 → 前缀，活跃线程占比翻倍量级</td><td><a href="pmpp-c10-reduction.html">10</a></td></tr>
+<tr><td>实现层</td><td>提高占用率</td><td>通常 &lt; 2 倍，且常常被带宽卡住而无效</td><td><a href="pmpp-c04-arch-scheduling.html">4</a></td></tr>
+</table>
+
+<div class="infer">上表的「倍数」全部来自本系列的<b>教学复算</b>（访存量比、work 计数比、AI 比），<b>不是端到端实测加速比</b>。访存降 32 倍不等于时间快 32 倍——如果原来是 compute bound，访存优化根本不体现在时间上（<a href="pmpp-t0-overview.html#roofline">第 0 篇 roofline</a>）。这张表的用途是<b>排序优先级</b>：先看算法层有没有量级可捞，再轮到实现层。</div>
+
+<div class="keypoint"><b>排查顺序应当是：① 依赖结构（span 能不能压）→ ② 算法 work（能不能少算）→ ③ 访存量（能不能少搬）→ ④ 粒度与负载均衡（§4/§5）→ ⑤ 占用率与指令级（第 4/6 章）。</b>大多数人的顺序是反的，从 ⑤ 开始，于是花掉 80% 的精力去捞 5% 的收益。第 24 章的排查表就是这个顺序的可执行版本。</div>
+
+<h2 id="kernel">8. 真实 kernel：行和的三种切法</h2>
+
+<p>把 §1.1 的三种切法写成代码。<b>以下均为教学简化示意</b>：本机无 CUDA 工具链（<code>nvcc</code> 不存在），未编译未运行；省略了错误检查、非 2 的幂段长的一般化、以及数值稳定性处理。生产实现请用 CUB <code>DeviceSegmentedReduce</code> 或 Thrust。</p>
+
+<h3>8.1 切法 A：线程 per 元素 + atomicAdd（反面教材）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：每个线程读一个元素，原子加到所属行的计数器。
+// 问题：同一行的 C 个线程争同一个地址 → 同地址原子被串行化（第 9 章）。
+// g = 1，nT = R*C。除非 C 极小，否则这是三种切法里最差的一种。
+__global__ void rowsum_atomic(const float* __restrict__ A,
+                              float* __restrict__ out,
+                              int R, int C) {
+    long long idx = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    long long total = (long long)R * C;
+    if (idx &gt;= total) return;
+    int row = (int)(idx / C);          // 整数除法：每元素一次，本身就是开销
+    atomicAdd(&amp;out[row], A[idx]);      // 同地址冲突点
+}
+
+// 启动（示意）：
+// int total = R * C;
+// rowsum_atomic&lt;&lt;&lt;(total + 255) / 256, 256&gt;&gt;&gt;(d_A, d_out, R, C);
+</code></pre>
+
+<p>两处代价叠加：<code>idx / C</code> 的整数除法（C 不是编译期常量时无法转成移位），以及同地址原子。用 §4 的语言说：\(g=1\) 远低于 \(g_{\text{lo}}=c/\varepsilon\)，而这里的 \(c\) 还额外包含了原子串行化——<b>左墙比模型预测的更高</b>。</p>
+
+<h3>8.2 切法 B：warp per 行 + shuffle（段长适中时的默认）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：一个 warp 负责一行。g = C，nT = R。
+// 任务内部是树形归约：span = ceil(log2 C)，而不是 C。
+// 适用：C 在 32 ~ 数千之间，R 足够大（R &gt;&gt; SM 数）。
+__global__ void rowsum_warp(const float* __restrict__ A,
+                            float* __restrict__ out,
+                            int R, int C) {
+    int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) &gt;&gt; 5;  // /32
+    int lane    = threadIdx.x &amp; 31;
+    if (warp_id &gt;= R) return;
+
+    const float* row = A + (long long)warp_id * C;
+
+    // 阶段 1：每个 lane 串行累加自己那一份（stride 32 → 合并访存，第 6 章）
+    float acc = 0.f;
+    for (int j = lane; j &lt; C; j += 32) acc += row[j];
+
+    // 阶段 2：warp 内树形归约，5 步，无共享内存、无 __syncthreads
+    #pragma unroll
+    for (int off = 16; off &gt; 0; off &gt;&gt;= 1)
+        acc += __shfl_down_sync(0xffffffffu, acc, off);
+
+    if (lane == 0) out[warp_id] = acc;
+}
+
+// 启动（示意）：每 block 8 个 warp = 256 线程
+// int warps_per_block = 8;
+// int grid = (R + warps_per_block - 1) / warps_per_block;
+// rowsum_warp&lt;&lt;&lt;grid, warps_per_block * 32&gt;&gt;&gt;(d_A, d_out, R, C);
+</code></pre>
+
+<p>用模型核对：\(g=C\)、任务内部树形 ⇒ \(d_{\text{task}}=\lceil\log_2 C\rceil\)。阶段 1 的串行部分是 \(C/32\)，所以更精确的 \(d_{\text{task}} = C/32 + 5\)；代码里把它近似成 \(\lceil\log_2 C\rceil\) 只在 \(C\le 32\) 时严格成立。<b>这是模型与代码之间必须说清的一处近似</b>，下面用数字标出误差：</p>
+
+<pre><code class="language-python">import math
+print("C      log2(C)   C/32+5   低估倍数")
+for C in [32, 128, 1024, 8192]:
+    a = math.ceil(math.log2(C)); b = C / 32 + 5
+    print(f"{C:&lt;6} {a:&lt;9} {b:&lt;8.1f} {b/a:.2f}x")
+</code></pre>
+
+<pre><code class="language-plaintext">C      log2(C)   C/32+5   低估倍数
+32     5         6.0      1.20x
+128    7         9.0      1.29x
+1024   10        37.0     3.70x
+8192   13        261.0    20.08x
+</code></pre>
+
+<div class="infer">上表说明：把 warp-per-row 的任务内部结构标成「树形」会在 \(C=8192\) 时把 \(d_{\text{task}}\) 低估 20 倍。<b>正确做法是选「串行」并令 \(g=C/32\)（每 lane 的串行工作量），再把 5 步 shuffle 加到 \(D\) 上</b>。demo 的三档内部结构是教学简化，真实 kernel 常常是「串行 + 树形」的混合，需要手工拆成两段代入。这一条不影响 §4 窗口公式的形式，只影响 \(d_{\text{task}}\) 的取法。</div>
+
+<h3>8.3 切法 C：block per 行 + 共享内存树（段长很大时）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：一个 block 负责一行，blockDim.x = 256。
+// g = C，nT = R。任务内部：每线程串行 C/256，再走 8 步共享内存树。
+// 适用：C 很大（≥ 数千）且 R 不太小；R &lt; SM 数时会大量闲置（§1.1）。
+template &lt;int BLOCK&gt;
+__global__ void rowsum_block(const float* __restrict__ A,
+                             float* __restrict__ out,
+                             int R, int C) {
+    __shared__ float sm[BLOCK];
+    int row = blockIdx.x;
+    if (row &gt;= R) return;
+    int tid = threadIdx.x;
+    const float* rowp = A + (long long)row * C;
+
+    float acc = 0.f;
+    for (int j = tid; j &lt; C; j += BLOCK) acc += rowp[j];
+    sm[tid] = acc;
+    __syncthreads();
+
+    // 前缀式树形归约：活跃线程始终是前 half，无 warp 分歧（第 10 章）
+    #pragma unroll
+    for (int s = BLOCK / 2; s &gt; 0; s &gt;&gt;= 1) {
+        if (tid &lt; s) sm[tid] += sm[tid + s];
+        __syncthreads();
+    }
+    if (tid == 0) out[row] = sm[0];
+}
+
+// 启动（示意）：
+// rowsum_block&lt;256&gt;&lt;&lt;&lt;R, 256&gt;&gt;&gt;(d_A, d_out, R, C);
+</code></pre>
+
+<p>注意归约循环用的是 <code>if (tid &lt; s)</code>（前缀式）而不是 <code>if (tid % (2*s) == 0)</code>（取模式）——这正是<a href="pmpp-c10-reduction.html">第 10 章</a>的核心结论：两者 work 相同，但取模式让活跃线程散落在每个 warp 里，分歧代价高得多。<b>本章的「切法」决策与第 10 章的「谁来加」决策是正交的，可以分别优化。</b></p>
+
+<h3>8.4 Triton 版：把切法交给编译器</h3>
+
+<pre><code class="language-python"># 教学简化示意：Triton 行和。一个 program 处理一行（= 切法 C 的思路），
+# 段内用 tl.sum 做树形归约，BLOCK_C 是编译期常量，编译器负责展开与寄存器分配。
+# 本机无 triton，未安装未运行；这段是代码示意，不是验证脚本。
+import triton
+import triton.language as tl
+
+@triton.jit
+def rowsum_kernel(A, Out, C, stride_row, BLOCK_C: tl.constexpr):
+    row = tl.program_id(0)
+    offs = tl.arange(0, BLOCK_C)
+    acc = tl.zeros((BLOCK_C,), dtype=tl.float32)
+    # 段内分块累加：每轮 BLOCK_C 个元素，串行 C/BLOCK_C 轮
+    for start in range(0, C, BLOCK_C):
+        idx = start + offs
+        mask = idx &lt; C
+        acc += tl.load(A + row * stride_row + idx, mask=mask, other=0.0)
+    tl.store(Out + row, tl.sum(acc, axis=0))
+
+# 启动（示意）：grid = (R,)，BLOCK_C 取 1024
+# rowsum_kernel[(R,)](A, Out, C, A.stride(0), BLOCK_C=1024)
+</code></pre>
+
+<p>Triton 把「切多细」的一部分决策<b>从程序员手里拿走了</b>：<code>BLOCK_C</code> 仍是人给的粒度，但 warp 划分、寄存器分配、共享内存树都由编译器决定。代价是你对 \(d_{\text{task}}\) 的控制力变弱——<b>模型里的「任务内部结构」这一档在 Triton 下更难标定</b>，只能靠 profiling 反推。</p>
+
+<h3>8.5 三种切法的决策表</h3>
+
+<table>
+<tr><th>情形</th><th>推荐切法</th><th>理由（模型语言）</th></tr>
+<tr><td>\(R \gg P_{\text{SM}}\)，\(C\le 32\)</td><td>B warp per 行，甚至多行 per warp</td><td>\(n_T=R\) 足够多波；\(d_{\text{task}}=5\) 极小；窗口宽</td></tr>
+<tr><td>\(R \gg P_{\text{SM}}\)，\(32 &lt; C \le\) 数千</td><td>B warp per 行</td><td>无 <code>__syncthreads</code>，\(c\) 最小；shuffle 不占 smem</td></tr>
+<tr><td>\(R \gg P_{\text{SM}}\)，\(C\) 很大</td><td>C block per 行</td><td>每 lane 串行 \(C/32\) 太长，需要更多线程分摊</td></tr>
+<tr><td>\(R &lt; P_{\text{SM}}\)（少而长的行）</td><td><b>行内再切</b>：split-row + 二级归约</td><td>\(n_T=R\) 不够一波 ⇒ 必须把 \(g\) 降到 \(W/P\) 以下，即 §4 右墙</td></tr>
+<tr><td>行长度不齐（幂律）</td><td>静态按长度前缀和切 / 原子队列</td><td>\(\beta\) 大 ⇒ §5.2；先细分重行再动态分发</td></tr>
+<tr><td>任何情形</td><td><b>不要 A</b></td><td>\(g=1\) 撞左墙 + 同地址原子，两笔开销叠加</td></tr>
+</table>
+
+<div class="keypoint"><b>「少而长的行」这一行是本章最实用的结论。</b>\(R=128,\;C=8192,\;P=108\)：\(g_{\text{hi}}=W/P=1048576/108\approx9709\)，而切法 B/C 的 \(g=C=8192 &lt; 9709\)——看起来在窗口内。但 \(n_T=R=128\) 只比 \(P=108\) 多 20 个，<b>第二波几乎没有</b>，尾波效应吃掉收益。此时应当把每行切成 2–4 段（\(g=2048\sim4096\)，\(n_T=256\sim512\)），再做一次 128 行的二级归约。<b>这就是 split-K 的思想在 segmented reduction 上的同构</b>（<a href="pmpp-c12-merge.html">第 12 章</a> co-rank、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a> split-K）。</div>
+
+<h2 id="demo">9. 交互 demo：分解策略盈亏计算器</h2>
+
+<p>本章 demo 沿用<a href="pmpp-t0-overview.html#forms">第 0 篇 §6</a> 的「计算器 → 输出卡片」原型，模型就是 §2.2 的六条式子。<b>所有数字都是教学模型的输出，不是实测</b>；\(c\) 是折算参数（§2.2 的推断框），\(\varepsilon\) 固定为 1%。横轴固定 0–512 个执行槽，P 输入范围 1–512。</p>
+
+<div class="calc">
+  <div class="presetbar" id="c21dm-presets">
+    <button type="button" id="c21p-vecadd" data-p="p1">vecadd 数据并行 g=256</button>
+    <button type="button" id="c21p-reduce" data-p="p2">归约 1024（窗口为空）</button>
+    <button type="button" id="c21p-chain" data-p="p3">串行链 span=W</button>
+    <button type="button" id="c21p-fine" data-p="p4">粒度太细 g=1</button>
+    <button type="button" id="c21p-coarse" data-p="p5">粒度太粗 g=W</button>
+    <button type="button" id="c21p-hopper" data-p="p6">H100 tile g=4096 树形</button>
+  </div>
+  <fieldset>
+    <legend>work–span 与粒度参数（单位：抽象 work 单位）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c21s-w">W（总 work T₁）</label><input id="c21s-w" type="number" value="1024" step="1" min="1"></span>
+      <span class="field"><label for="c21s-d">D（算法 span T∞）</label><input id="c21s-d" type="number" value="10" step="1" min="0"></span>
+      <span class="field"><label for="c21s-g">g（任务粒度）</label><input id="c21s-g" type="number" value="32" step="1" min="1"></span>
+      <span class="field"><label for="c21s-c">c（每任务开销）</label><input id="c21s-c" type="number" value="0.5" step="any" min="0"></span>
+      <span class="field"><label for="c21s-p">P（执行槽数）</label><input id="c21s-p" type="number" value="108" step="1" min="1" max="512"></span>
+      <span class="field"><label for="c21s-s">s（串行份额 %）</label><input id="c21s-s" type="number" value="0" step="any" min="0" max="100"></span>
+      <span class="field"><label for="c21s-inner">任务内部结构</label>
+        <select id="c21s-inner">
+          <option value="serial">串行（d_task = g）</option>
+          <option value="tree" selected>树形（d_task = ⌈log₂g⌉）</option>
+          <option value="flat">完全并行（d_task = 1）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c21dm-out"></div>
+  <p class="dnote" id="c21dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c21dm-svg" viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="加速比上下界随执行槽数 P 变化的曲线，标出拐点、span 天花板与当前 P">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c21m4a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">加速比随 P 的变化：乐观界折线在拐点后平掉，保守界平滑趋近</text>
+  <text x="90" y="352" font-size="11" fill="#5a6272">加速比 S（相对串行 W）</text>
+
+  <line x1="90" y1="310" x2="866" y2="310" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m4a)"/>
+  <line x1="90" y1="310" x2="90" y2="52" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c21m4a)"/>
+  <text id="c21dm-ytop" x="82" y="64" font-size="11" fill="#5a6272" text-anchor="end">117.76</text>
+  <text x="82" y="314" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <text id="c21dm-ymid" x="82" y="189" font-size="11" fill="#5a6272" text-anchor="end">58.88</text>
+  <line id="c21dm-gridmid" x1="90" y1="185" x2="850" y2="185" stroke="#e3e7ee" stroke-width="1"/>
+
+  <text x="90" y="330" font-size="10" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="185" y="330" font-size="10" fill="#5a6272" text-anchor="middle">64</text>
+  <text x="280" y="330" font-size="10" fill="#5a6272" text-anchor="middle">128</text>
+  <text x="375" y="330" font-size="10" fill="#5a6272" text-anchor="middle">192</text>
+  <text x="470" y="330" font-size="10" fill="#5a6272" text-anchor="middle">256</text>
+  <text x="565" y="330" font-size="10" fill="#5a6272" text-anchor="middle">320</text>
+  <text x="660" y="330" font-size="10" fill="#5a6272" text-anchor="middle">384</text>
+  <text x="755" y="330" font-size="10" fill="#5a6272" text-anchor="middle">448</text>
+  <text x="850" y="330" font-size="10" fill="#5a6272" text-anchor="middle">512</text>
+  <text x="850" y="352" font-size="11" fill="#5a6272" text-anchor="end">执行槽数 P</text>
+
+  <line id="c21dm-pi" x1="90" y1="92.6" x2="850" y2="92.6" stroke="#2f9e63" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text id="c21dm-pitxt" x="846" y="88.6" font-size="11" fill="#2f9e63" text-anchor="end" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">span 天花板 π = 102.40</text>
+  <line id="c21dm-amd" x1="90" y1="92.6" x2="850" y2="92.6" stroke="#e8862a" stroke-width="1.3" stroke-dasharray="2 3" visibility="hidden"/>
+  <text id="c21dm-amdtxt" x="94" y="88.6" font-size="11" fill="#e8862a" visibility="hidden" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">Amdahl 1/s</text>
+  <line id="c21dm-knee" x1="244.4" y1="60" x2="244.4" y2="310" stroke="#5a6272" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text id="c21dm-kneetxt" x="244.4" y="52" font-size="11" fill="#5a6272" text-anchor="middle">拐点 P = W′/D_eff = 104</text>
+
+  <polyline id="c21dm-hi" fill="none" stroke="#2456c4" stroke-width="2.4" points="91.5,307.9 101.9,293.3 113.8,276.6 137.5,243.1 185.0,176.2 244.4,92.6 280.0,92.6 375.0,92.6 470.0,92.6 660.0,92.6 850.0,92.6"/>
+  <polyline id="c21dm-lo" fill="none" stroke="#b3261e" stroke-width="2.4" stroke-dasharray="6 3" points="91.5,307.9 101.9,294.5 113.8,281.0 137.5,258.8 185.0,227.2 244.4,201.3 280.0,190.1 375.0,169.0 470.0,155.4 660.0,138.9 850.0,129.3"/>
+  <circle id="c21dm-dot" cx="250.3" cy="199.3" r="7" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="c21dm-dottxt" x="262.3" y="187.3" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">P=108：S ∈ [52.17, 102.40]</text>
+
+  <text x="300" y="72" font-size="11" fill="#2456c4">— S_hi = W/T_lb</text>
+  <text x="560" y="72" font-size="11" fill="#b3261e">-- S_lo = W/T_ub</text>
+  <text x="450" y="372" font-size="11" fill="#5a6272" text-anchor="middle">默认 = 「归约 1024」预置：拐点 P=104，当前 P=108 刚过拐点 ⇒ 加机器几乎无用（§2 的 π 判据）</text>
+</svg>
+</div>
+<p class="cap"><b>图 21-4</b>｜动态加速比曲线。蓝实线是乐观界 \(W/\max(W'/P,D_{\text{eff}})\)——在拐点 \(P=W'/D_{\text{eff}}\) 之前是过原点的直线，之后<b>水平</b>（被 span 顶住）；红虚线是保守界 \(W/(W'/P+D_{\text{eff}})\)，平滑趋近同一个天花板但永远低于它。绿虚线是 span 天花板 \(\pi\)，橙点线是 Amdahl 天花板 \(1/s\)（超出画布或 \(s=0\) 时隐藏）。纵轴上界随参数自动缩放。</p>
+
+<h3>9.1 六个预置的账，逐个核对</h3>
+
+<table>
+<tr><th>预置</th><th>W</th><th>D</th><th>g</th><th>c</th><th>P</th><th>s</th><th>内部</th><th>nT</th><th>f</th><th>π</th><th>S 区间</th><th>粒度窗口</th></tr>
+<tr><td>vecadd 数据并行</td><td>2²⁰</td><td>1</td><td>256</td><td>0.02</td><td>108</td><td>0.1%</td><td>串行</td><td>4096</td><td>0.0078%</td><td>1000</td><td>[97.47, 108.00]</td><td>[2, 9709] ✓</td></tr>
+<tr><td>归约 1024</td><td>1024</td><td>10</td><td>32</td><td>0.5</td><td>108</td><td>0</td><td>树形</td><td>32</td><td>1.5385%</td><td>102.4</td><td>[52.17, 102.40]</td><td>[50, 9.48] <b>空</b></td></tr>
+<tr><td>串行链</td><td>4096</td><td>4096</td><td>1</td><td>0</td><td>108</td><td>100%</td><td>串行</td><td>4096</td><td>0%</td><td>1</td><td>[0.991, 1.000]</td><td>[0, 37.9] ✓</td></tr>
+<tr><td>粒度太细</td><td>2²⁰</td><td>1</td><td>1</td><td>0.02</td><td>108</td><td>0.1%</td><td>串行</td><td>1048576</td><td>1.9608%</td><td>1000</td><td>[95.74, 105.88]</td><td>[2, 9709] ✗ 左</td></tr>
+<tr><td>粒度太粗</td><td>2²⁰</td><td>1</td><td>2²⁰</td><td>0.02</td><td>108</td><td>0.1%</td><td>串行</td><td>1</td><td>≈0%</td><td>1</td><td>[0.991, 1.000]</td><td>[2, 9709] ✗ 右</td></tr>
+<tr><td>H100 tile 树形</td><td>2²⁰</td><td>1</td><td>4096</td><td>0.02</td><td>132</td><td>0.1%</td><td>树形</td><td>256</td><td>0.0005%</td><td>1000</td><td>[116.61, 132.00]</td><td>[2, 7944] ✓</td></tr>
+</table>
+
+<pre><code class="language-python">import math
+def model(W, D, g, c, P, sPct, inner, eps=0.01):
+    s = sPct / 100.0
+    nT = math.ceil(W / g); Wp = W + nT * c
+    dt = g if inner == 'serial' else (math.ceil(math.log2(g)) if inner == 'tree' else 1)
+    Deff = max(D, s * W, dt)
+    Tlb = max(Wp / P, Deff); Tub = Wp / P + Deff
+    return dict(nT=nT, f=nT*c/Wp, pi=W/Deff, Tlb=Tlb, Tub=Tub,
+                Shi=W/Tlb, Slo=W/Tub, glo=c/eps, ghi=W/P,
+                amd=(1/s if s &gt; 0 else float('inf')), knee=Wp/Deff)
+
+PRE = {'p1': (1048576, 1, 256, 0.02, 108, 0.1, 'serial'),
+       'p2': (1024, 10, 32, 0.5, 108, 0.0, 'tree'),
+       'p3': (4096, 4096, 1, 0.0, 108, 100.0, 'serial'),
+       'p4': (1048576, 1, 1, 0.02, 108, 0.1, 'serial'),
+       'p5': (1048576, 1, 1048576, 0.02, 108, 0.1, 'serial'),
+       'p6': (1048576, 1, 4096, 0.02, 132, 0.1, 'tree')}
+for k, v in PRE.items():
+    r = model(*v)
+    empty = "EMPTY" if r['glo'] &gt; r['ghi'] else "ok"
+    print(f"{k} nT={r['nT']:&lt;8} f={r['f']*100:.6f}% pi={r['pi']:&lt;8.4g} "
+          f"S=[{r['Slo']:.4f},{r['Shi']:.4f}] window=[{r['glo']:.4g},{r['ghi']:.4g}] {empty} knee={r['knee']:.4g}")
+</code></pre>
+
+<pre><code class="language-plaintext">p1 nT=4096     f=0.007812% pi=1000     S=[97.4661,107.9916] window=[2,9709] ok knee=1000
+p2 nT=32       f=1.538462% pi=102.4    S=[52.1660,102.4000] window=[50,9.481] EMPTY knee=104
+p3 nT=4096     f=0.000000% pi=1        S=[0.9908,1.0000] window=[0,37.93] ok knee=1
+p4 nT=1048576  f=1.960784% pi=1000     S=[95.7447,105.8824] window=[2,9709] ok knee=1020
+p5 nT=1        f=0.000002% pi=1        S=[0.9908,1.0000] window=[2,9709] ok knee=1
+p6 nT=256      f=0.000488% pi=1000     S=[116.6073,131.9994] window=[2,7944] ok knee=1000
+</code></pre>
+
+<div class="infer">p4 的窗口判定是「ok」但表里标了「✗ 左」——因为 \(g=1 &lt; g_{\text{lo}}=2\)，<b>窗口本身非空，是当前的 g 落在窗口外</b>。demo 把这两件事分开报：窗口是否存在（\(W \ge cP/\varepsilon\)）与当前 g 是否在窗口内。p2 则是窗口本身为空（\(1024 &lt; 0.5\times108/0.01 = 5400\)），任何 g 都救不回来——<b>这就是「小表喂不饱 GPU」的定量形式</b>，与<a href="pmpp-c16-wavefront.html">第 16 章</a>的小表困境同源。</div>
+
+<h3>9.2 从 demo 读出的三条决策规则</h3>
+
+<ol>
+<li><b>先看拐点 \(W'/D_{\text{eff}}\) 与 P 的关系。</b>拐点 ≪ P（如 p2 的 104 vs 108、p3/p5 的 1 vs 108）⇒ 机器已经喂不饱，<b>加卡、加 SM、调占用率全部无效</b>，只能换算法压 span 或加大 W。</li>
+<li><b>再看窗口是否为空。</b>空（p2）⇒ 问题规模太小，要么合并到更大的 batch 里一起做（提高 W），要么降低 \(c\)（persistent kernel / CUDA Graphs），要么承认它就该留在 CPU 上。</li>
+<li><b>最后看 g 在窗口里的位置。</b>靠左（p4）⇒ 合并任务、grid-stride；靠右（p5）⇒ 细分任务、split-row / split-K。<b>右墙的塌法比左墙陡得多</b>（图 21-3），所以宁可偏左不要偏右。</li>
+</ol>
+
+<h2 id="eng">10. 工程侧栏：CUTLASS / CUB / CUDA Graphs 里的分解决策</h2>
+
+<div class="eng">
+
+<h3>10.1 CUTLASS 的三级 tile = 把粒度窗口工业化</h3>
+
+<p><a href="pmpp-c23-advanced-matmul.html">第 23 章</a>讲过 CUTLASS 的 <code>ThreadblockShape / WarpShape / InstructionShape</code>。用本章的语言重读，那就是<b>把 §4 的粒度窗口在三个层级上各解一次</b>：</p>
+
+<table>
+<tr><th>CUTLASS 层级</th><th>对应本章的 g</th><th>左墙（开销）来自</th><th>右墙（关键路径）来自</th></tr>
+<tr><td>ThreadblockShape（如 128×128×32）</td><td>一个 CTA 的 tile</td><td>block 启动、smem 分配、<code>__syncthreads</code>、TMA 描述符</td><td>CTA 数必须 ≥ SM 数 × 常驻块数，否则尾波</td></tr>
+<tr><td>WarpShape（如 64×64×32）</td><td>一个 warp 的 tile</td><td>warp 调度、寄存器 bank 冲突</td><td>warp 数必须够掩盖 MMA 延迟（第 4 章）</td></tr>
+<tr><td>InstructionShape（如 16×8×16）</td><td>一条 mma/wgmma</td><td>指令发射、操作数收集</td><td>由 Tensor Core 硬件固定，<b>不可调</b></td></tr>
+</table>
+
+<p>关键观察：<b>最底层的粒度是硬件钉死的</b>（Hopper 的 <code>wgmma.mma_async</code> 形状是 64×N×16），所以「切多细」这个决策在 GPU 上从来不是连续的——你只能在硬件台阶之上做选择。这解释了为什么 §4.4 的表是离散台阶而不是连续区间。</p>
+
+<p>硬件账（<a href="pmpp-t0-overview.html#hw">表 0-1</a>）：A100 sm_80 每 SM 65536 个 32-bit 寄存器、164 KB 可用 smem。一个 128×128×32 的 bf16 CTA tile 需要 A/B 双缓冲 smem \(2\times(128\times32 + 32\times128)\times2\,\text{B} = 32\,\text{KB}\)，于是每 SM 最多常驻 \(\lfloor164/32\rfloor=5\) 个 CTA（还要受寄存器与 2048 线程上限约束）。<b>这 5 个就是 §5 里「第二波」的来源</b>——CTA 总数若不是 108×5=540 的整数倍，最后一波就只填了一部分 SM。</p>
+
+<div class="infer">上面的 32 KB 与 5 个常驻 CTA 是<b>按 tile 形状做的容量复算</b>，不是 CUTLASS 某个具体 kernel 的实测占用率。真实 kernel 还要加上 epilogue 的 smem、accumulator 的寄存器压力、以及是否启用 <code>Stages</code> 多级流水（级数越多 smem 越大、常驻越少）。第 23 章有完整的四资源 min 模型；这里只取 smem 一项是为了说明「粒度决定波数」这条因果。</div>
+
+<h3>10.2 CUB 的 decoupled lookback = 动态分解的工业标准答案</h3>
+
+<p><a href="pmpp-c11-scan.html">第 11 章</a>的 decoupled lookback 在本章框架里是<b>「谁来切」这一决策的最优解之一</b>：它既不是纯静态（block 间有运行期依赖），也不是原子队列（没有全局争抢点）。每个 block 写一个状态字（aggregate / prefix / invalid），后续 block 自旋回看。用 §5.2 的表来定位：</p>
+
+<ul>
+<li><b>每任务开销 \(c\)</b>：一次 volatile 写 + 若干次自旋读。比全局原子队列低（无同地址争抢），比纯静态高（有等待）。</li>
+<li><b>能治什么</b>：device 级 scan 的全局 barrier。把 \(O(\text{grid})\) 的同步换成 \(O(1)\) 摊销的局部等待。</li>
+<li><b>治不了什么</b>：span 里的串行依赖本身。lookback 最坏情况下仍是一条链（每个 block 都等前一个），所以 \(D\) 不会降到 \(O(\log)\) 以下——<b>它是实现层优化，不是算法层</b>（§7.2 的分类）。</li>
+</ul>
+
+<p>CUB 的 <code>DeviceRadixSort</code>（<a href="pmpp-c13-sorting.html">第 13 章</a>）与 <code>DeviceSelect</code>（<a href="pmpp-c14-filtering.html">第 14 章</a>）都建立在这套 lookback 之上。<b>换句话说：工业级 GPU 库把「动态分解」做成了一个可复用底座，而不是每个 kernel 重新发明一次原子队列。</b>你自己写 kernel 时，先问「CUB 有没有现成的」，往往比调粒度更值钱。</p>
+
+<h3>10.3 CUDA Graphs = 把任务图固化，直接砍掉 c</h3>
+
+<p>§4.1 的左墙是 \(g\ge c/\varepsilon\)。有两条路满足它：加大 g（合并任务），或者<b>减小 c</b>。CUDA Graphs 走的是后者：把一串 kernel 启动与 memcpy 预先录制成一张图，之后一次 <code>cudaGraphLaunch</code> 重放，省掉每次的驱动侧启动开销。</p>
+
+<p>用本章模型说：<b>Graphs 不改变 \(W\)、\(D\)、\(g\)、\(P\) 中的任何一个，它只把 \(c\) 变小</b>，于是窗口左端 \(c/\varepsilon\) 左移，原本落在左墙外的小任务变得可行。这正是<a href="pmpp-c18-deep-learning.html">第 18 章</a>推理服务里 decode 阶段（大量小 kernel 串行发射）用 Graphs 收益显著的原因——那里 \(W\) 被 SLA 钉住不能放大（§6.1 的推断框），只能从 \(c\) 下手。</p>
+
+<div class="infer">「Graphs 把 c 变小」是定性陈述。具体省多少微秒取决于 kernel 数量、参数是否变化、是否用 <code>cudaGraphExecUpdate</code>，NVIDIA 没有给出可外推的通用数字。<b>本章模型里的 c 是一个待标定量（§4.4.1），不是可以从文档查到的常数。</b>任何声称「Graphs 一定能省 X µs」的说法都应要求它给出 kernel 数量与硬件口径。</div>
+
+<h3>10.4 Warp specialization = 在一个 block 内部做任务并行</h3>
+
+<p><a href="pmpp-c24-advanced-practices.html">第 24 章</a>的 Hopper warp specialization（生产者 warp 跑 TMA 载入、消费者 warp 跑 wgmma）在本章框架里是<b>把「切什么」从数据并行改成了 block 内的任务并行 + 流水线</b>：</p>
+
+<ul>
+<li>生产者与消费者是<b>不同的代码</b>（任务并行，图 21-2 的第二行）；</li>
+<li>它们通过 <code>mbarrier</code> 串成一条流水线（第三行），用多级缓冲让吞吐 = 1/最慢工序；</li>
+<li>span 没有变小（甚至因为 barrier 变大了），但<b>访存延迟被计算掩盖</b>，等效于提高了 \(P_{\text{eff}}\)。</li>
+</ul>
+
+<p>这给出一个重要的修正：<b>§2 的模型里 P 是「执行槽数」，但真实有效槽数 \(P_{\text{eff}}\) 会被延迟掩盖程度放大或缩小</b>。warp specialization、多级流水、提高占用率，做的都是同一件事——让 \(P_{\text{eff}}\) 逼近甚至超过名义槽数。这也是为什么 §4.4.1 的标定法要用回归截距去<b>测</b> \(P_{\text{eff}}\) 而不是拿 SM 数直接代入。</p>
+
+</div>
+
+<h2 id="check">11. 自查清单</h2>
+
+<ul class="checklist">
+<li><b>分解的三个决策是什么？顺序为什么不能颠倒？</b><br><span class="ans">① 切什么（数据/任务/流水线）② 切多细（粒度 g）③ 谁来切（静态/动态）。先定切什么因为它决定依赖结构（span）；再定粒度因为它要同时满足开销与关键路径两个约束；最后才定动态与否，因为只有前两步定了才知道负载均不均、值不值得付原子开销。反过来做就是「先挑炫酷技术再找问题」。</span></li>
+<li><b>写出 work–span 模型的两个界，并说明为什么必须报区间。</b><br><span class="ans">\(\max(W/P, D) \le T_P \le W/P + D\)。下界是「均分」与「顺依赖链走」两个显然极限；上界是 Brent 定理的构造性结果。同一 DAG 同一 P，不同调度可以差到 2 倍（图 21-1 的 12/4/3 例：T ∈ [4,8]，S ∈ [1.5,3]）。只报一个界等于假装精确。</span></li>
+<li><b>平均并行度 π 是什么？P &gt; π 时会发生什么？</b><br><span class="ans">\(\pi = W/D\)。P &gt; π 时 \(T_P\) 被 D 顶住，加机器基本无用，多余槽闲置。图 21-4 里表现为乐观界在拐点 \(P=W'/D_{\text{eff}}\) 之后变水平。</span></li>
+<li><b>粒度窗口的两端各由什么顶住？写出公式。</b><br><span class="ans">\(g\in[c/\varepsilon,\;W/P]\)。左端：开销占比 \(f\approx c/g\le\varepsilon\)。右端：任务不可分 ⇒ \(D_{\text{eff}}\ge g\)，要让 g 不主导关键路径需 \(g\le W/P\)。窗口非空条件 \(W\ge cP/\varepsilon\)。</span></li>
+<li><b>为什么「切太粗」比「切太细」危险？</b><br><span class="ans">图 21-3：g 从 1024 涨到 16384（16 倍），保守加速比 97.47 → 40.19；g 从 256 降到 1（256 倍），只 97.47 → 95.75。右墙是「任务不可分」直接顶住 span，塌法是断崖；左墙只是开销占比线性上升，塌法平缓。</span></li>
+<li><b>不均衡因子 β 怎么定义？占用率 100% 能救 β=4 吗？</b><br><span class="ans">\(\beta = \max_i w_i / (W/P)\)，静态切分下 \(S = P/\beta\)。不能。占用率管「有没有足够 warp 掩盖延迟」，不管「warp 之间活儿是否一样多」。这是第 4 章占用率论证的边界。</span></li>
+<li><b>Amdahl 天花板与 span 天花板哪个更紧？为什么？</b><br><span class="ans">span 天花板 \(\pi=W/D\) 更紧（更低）。因为串行份额 s 意味着 \(D\ge sW\)，故 \(\pi\le 1/s\)。Amdahl 假设除串行链外完全并行（\(D=sW\)），是偏乐观的松弛。用它判「值不值得」对，用它估「能到多少」会系统性偏高。</span></li>
+<li><b>两种 scan 的交叉点 P* 是多少？怎么算的？</b><br><span class="ans">\(P^* = T_1^{\text{HS}}/T_\infty^{\text{Blelloch}} = 9217/20 = 460.85\)。P ≤ 460 时 Blelloch 快（最多 4.50 倍），P ≥ 461 时 HS 快（最多 2 倍）。推导：在两者都未被 span 顶住的区间解 \(9217/P = 20\)。<b>P 是抽象执行槽数，不是 SM 数</b>，代硬件前必须说清口径。</span></li>
+<li><b>行和的三种切法里，为什么「少而长的行」要行内再切？</b><br><span class="ans">\(R=128, C=8192, P=108\)：warp/block per 行的 \(n_T=R=128\) 只比 P 多 20 个，第二波几乎没有，尾波吃掉收益。虽然 \(g=C=8192 &lt; g_{\text{hi}}=W/P\approx9709\) 看似在窗口内，但波数不足。应把每行切 2–4 段（g=2048–4096，nT=256–512）再做二级归约——与 split-K 同构。</span></li>
+<li><b>排查优化的正确顺序是什么？</b><br><span class="ans">① 依赖结构（span 能不能压）→ ② 算法 work（能不能少算）→ ③ 访存量（能不能少搬）→ ④ 粒度与负载均衡 → ⑤ 占用率与指令级。算法层常有量级收益（scan 4.50×、attention AI 33×），实现层的占用率通常 &lt; 2× 且常被带宽卡住而无效。</span></li>
+</ul>
+
+<h2 id="ex">12. 习题</h2>
+
+<h3>习题 12.1（手算 work–span 界）</h3>
+<p>一个 DAG 有 \(W=48\) 个节点，最长依赖链 \(D=6\)。现有 \(P=8\) 个工人。(a) 给出 \(T_P\) 的上下界与对应加速比区间。(b) 平均并行度是多少？P=8 喂得饱吗？(c) 若把 P 加到 64，时间下界变成多少？加速比上界变成多少？</p>
+<details><summary>参考答案</summary>
+<div class="ans">
+<p>(a) \(T_{\text{lb}}=\max(48/8,\,6)=\max(6,6)=6\)；\(T_{\text{ub}}=48/8+6=6+6=12\)。加速比 \(S\in[48/12,\;48/6]=[4.00,\;8.00]\)。</p>
+<p>(b) \(\pi=W/D=48/6=8\)。P=8 恰好等于 π，<b>刚好喂饱</b>——再多一个工人也不会更快（下界已被 D 顶住）。</p>
+<p>(c) P=64：\(T_{\text{lb}}=\max(48/64,\,6)=\max(0.75,6)=6\)，不变。\(S_{\text{hi}}=48/6=8.00\)，也不变。<b>从 8 加到 64（8 倍机器）收益为零</b>，因为 \(\pi=8\)。这就是 §9.2 规则 1 的最小例。</p>
+</div>
+</details>
+
+<h3>习题 12.2（粒度窗口）</h3>
+<p>取 \(W=2^{20}\)、\(c=0.05\)、\(\varepsilon=1\%\)、任务内部串行。(a) 在 A100（P=108）与 H100（P=132）上分别求粒度窗口。(b) 窗口非空所需的最小 W 是多少（各卡）？(c) 若 \(W=4096\)，两台卡的窗口是否为空？这说明什么？</p>
+<details><summary>参考答案</summary>
+<div class="ans">
+<p>(a) \(g_{\text{lo}}=c/\varepsilon=0.05/0.01=5\)。A100：\(g_{\text{hi}}=1048576/108=9709.04\)，窗口 \([5,\;9709.04]\)。H100：\(g_{\text{hi}}=1048576/132=7943.76\)，窗口 \([5,\;7943.76]\)。<b>机器越强，窗口右端越靠左</b>——因为每人该干的活变少了。</p>
+<p>(b) \(W\ge cP/\varepsilon\)。A100：\(0.05\times108/0.01=540\)。H100：\(0.05\times132/0.01=660\)。</p>
+<p>(c) \(W=4096 &gt; 540\) 且 \(&gt;660\)，两卡窗口都非空：A100 \([5,\;37.93]\)，H100 \([5,\;31.03]\)。但注意窗口<b>非常窄</b>（不到一个数量级），可选的 g 只有 5、8、16、32 这几个台阶——这正是 §4.4 说的「物理台阶」与窗口相交后可能只剩一两个可行解。若 W 再降到 512，A100 窗口 \([5,4.74]\) 就空了。</p>
+</div>
+</details>
+
+<h3>习题 12.3（负载均衡与动态调度）</h3>
+<p>P=108，静态切分后 107 个工人各拿 512 单位、1 个工人拿 55296 单位。(a) 求 W、β、静态加速比。(b) 若把那个重任务细分成 108 个等长子任务（每个 512），再用原子队列动态分发，忽略原子开销，贪心 makespan 是多少？(c) 若每次抢单开销 c=0.5，任务总数变成多少？开销占比 f 是多少？动态调度还划算吗？</p>
+<details><summary>参考答案</summary>
+<div class="ans">
+<p>(a) \(W=107\times512+55296=54784+55296=110080\)。\(\max w_i=55296\)，\(W/P=110080/108=1019.26\)，\(\beta=55296/1019.26=54.25\)。\(S_{\text{static}}=W/\max w_i=110080/55296=1.991\)。<b>108 路并行被打回约 2 路。</b></p>
+<p>(b) 细分后所有任务都是 512，任务数 \(=107+108=215\)，\(W\) 不变 = 110080。贪心 makespan \(\le W/P+\max g_i=1019.26+512=1531.26\)；实际因为 215 = 2×108 − 1，两波即可，makespan = 1024（第一波 108 个、第二波 107 个）。\(S=110080/1024=107.5\)。<b>从 1.99 提到 107.5，约 54 倍。</b></p>
+<p>(c) 任务数 215，\(O=215\times0.5=107.5\)，\(W'=110187.5\)，\(f=107.5/110187.5=0.0976\%\)。远小于 1%，<b>非常划算</b>。判据（§5.2）：β 带来的损失（54 倍）≫ 开销占比（0.098%）。<b>结论：先细分重任务，再动态分发；细分本身就把 β 治好了，原子队列只是保险。</b></p>
+</div>
+</details>
+
+<h3>习题 12.4（算法选择依赖机器）</h3>
+<p>沿用 §7.1 的两种 scan（HS：\(T_1=9217, T_\infty=10\)；Blelloch：\(T_1=2046, T_\infty=20\)）。(a) 推出交叉点 \(P^*\) 的解析式。(b) 若把问题规模换成 \(N=4096\)（HS work \(=N\log_2 N-(N-1)\)，Blelloch work \(=2(N-1)\)，span 分别为 \(\log_2 N\) 与 \(2\log_2 N\)），新的 \(P^*\) 是多少？(c) 从 (a)(b) 归纳：\(P^*\) 随 N 怎么变？这对「大 N 用哪个」意味着什么？</p>
+<details><summary>参考答案</summary>
+<div class="ans">
+<p>(a) 在两者都未被 span 顶住的区间（\(P\le T_1^B/T_\infty^B=102.3\) 之外、且 \(P\ge T_1^A/T_\infty^A\) 之前需分段讨论），交叉发生在 Blelloch 已被 span 顶住（\(T_B=20\)）而 HS 尚未（\(T_A=9217/P\)）的区间：解 \(9217/P=20\) 得 \(P^*=9217/20=460.85\)。一般式 \(P^*=T_1^{\text{HS}}/T_\infty^{\text{Blelloch}}\)，成立条件是该解落在 \([T_1^B/T_\infty^B,\;T_1^{HS}/T_\infty^{HS}]=[102.3,\;921.7]\) 内——460.85 确实在内。</p>
+<p>(b) \(N=4096\)：\(\log_2 N=12\)。HS work \(=4096\times12-4095=49152-4095=45057\)，span 12；Blelloch work \(=2\times4095=8190\)，span 24。\(P^*=45057/24=1877.375\)。检查区间：\([8190/24,\;45057/12]=[341.25,\;3754.75]\)，1877.375 在内 ✓。</p>
+<p>(c) \(P^*=\dfrac{N\log_2 N-(N-1)}{2\log_2 N}\approx \dfrac{N}{2}\)（大 N 时）。<b>交叉点随 N 近似线性增长</b>。意味着：N 越大，Blelloch 的适用机器范围越宽。N=1024 时阈值 461，N=4096 时阈值 1877，N=2²⁰ 时阈值约 52 万——<b>任何真实 GPU 都远在阈值左侧</b>。所以 device 级大 scan 一律 work-efficient 结构划算；只有 block 内小 scan（有效 P = block 线程数，且 N 小）才可能落到右侧。这与 §7.1 的口径陷阱一致。</p>
+</div>
+</details>
+
+<h3>习题 12.5（综合：给一个真实负载做分解决策）</h3>
+<p>负载：对 \(R=64\) 个长度各异的行求和，总元素 \(W=2^{20}\)，其中最长的一行占 40% 的元素。硬件 A100（108 SM）。请按本章三个决策给出方案，并用模型估算：(a) 切什么？(b) 切多细——给出窗口与推荐 g；(c) 谁来切？(d) 若静态 block-per-行，β 与加速比是多少？(e) 你的方案把加速比提到多少？</p>
+<details><summary>参考答案</summary>
+<div class="ans">
+<p>(a) <b>切什么</b>：数据并行（行内元素独立），但因为 R=64 &lt; 108 且行长不齐，必须叠加「行内再切」——即 §8.5 的「少而长的行」+「幂律」两行的组合。不能纯任务并行（R 太小），也不能纯 block-per-行。</p>
+<p>(b) <b>切多细</b>：取 \(c=0.02\)、\(\varepsilon=1\%\) ⇒ \(g_{\text{lo}}=2\)；\(g_{\text{hi}}=W/P=1048576/108=9709.04\)。窗口 \([2,\;9709]\)。推荐 \(g=2048\)（一个 warp 处理 2048 元素，每 lane 串行 64 个，再 5 步 shuffle），任务数 \(n_T=512\)，约 4.7 波，足够掩盖延迟。</p>
+<p>(c) <b>谁来切</b>：行长已知 ⇒ 优先<b>静态按长度前缀和切</b>（对 64 行做一次 scan 得到偏移，再把总元素均分成 512 段，每段可能跨行）。跨行的段需要二级归约。若行长运行期才知道，退化为原子队列（\(n_T=512\)，\(f=512\times0.02/1048586\approx0.001\%\)，可忽略）。</p>
+<p>(d) 静态 block-per-行：\(\max w_i=0.4\times1048576=419430.4\)，\(W/P=9709.04\)，\(\beta=419430.4/9709.04=43.20\)。但只有 64 个 block &lt; 108 SM，所以实际是 \(\max(64\text{ 个 block 的 makespan})\)：最重的 block 独占 419430 单位 ⇒ \(T\approx419430\)，\(S=1048576/419430=2.50\)。<b>比 β 公式预测的 \(P/\beta=108/43.2=2.50\) 一致</b>（因为最重块恰好是唯一瓶颈）。</p>
+<p>(e) 细分成 512 个 g=2048 的段后，最重段 ≤ 2048（跨行段也是 2048），贪心 makespan \(\le W/P+\max g_i=9709.04+2048=11757\)，实际约 \(\lceil512/108\rceil\times2048=5\times2048=10240\)。\(S\approx1048576/10240=102.4\)。<b>从 2.50 提到约 102，约 41 倍</b>。二级归约（512 段 → 64 行）的额外 work 只有 512 次加法，占比 0.05%，可忽略。<b>全部收益来自「切多细」这一个决策，没有动任何 kernel 内部优化。</b></p>
+</div>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+<li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 21 章 Computational thinking</b>（仅目录级对应，原书正文未获取；本篇为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）。</li>
+<li>Brent, R. P. <i>The Parallel Evaluation of General Arithmetic Expressions</i>. JACM 21(2), 1974 — \(T_P \le W/P + D\) 上界的出处（§2）。</li>
+<li>Gustafson, J. L. <i>Reevaluating Amdahl's Law</i>. CACM 31(5), 1988 — §6.1 的固定时间口径。</li>
+<li>Blelloch, G. E. <i>Prefix Sums and Their Applications</i>. CMU Technical Report CMU-CS-90-190, 1990 — work-efficient scan 与 §7 的 work/span 对照。</li>
+<li>NVIDIA. <i>CUDA C++ Programming Guide</i> — CUDA Graphs、<code>__shfl_down_sync</code>、warp specialization 与 <code>mbarrier</code>（§8、§10.3、§10.4）。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+<li>NVIDIA CCCL/CUB 官方文档 — <a href="https://nvidia.github.io/cccl/cub/api/structcub_1_1DeviceSegmentedReduce.html">DeviceSegmentedReduce</a>（§8 的生产实现）、<a href="https://nvidia.github.io/cccl/cub/api/structcub_1_1DeviceScan.html">DeviceScan</a>（decoupled lookback，§10.2）。</li>
+<li>NVIDIA CUTLASS — <a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a>，<code>ThreadblockShape / WarpShape / InstructionShape</code> 三级 tile（§10.1，详见<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>）。</li>
+<li>本系列 <a href="pmpp-t0-overview.html">第 0 篇</a>表 0-1（SM 数、寄存器、smem 的唯一来源）；<a href="pmpp-c01-introduction.html">第 1 章</a>表 1-1（§6 复算并与之逐位对齐）、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（占用率与波数）、<a href="pmpp-c10-reduction.html">第 10 章</a>（前缀式 vs 取模式归约）、<a href="pmpp-c11-scan.html">第 11 章</a>（9217/2046 口径）、<a href="pmpp-c15-sparse.html">第 15 章</a>与<a href="pmpp-c17-graph-traversal.html">第 17 章</a>（幂律负载不均）、<a href="pmpp-c22-cluster.html">第 22 章</a>（流水线与重叠）、<a href="pmpp-c24-advanced-practices.html">第 24 章</a>（排查表）。</li>
+<li>本仓库 <a href="../hub/gpu.html">GPU 主题页</a>、<a href="../misc/collective-communication.html">集合通信八原语</a>（§10 的多卡接续）、<a href="../hub/inference.html">推理部署主题</a>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c22-cluster.html">第 22 章 Heterogeneous cluster</a>——本章 §3 的第三种分解（流水线）在那里成为主角：CUDA streams 怎样把 H2D / kernel / D2H 重叠起来，重叠的收益上限怎么算，以及为什么「搬运占 99%」时重叠几乎无用。本章的 span 概念会直接变成第 22 章的关键路径账。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 21 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var EPS = 0.01;
+  var PMAX = 512;
+  var GNAME = { 108: 'A100（108 SM）', 132: 'H100（132 SM）', 128: 'RTX 4090（128 SM）' };
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function vis(id, on) { set(id, 'visibility', on ? 'visible' : 'hidden'); }
+
+  function ceilog2(v) {
+    if (v <= 1) return 0;
+    var k = 0, p = 1;
+    while (p < v) { p *= 2; k++; }
+    return k;
+  }
+
+  // C21MODEL-BEGIN
+  function c21model(W, D, gr, c, P, sPct, inner) {
+    var s = sPct / 100;
+    var nT = Math.ceil(W / gr);
+    var O = nT * c;
+    var Wp = W + O;
+    var dt = inner === 'serial' ? gr : (inner === 'tree' ? ceilog2(gr) : 1);
+    var Deff = Math.max(D, s * W, dt);
+    var pi = W / Deff;
+    var Tlb = Math.max(Wp / P, Deff);
+    var Tub = Wp / P + Deff;
+    return { nT: nT, O: O, Wp: Wp, dt: dt, Deff: Deff, pi: pi, Tlb: Tlb, Tub: Tub,
+             Shi: W / Tlb, Slo: W / Tub, f: O / Wp, glo: c / EPS, ghi: W / P,
+             amd: s > 0 ? 1 / s : Infinity, knee: Wp / Deff };
+  }
+  // C21MODEL-END
+
+  function num(x) {
+    if (!isFinite(x)) return '∞';
+    var a = Math.abs(x);
+    if (a >= 100000) return x.toFixed(0);
+    if (a >= 100) return x.toFixed(2);
+    if (a >= 1) return x.toFixed(4);
+    return x.toFixed(6);
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function params() {
+    var W = Math.max(1, parseFloat(g('c21s-w').value) || 1);
+    var D = Math.max(0, parseFloat(g('c21s-d').value) || 0);
+    var gr = Math.max(1, parseFloat(g('c21s-g').value) || 1);
+    var c = Math.max(0, parseFloat(g('c21s-c').value) || 0);
+    var P = Math.min(PMAX, Math.max(1, parseFloat(g('c21s-p').value) || 1));
+    var sPct = Math.min(100, Math.max(0, parseFloat(g('c21s-s').value) || 0));
+    var inner = g('c21s-inner').value;
+    return { W: W, D: D, gr: gr, c: c, P: P, sPct: sPct, inner: inner };
+  }
+
+  function render() {
+    var p = params();
+    var r = c21model(p.W, p.D, p.gr, p.c, p.P, p.sPct, p.inner);
+    var empty = r.glo > r.ghi;
+    var inWin = !empty && p.gr >= r.glo && p.gr <= r.ghi;
+    var fed = p.P <= r.knee;
+
+    var html = '';
+    html += card('任务数 nT 与开销占比 f', String(r.nT),
+      'f = nT·c/W′ = ' + (r.f * 100).toFixed(6) + '% · W′ = ' + num(r.Wp),
+      r.f > EPS ? 'warnv' : 'okv');
+    html += card('平均并行度 π = W/D_eff', num(r.pi),
+      'D_eff = ' + num(r.Deff) + '（d_task = ' + num(r.dt) + '）· P = ' + p.P +
+      (GNAME[p.P] ? ' ' + GNAME[p.P] : '') + ' ⇒ ' + (fed ? '喂得饱' : '喂不饱'),
+      fed ? 'okv' : 'warnv');
+    html += card('时间区间 [T_lb, T_ub]', '[' + num(r.Tlb) + ', ' + num(r.Tub) + ']',
+      'max(W′/P, D_eff) ≤ T_P ≤ W′/P + D_eff（Brent）');
+    html += card('加速比区间 [S_lo, S_hi]', '[' + num(r.Slo) + ', ' + num(r.Shi) + ']',
+      'S = W/T_P，分子是原始 W（不含开销）· 理想上限 P = ' + p.P,
+      r.Shi < 1.05 ? 'warnv' : '');
+    html += card('粒度窗口 [c/ε, W/P]', empty ? '空窗' : '[' + num(r.glo) + ', ' + num(r.ghi) + ']',
+      empty ? 'W < c·P/ε = ' + num(p.c * p.P / EPS) + '：任何 g 都亏'
+            : '当前 g = ' + p.gr + (inWin ? '（窗口内）' : (p.gr < r.glo ? '（撞左墙：太细）' : '（撞右墙：太粗）')),
+      empty || !inWin ? 'warnv' : 'okv');
+    var ceil = Math.min(r.pi, r.amd);
+    html += card('天花板与结论', num(ceil),
+      'min(π, 1/s) = min(' + num(r.pi) + ', ' + num(r.amd) + ') · ' +
+      (r.Shi < 1.05 ? '无收益：换算法或加大 W' : (fed ? '可加机器' : '加机器无用：被 span 顶住')),
+      r.Shi < 1.05 ? 'warnv' : 'okv');
+    g('c21dm-out').innerHTML = html;
+
+    var note;
+    if (empty) {
+      note = '窗口为空：W = ' + p.W + ' 小于 c·P/ε = ' + num(p.c * p.P / EPS) +
+        '。这是「小表喂不饱 GPU」的定量形式（§4.2）——任何粒度都同时撞两堵墙。出路只有三条：加大 W（合并 batch）、减小 c（persistent kernel / CUDA Graphs，§10.3）、或承认它该留在 CPU 上。';
+    } else if (!inWin && p.gr < r.glo) {
+      note = 'g = ' + p.gr + ' 低于左墙 c/ε = ' + num(r.glo) + '：任务太碎，开销占比 f = ' +
+        (r.f * 100).toFixed(4) + '% 超过 ε = 1%。合并任务（grid-stride loop）或增大 g 到窗口内。注意左墙塌得平缓（图 21-3）。';
+    } else if (!inWin) {
+      note = 'g = ' + p.gr + ' 高于右墙 W/P = ' + num(r.ghi) + '：单个任务不可分，D_eff 被 g 顶到 ' +
+        num(r.Deff) + '，π 塌到 ' + num(r.pi) + '。右墙是断崖（图 21-3）——必须细分任务（split-row / split-K，§8.5）。';
+    } else if (!fed) {
+      note = 'g 在窗口内，但 P = ' + p.P + ' 已过拐点 W′/D_eff = ' + num(r.knee) +
+        '：机器喂不饱，乐观界已水平。加卡、加 SM、调占用率全部无效，只能换算法压 span（§7）或加大 W（§6.1 Gustafson）。';
+    } else {
+      note = 'g 在窗口 [' + num(r.glo) + ', ' + num(r.ghi) + '] 内，且 P = ' + p.P +
+        ' 未过拐点 ' + num(r.knee) + '：还有加机器的空间。当前加速比区间 [' + num(r.Slo) + ', ' + num(r.Shi) +
+        ']，理想上限 P = ' + p.P + '。保守界与乐观界的差就是调度质量的差（§2 的陷阱框）。';
+    }
+    txt('c21dm-note', note);
+
+    // 动态 SVG：S_hi / S_lo 随 P 变化
+    var Shi512 = p.W / Math.max(r.Wp / PMAX, r.Deff);
+    var ymax = Math.max(Shi512, r.Shi) * 1.15;
+    if (!(ymax > 0)) ymax = 1;
+    function X(v) { return 90 + 760 * v / PMAX; }
+    function Y(v) { return 310 - v * 250 / ymax; }
+
+    var ps = [], i;
+    for (i = 0; i <= 32; i++) ps.push(1 + 511 * i / 32);
+    if (r.knee >= 1 && r.knee <= PMAX) ps.push(r.knee);
+    ps.sort(function (a, b) { return a - b; });
+    var hi = [], lo = [];
+    for (i = 0; i < ps.length; i++) {
+      var q = ps[i];
+      hi.push(X(q).toFixed(1) + ',' + Y(p.W / Math.max(r.Wp / q, r.Deff)).toFixed(1));
+      lo.push(X(q).toFixed(1) + ',' + Y(p.W / (r.Wp / q + r.Deff)).toFixed(1));
+    }
+    set('c21dm-hi', 'points', hi.join(' '));
+    set('c21dm-lo', 'points', lo.join(' '));
+
+    txt('c21dm-ytop', ymax.toFixed(2));
+    var half = ymax / 2;
+    set('c21dm-gridmid', 'y1', Y(half).toFixed(1));
+    set('c21dm-gridmid', 'y2', Y(half).toFixed(1));
+    set('c21dm-ymid', 'y', (Y(half) + 4).toFixed(1));
+    txt('c21dm-ymid', half.toFixed(2));
+
+    if (r.pi <= ymax) {
+      vis('c21dm-pi', true);
+      set('c21dm-pi', 'y1', Y(r.pi).toFixed(1));
+      set('c21dm-pi', 'y2', Y(r.pi).toFixed(1));
+      vis('c21dm-pitxt', true);
+      set('c21dm-pitxt', 'y', Math.max(Y(r.pi) - 4, 66).toFixed(1));
+      txt('c21dm-pitxt', 'span 天花板 π = ' + num(r.pi));
+    } else {
+      vis('c21dm-pi', false);
+      vis('c21dm-pitxt', true);
+      set('c21dm-pitxt', 'y', '88.6');
+      txt('c21dm-pitxt', 'π = ' + num(r.pi) + '（超出画布上界 ' + ymax.toFixed(1) + '）');
+    }
+    if (isFinite(r.amd) && r.amd <= ymax) {
+      vis('c21dm-amd', true);
+      set('c21dm-amd', 'y1', Y(r.amd).toFixed(1));
+      set('c21dm-amd', 'y2', Y(r.amd).toFixed(1));
+      vis('c21dm-amdtxt', true);
+      set('c21dm-amdtxt', 'y', Math.max(Y(r.amd) - 4, 78).toFixed(1));
+      txt('c21dm-amdtxt', 'Amdahl 1/s = ' + num(r.amd));
+    } else {
+      vis('c21dm-amd', false);
+      vis('c21dm-amdtxt', false);
+    }
+    if (r.knee >= 1 && r.knee <= PMAX) {
+      var kx = X(r.knee);
+      vis('c21dm-knee', true);
+      set('c21dm-knee', 'x1', kx.toFixed(1));
+      set('c21dm-knee', 'x2', kx.toFixed(1));
+      vis('c21dm-kneetxt', true);
+      set('c21dm-kneetxt', 'x', Math.min(Math.max(kx, 190), 700).toFixed(1));
+      txt('c21dm-kneetxt', '拐点 P = W′/D_eff = ' + num(r.knee));
+    } else {
+      vis('c21dm-knee', false);
+      vis('c21dm-kneetxt', false);
+    }
+    var cx = X(p.P), cy = Y(r.Slo);
+    set('c21dm-dot', 'cx', cx.toFixed(1));
+    set('c21dm-dot', 'cy', cy.toFixed(1));
+    txt('c21dm-dottxt', 'P=' + p.P + '：S ∈ [' + num(r.Slo) + ', ' + num(r.Shi) + ']');
+    if (cx > 600) {
+      set('c21dm-dottxt', 'text-anchor', 'end');
+      set('c21dm-dottxt', 'x', (cx - 12).toFixed(1));
+    } else {
+      set('c21dm-dottxt', 'text-anchor', 'start');
+      set('c21dm-dottxt', 'x', (cx + 12).toFixed(1));
+    }
+    set('c21dm-dottxt', 'y', Math.max(cy - 12, 70).toFixed(1));
+  }
+
+  var PRE = {
+    p1: [1048576, 1, 256, 0.02, 108, 0.1, 'serial'],
+    p2: [1024, 10, 32, 0.5, 108, 0, 'tree'],
+    p3: [4096, 4096, 1, 0, 108, 100, 'serial'],
+    p4: [1048576, 1, 1, 0.02, 108, 0.1, 'serial'],
+    p5: [1048576, 1, 1048576, 0.02, 108, 0.1, 'serial'],
+    p6: [1048576, 1, 4096, 0.02, 132, 0.1, 'tree']
+  };
+  var btns = document.querySelectorAll('#c21dm-presets button');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c21s-w').value = v[0];
+      g('c21s-d').value = v[1];
+      g('c21s-g').value = v[2];
+      g('c21s-c').value = v[3];
+      g('c21s-p').value = v[4];
+      g('c21s-s').value = v[5];
+      g('c21s-inner').value = v[6];
+      render();
+    });
+  }
+  var ids = ['c21s-w', 'c21s-d', 'c21s-g', 'c21s-c', 'c21s-p', 'c21s-s', 'c21s-inner'];
+  for (var j = 0; j < ids.length; j++) {
+    g(ids[j]).addEventListener('input', render);
+    g(ids[j]).addEventListener('change', render);
+  }
+  render();
+})();
+</script>
+</body>
+</html>

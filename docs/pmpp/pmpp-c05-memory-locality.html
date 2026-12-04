@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 5 章：Memory architecture and data locality——tiling 为什么省访存，bank conflict 怎么来</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 5 章：Memory architecture and data locality——tiling 为什么省访存，bank conflict 怎么来</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c04-arch-scheduling.html">← 4 架构与调度</a>
+  <a class="here">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a class="here">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 5 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 5 章 Memory architecture and data locality</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §3 记号与 §4 硬件常数表（<a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a>）、<a href="pmpp-c03-grids-data.html">第 3 章</a>的 (row, col) 索引映射、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的 warp 与 occupancy 公式。会写 C 的二维数组即可。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列<b>最承重的一章</b>。第 7 章卷积、第 8 章 stencil、第 18 章 attention、第 20 章静电势、第 23 章高级 GEMM 全部复用本章的 tiling 账与 bank 口径。这里给出的两个闭式——<b>tiled 访存量 \(2n^3/T\)</b> 与 <b>bank = (byte/4) % 32</b>——后面直接引用，不再重推。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 立起 GPU <b>内存层级</b>：register / shared / local / global / constant / texture 的作用域、生命周期、谁分配，以及「local memory」为什么骗人；② 把 tiling 收益变成<b>可手算的闭式</b>：naive 搬 \(2n^3\) 个元素，tiled 搬 \(2n^3/T\)，降低倍数<b>恰等于 \(T\)</b>（\(n=4,T=2\) 手算 + python3 复核）；③ 两个 <code>__syncthreads()</code> <b>各自防什么</b>；④ <b>32 个 bank</b>：<code>tile[32][32]</code> 跨行访问为何 32-way，<code>[32][33]</code> 一行 padding 为何归零；⑤ <b>\(T\) 不是越大越好</b>：smem、线程上限、脊点三条约束一起夹住它。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#hier">内存层级：六种存储，各自为什么存在</a></li>
+  <li><a href="#reuse">复用的账：naive matmul 为什么搬了 2n³ 个元素</a></li>
+  <li><a href="#tile">tiling：把复用搬进 shared memory（闭式 + 手算）</a></li>
+  <li><a href="#kernel">tiled kernel 与两个 barrier：各自防什么</a></li>
+  <li><a href="#bank">bank 结构与 conflict：32-way 怎么来，padding 怎么消</a></li>
+  <li><a href="#tension">tiling 与 occupancy 的张力：T 不是越大越好</a></li>
+  <li><a href="#demo">交互 demo：tile 尺寸 → 访存量与 bank 落点</a></li>
+  <li><a href="#eng">工程侧栏：CUTLASS 三级 tile、swizzle、TMA、FlashAttention</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="hier">1. 内存层级：六种存储，各自为什么存在</h2>
+
+<p>先回答「为什么」。第 1 章讲过 GPU 的设计哲学：<b>把晶体管花在算术单元上，而不是缓存和控制上</b>。代价是单线程访存延迟极高——一次显存读取要几百个周期，一次 FP32 乘加只要几个。每个线程都直接去显存取数，算术单元就绝大部分时间在干等。GPU 的解法有两条，缺一不可：</p>
+
+<ol>
+  <li><b>用海量线程掩盖延迟</b>（第 4 章）：一个 warp 等数据时调度器切到另一个，这要求 occupancy 足够高。</li>
+  <li><b>把反复用的数据搬到离算术单元近的地方</b>（本章）。层级不是「为了方便」而设计的，它是<b>容量、带宽、延迟不可能同时最优</b>这个物理事实的产物：越快的存储每比特越贵越占面积，只能小；越大的只能慢。</li>
+</ol>
+
+<p>关键在于：GPU 把<b>最快的那一层交给你自己管</b>。CPU 的 L1/L2 是硬件自动缓存，你无法决定什么留在里面；GPU 的 shared memory 是<b>程序员显式装载、显式读取</b>的片上存储。它不猜你要什么，你告诉它你要什么——这就是 tiling 成立的制度基础。</p>
+
+<h3>1.1 层级表：作用域、生命周期、谁分配</h3>
+
+<p>容量列全部取自 <a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1</a>，带宽取自表 0-2，此处不重复声明口径。<b>作用域</b>回答「谁能看见这块数据」，<b>生命周期</b>回答「它什么时候消失」——这两列决定了你能把什么放进来。</p>
+
+<table>
+<tr><th>存储</th><th>作用域</th><th>生命周期</th><th>谁分配</th><th>容量口径</th><th>延迟量级（推断）</th></tr>
+<tr><td><b>register</b></td><td>单线程</td><td>线程存活期</td><td>编译器（<code>-Xptxas -v</code> 可查）</td><td>\(R_{sm}\)=65536×32-bit/SM=256 KB（表 0-1）</td><td>~1 cycle，与算术同拍</td></tr>
+<tr><td><b>local</b></td><td>单线程</td><td>线程存活期</td><td>编译器 spill + 运行时线程栈</td><td><b>物理上在显存</b>；每线程上限 512 KB（Programming Guide）</td><td>与 global 同量级；命中 L1/L2 时快得多</td></tr>
+<tr><td><b>shared</b></td><td>单个 block</td><td>block 存活期</td><td>程序员：<code>__shared__</code> / <code>extern __shared__</code></td><td>\(S_{sm}\)：A100 164 KB、H100 228 KB、4090 100 KB（表 0-1）</td><td>~20–30 cycle，无冲突时一个 warp 请求服务 128 B</td></tr>
+<tr><td><b>global</b></td><td>整个 grid + host</td><td>应用级（<code>cudaMalloc</code>→<code>cudaFree</code>）</td><td>程序员：<code>cudaMalloc</code></td><td>A100/H100 各 80 GB、4090 24 GB；带宽见表 0-2</td><td>~400–800 cycle（数百 ns）</td></tr>
+<tr><td><b>constant</b></td><td>整个 grid（<b>只读</b>）</td><td>应用级</td><td>程序员：<code>__constant__</code> + <code>cudaMemcpyToSymbol</code></td><td>64 KB（Programming Guide）</td><td>命中 constant cache 接近 shared；同址 broadcast</td></tr>
+<tr><td><b>texture / L1</b></td><td>整个 grid（只读路径）</td><td>应用级</td><td>硬件缓存；<code>__ldg()</code> / <code>const __restrict__</code> 提示</td><td>L1+smem 合并池：192 / 256 / 128 KB（表 0-1）</td><td>命中 L1 ~30 cycle；miss 落 L2 或显存</td></tr>
+<tr><td><b>L2</b></td><td>整个 GPU（所有 SM 共享）</td><td>应用级</td><td>硬件（可给 persistence 提示）</td><td>40 / 50 / 72 MB（表 0-1）</td><td>~200 cycle</td></tr>
+</table>
+
+<div class="infer">「延迟量级」一列是<b>本系列的数量级估计，不是本机测量</b>（darwin/arm64，无 NVIDIA GPU、无 nvcc）。cycle 数依架构、命中层级与是否 bank conflict 而变，不同微基准论文给的数字也不一致；量级参考 Jia et al. 的 Volta/Turing 微基准（arXiv:1804.06826）。<b>可查的是容量与带宽（表 0-1 / 0-2）</b>；cycle 数当量级用，别当规格用。</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 412" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GPU 内存层级金字塔：register、shared/L1、L2、global，以及 constant、texture、local 三个旁路存储">
+  <defs>
+    <marker id="c05f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#b3261e"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">GPU 内存层级：越往上越快越小，越往下越慢越大</text>
+  <text x="450" y="46" font-size="11.5" fill="#5a6272" text-anchor="middle">左侧虚线 = 寄存器 spill 落到 local memory（物理位置在显存，不在片上）</text>
+
+  <rect x="215" y="56" width="170" height="52" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <rect x="165" y="116" width="270" height="52" rx="6" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.4"/>
+  <rect x="115" y="176" width="370" height="52" rx="6" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4"/>
+  <rect x="65" y="236" width="470" height="52" rx="6" fill="#f0f1f4" stroke="#5a6272" stroke-width="1.4"/>
+  <g font-size="13" font-weight="bold" text-anchor="middle">
+  <text x="300" y="80" fill="#1f7a49">register</text>
+  <text x="300" y="140" fill="#163a86">shared memory / L1</text>
+  <text x="300" y="200" fill="#9a5b12">L2（全 GPU 共享）</text>
+  <text x="300" y="260" fill="#1a1f2e">global memory（HBM / GDDR）</text>
+  </g>
+  <g font-size="11" fill="#2a3040" text-anchor="middle">
+  <text x="300" y="98">256 KB / SM</text>
+  <text x="300" y="158">164 / 228 / 100 KB（表 0-1）</text>
+  <text x="300" y="218">40 / 50 / 72 MB（表 0-1）</text>
+  <text x="300" y="278">80 / 80 / 24 GB · 2039 / 3350 / 1008 GB/s（表 0-2）</text>
+  </g>
+
+  <polyline points="215,82 40,82 40,262 65,262" fill="none" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#c05f1a)"/>
+  <text x="46" y="180" font-size="11" fill="#b3261e">spill</text>
+
+  <g font-size="11.5" fill="#2a3040">
+  <text x="560" y="72">作用域：单线程 · 生命周期：线程</text>
+  <text x="560" y="88">编译器分配 · 延迟 ~1 cycle（推断）</text>
+  <text x="560" y="132">作用域：单 block · 生命周期：block</text>
+  <text x="560" y="148">程序员装载 · ~20–30 cycle（推断）</text>
+  <text x="560" y="192">作用域：全 GPU · 硬件管理</text>
+  <text x="560" y="208">~200 cycle（推断）</text>
+  <text x="560" y="252">作用域：全 grid + host · 应用级</text>
+  <text x="560" y="268">~400–800 cycle（推断）</text>
+  </g>
+  <g font-size="11.5" fill="#5a6272">
+  <text x="560" y="104">放不下就 spill 到 local</text>
+  <text x="560" y="164">32 个 bank，每 bank 宽 4 B</text>
+  <text x="560" y="224">跨 block 复用的唯一自动通道</text>
+  <text x="560" y="284">roofline 的分母只算这一层的流量</text>
+  </g>
+
+  <rect x="65" y="320" width="240" height="68" rx="8" fill="#fff" stroke="#e3e7ee" stroke-width="1.2"/>
+  <rect x="330" y="320" width="240" height="68" rx="8" fill="#fff" stroke="#e3e7ee" stroke-width="1.2"/>
+  <rect x="595" y="320" width="240" height="68" rx="8" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <g font-size="12" font-weight="bold" text-anchor="middle">
+  <text x="185" y="342" fill="#2456c4">constant（64 KB）</text>
+  <text x="450" y="342" fill="#2456c4">texture / 只读路径</text>
+  <text x="715" y="342" fill="#b3261e">local（名字骗人）</text>
+  </g>
+  <g font-size="11" fill="#2a3040" text-anchor="middle">
+  <text x="185" y="360">全 grid 只读 · warp 内同址 broadcast</text>
+  <text x="450" y="360">空间局部性缓存 · 硬件插值</text>
+  <text x="715" y="360">per-thread，但物理上在显存</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="185" y="376">最适合卷积核（第 7 章）</text>
+  <text x="450" y="376">现代代码多用 __ldg 代替绑定</text>
+  <text x="715" y="376">spill / 大局部数组 / 动态索引落这里</text>
+  </g>
+</svg>
+</div>
+<p class="cap"><b>图 5-1</b>｜内存层级金字塔，宽度示意容量量级（非等比例）。左侧红虚线是本章第一个陷阱：<b>寄存器 spill 不是「留在片上」，它落到显存里的 local 区域</b>。底部三框是旁路存储，不参与快慢层级。延迟 cycle 数为推断量级，容量与带宽取自表 0-1 / 0-2。</p>
+
+<h3>1.2 名字骗人：local memory 不在片上</h3>
+
+<div class="trap"><b>「local」指作用域（每线程私有），不指物理位置。</b>local memory 是 <b>global memory 里划给每个线程的一段区域</b>，访问走 L1 → L2 → HBM 的完整路径，延迟与显存同量级。叫 local 是相对 shared（block 共享）、global（全 grid 共享）而言的<b>可见性</b>层级。把它当「片上快速存储」是最常见的误解之一。</div>
+
+<p>三类东西会落进 local memory，全部由编译器决定：</p>
+
+<table>
+<tr><th>触发原因</th><th>典型代码</th><th>后果</th><th>怎么查</th></tr>
+<tr><td><b>寄存器 spill</b></td><td>kernel 太复杂，活跃变量超过编译器愿意给的寄存器数</td><td>每次读写 spill 槽都是一次显存访问（可能命中 L1/L2）</td><td><code>nvcc -Xptxas -v</code> 的 <code>spill stores/loads</code></td></tr>
+<tr><td><b>过大的局部数组</b></td><td>kernel 内 <code>float buf[256];</code></td><td>256 × 4 B = 1 KB / 线程，寄存器装不下</td><td>同上，或 PTX 的 <code>.local</code> 段</td></tr>
+<tr><td><b>动态索引的局部数组</b></td><td><code>float buf[8]; ... buf[i]</code>，<code>i</code> 编译期不可知</td><td>寄存器无法间接寻址，整个数组落 local</td><td>PTX 出现 <code>ld.local</code> / <code>st.local</code></td></tr>
+</table>
+
+<div class="infer">第三条是经验总结而非文档逐字结论：<b>把小数组索引改成编译期常量（循环展开、<code>#pragma unroll</code>）常能让它回到寄存器</b>，消掉一批隐式显存访问。是否生效取决于编译器版本与优化级别，必须用 <code>-Xptxas -v</code> 与 PTX 确认。本机无 nvcc，无法演示编译输出。</div>
+
+<div class="keypoint"><b>一句话记住层级：</b>register 是「线程自己的手」，shared 是「block 共用的工作台」，global 是「仓库」。tiling 就是<b>把仓库里要反复取的料，一次搬一箱到工作台上</b>。local 则是「仓库里给你私人留的货架」——它离你并不近。</div>
+
+<h3>1.3 constant memory：为什么它适合卷积核</h3>
+
+<p>constant memory 只有 64 KB，全 grid 只读，host 用 <code>cudaMemcpyToSymbol</code> 写入。价值不在容量而在<b>访问模式</b>：每个 SM 有一小块 constant cache，<b>一个 warp 内所有线程读同一地址</b>时硬件只取一次再 broadcast 给 32 个线程，代价接近读寄存器；反之 32 个线程读 32 个<b>不同</b>地址会被<b>串行化</b>，比走 global 还慢。适用判据只有一条：<b>访问地址在 warp 内是否一致</b>。</p>
+
+<pre><code class="language-cpp">// 教学简化示意，未编译未运行（本机无 CUDA 工具链）
+__constant__ float c_kernel[256];   // 例如 16x16 卷积核，host 侧写入
+
+__global__ void conv2d_const(const float* __restrict__ in, float* __restrict__ out,
+                             int H, int W, int R) {
+  int x = blockIdx.x * blockDim.x + threadIdx.x;
+  int y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x >= W || y >= H) return;
+  float acc = 0.0f;
+  for (int dy = 0; dy < R; ++dy)
+    for (int dx = 0; dx < R; ++dx)
+      // 同一 warp 在同一时刻读同一个 c_kernel[dy*R+dx] → broadcast
+      acc += in[(y + dy) * W + (x + dx)] * c_kernel[dy * R + dx];
+  out[y * W + x] = acc;
+}
+</code></pre>
+
+<p>这正是第 7 章卷积的主角之一：<b>卷积核权重</b>天生满足「所有线程同时读同一个权重」，是 constant 的教科书用例；<b>输入图像</b>不满足（每线程读不同像素），必须走 global + shared tiling。第 7 章把 halo 与 constant 两笔账一起算。</p>
+
+<div class="trap">「warp 内读同一地址」必须<b>在同一个指令周期</b>成立。写成 <code>if (threadIdx.x % 2) k = c_kernel[0]; else k = c_kernel[1];</code>，两个分支各自串行执行，分支内部倒是同址 broadcast，但总请求数翻倍。分歧 + constant 要按第 6 章的控制分歧口径一起算。</div>
+
+<h2 id="reuse">2. 复用的账：naive matmul 为什么搬了 2n³ 个元素</h2>
+
+<p>现在回答核心问题之一：<b>tiling 为什么能减少访存？</b>答案不是「shared 更快」——那只是把访问挪了个地方。真正的答案是<b>数据复用</b>：同一份数据被需要的次数远大于 1，naive 把每次需要都变成一次显存读取，tiling 让一次显存读取服务多次需要。</p>
+
+<p>先把 naive 的账算干净。取 \(C = A B\)，\(A\) 是 \(M\times K\)，\(B\) 是 \(K\times N\)，\(C\) 是 \(M\times N\)：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：naive matmul，一个线程算一个 C 元素
+__global__ void matmul_naive(const float* A, const float* B, float* C,
+                             int M, int N, int K) {
+  int row = blockIdx.y * blockDim.y + threadIdx.y;
+  int col = blockIdx.x * blockDim.x + threadIdx.x;
+  if (row >= M || col >= N) return;
+  float acc = 0.0f;
+  for (int k = 0; k < K; ++k)
+    acc += A[row * K + k] * B[k * N + col];   // 每轮 2 次 global load
+  C[row * N + col] = acc;                      // 1 次 global store
+}
+</code></pre>
+
+<h3>2.1 三笔账</h3>
+
+<p><b>① 每个 C 元素读 \(2K\) 个元素。</b>内积长度 \(K\)，每轮读一个 A 元素和一个 B 元素。全 grid 共 \(MN\) 个 C 元素，所以</p>
+
+<div class="formula">
+\[ L_{\text{naive}} = 2MNK \quad\xrightarrow{\;M=N=K=n\;}\quad 2n^3 \ \text{个元素} \]
+</div>
+
+<p><b>② A 的每个元素被读了 \(N\) 次。</b>\(A[i][k]\) 出现在所有 \(C[i][j]\)（\(j=0..N-1\)）的内积里：A 只有 \(MK\) 个元素却被读 \(MNK\) 次。同理 <b>B 的每个元素被读 \(M\) 次</b>，方阵下都是 \(n\) 次。</p>
+
+<p><b>③ 于是「搬运量 / 数据量」= \(n\)。</b>\(n=1024\)、FP32：A 与 B 各 \(1024^2\times 4\,\text{B} = 4.19\,\text{MB}\)，合计 8.39 MB；naive 要搬 \(2\times1024^3 = 2{,}147{,}483{,}648\) 个元素 = <b>8.59 GB</b>，放大 <b>1024 倍</b>。</p>
+
+<table>
+<tr><th>量</th><th>表达式（方阵 \(n\)，FP32）</th><th>\(n=1024\) 的值</th></tr>
+<tr><td>计算量</td><td>\(2n^3\) FLOP（一次 FMA 记 2 FLOP，第 0 篇 §3）</td><td>2.147 GFLOP</td></tr>
+<tr><td>数据量（A+B 各读一次的下界）</td><td>\(2n^2\) 元素 = \(8n^2\) B</td><td>8.39 MB</td></tr>
+<tr><td>naive 显存读取量</td><td>\(2n^3\) 元素 = \(8n^3\) B</td><td>8.59 GB</td></tr>
+<tr><td>放大倍数</td><td>\(2n^3 / 2n^2 = n\)</td><td>1024×</td></tr>
+<tr><td>naive 算术强度</td><td>\(2n^3 / 8n^3 = 0.25\) FLOP/B</td><td>0.25 FLOP/B</td></tr>
+</table>
+
+<p>0.25 FLOP/B 对照 A100 FP32 脊点 9.56（<a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a>，第 0 篇 §4.4 已算）：低了 <b>38 倍</b>。可达算力 \(0.25\times 2039\,\text{GB/s} = 0.51\,\text{TFLOPS}\)，只有峰值 19.5 TFLOPS 的 <b>2.6%</b>——<b>算术单元 97.4% 的时间在等数据</b>。这时换 Tensor Core、提 occupancy、改指令调度都没用，分母太大了。</p>
+
+<div class="keypoint"><b>tiling 的目标不是减少「读的次数」，而是把读的次数从显存挪到片上。</b>内积仍要做 \(2n^3\) 次读，这由算法决定、无法改变。能改变的是这些读落在 shared（~20 cycle、TB/s 级）还是 HBM（~500 cycle、2 TB/s 级）。§3 会证明：tiled 之后<b>显存读降到 \(2n^3/T\)，shared 读仍是 \(2n^3\)</b>。</div>
+
+<h2 id="tile">3. tiling：把复用搬进 shared memory（闭式 + 手算）</h2>
+
+<h3>3.1 划分方式</h3>
+
+<p>把 \(C\) 切成 \(T\times T\) 的 tile，<b>一个 block 负责一个 C tile</b>，block 内 \(T^2\) 个线程各算一个 C 元素。算这个 tile 需要 A 的<b>整条行带</b>（\(T\) 行 × \(K\) 列）与 B 的<b>整条列带</b>（\(K\) 行 × \(T\) 列）。带子装不进 shared，于是沿 \(K\) 切成 \(n/T\) 段<b>分轮载入</b>：第 \(p\) 轮把 A、B 各一个 \(T\times T\) 子块搬进 shared，部分积加到寄存器累加器，再搬下一轮。复用发生在两处：</p>
+
+<ul>
+  <li><b>shared 内部</b>：一个 \(As\) 元素载入一次后被同 tile 行的 \(T\) 个线程各读一次 → <b>片上复用 \(T\) 次</b>。</li>
+  <li><b>global 层面</b>：\(A[i][k]\) 原本被读 \(n\) 次（每个 \(j\) 一次），现在只被负责第 \(i\) 行带的 \(n/T\) 个 block 各读一次 → <b>显存读次数从 \(n\) 降到 \(n/T\)</b>。</li>
+</ul>
+
+<h3>3.2 闭式推导</h3>
+
+<div class="formula">
+\[ \underbrace{\left(\frac{n}{T}\right)^2}_{\text{block 数}} \times \underbrace{\frac{n}{T}}_{\text{每 block 轮数}} \times \underbrace{2T^2}_{\text{每轮载入元素数}} \;=\; \frac{n^2}{T^2}\cdot\frac{n}{T}\cdot 2T^2 \;=\; \boxed{\dfrac{2n^3}{T}} \]
+</div>
+
+<div class="formula">
+\[ \text{降低倍数} = \frac{L_{\text{naive}}}{L_{\text{tiled}}} = \frac{2n^3}{2n^3/T} = T \]
+</div>
+
+<p><b>降低倍数恰好等于 tile 边长 \(T\)</b>，与 \(n\) 无关。这是本章最重要的一个闭式，第 7、8、20、23 章都会引用它的变体（那些章还要减去 halo 或加上多级 tile 的修正）。</p>
+
+<p>另一个必须记住的等式：<b>shared memory 的读次数没有变</b>。每 block 每轮 \(T^2\) 个线程各读 \(2T\) 个 shared 元素 → 每轮 \(2T^3\)，每 block \((n/T)\cdot 2T^3 = 2nT^2\)，全 grid \((n/T)^2 \cdot 2nT^2 = 2n^3\)。</p>
+
+<div class="formula">
+\[ L_{\text{shared-read}} = 2n^3 \ (\text{与 naive 的 global 读次数相同}),\qquad L_{\text{global}} = \frac{2n^3}{T},\qquad \frac{L_{\text{shared}}}{L_{\text{global}}} = T \]
+</div>
+
+<h3>3.3 手算：\(n=4\)，\(T=2\)（纸上可算完）</h3>
+
+<p>\(C\) 是 4×4，切成 \(2\times2\) 的 tile → <b>4 个 block</b>。\(K=4\)，每轮载入 \(T=2\) 列 → <b>每 block 2 轮</b>。每轮载入 \(As\) 的 4 个元素 + \(Bs\) 的 4 个元素 = <b>8 次 global load</b>。</p>
+
+<table>
+<tr><th>block (by, bx)</th><th>负责的 C tile</th><th>轮 0 载入</th><th>轮 1 载入</th><th>本 block global load</th></tr>
+<tr><td>(0, 0)</td><td>C[0:2, 0:2]</td><td>A[0:2, 0:2] + B[0:2, 0:2] = 8</td><td>A[0:2, 2:4] + B[2:4, 0:2] = 8</td><td>16</td></tr>
+<tr><td>(0, 1)</td><td>C[0:2, 2:4]</td><td>A[0:2, 0:2] + B[0:2, 2:4] = 8</td><td>A[0:2, 2:4] + B[2:4, 2:4] = 8</td><td>16</td></tr>
+<tr><td>(1, 0)</td><td>C[2:4, 0:2]</td><td>A[2:4, 0:2] + B[0:2, 0:2] = 8</td><td>A[2:4, 2:4] + B[2:4, 0:2] = 8</td><td>16</td></tr>
+<tr><td>(1, 1)</td><td>C[2:4, 2:4]</td><td>A[2:4, 0:2] + B[0:2, 2:4] = 8</td><td>A[2:4, 2:4] + B[2:4, 2:4] = 8</td><td>16</td></tr>
+<tr><td colspan="4"><b>tiled 合计</b></td><td><b>4 × 16 = 64</b></td></tr>
+<tr><td colspan="4"><b>naive 合计</b>：每个 C 元素读 \(2K=8\) 个，16 个 C 元素</td><td><b>16 × 8 = 128</b></td></tr>
+</table>
+
+<p>\(128 / 64 = 2 = T\)。<b>正好减半</b>，与闭式一致。注意表里 A[0:2, 0:2] 被 block (0,0) 和 (0,1) 各载入一次——这就是「显存读取次数从 \(n=4\) 降到 \(n/T=2\)」的具体体现。</p>
+
+<h4>python3 镜像（本机实跑，输出贴在下方）</h4>
+
+<pre><code class="language-python">import numpy as np
+n, T = 4, 2
+A = np.arange(1, 17, dtype=np.float32).reshape(n, n)
+B = np.arange(17, 33, dtype=np.float32).reshape(n, n)
+naive = 2*n**3                                   # 每个 C 元素读 2K 个 → 2n^3
+tiled = 0
+C = np.zeros((n, n), np.float32)
+for by in range(n//T):
+    for bx in range(n//T):
+        acc = np.zeros((T, T), np.float32)       # 累加器在寄存器
+        for p in range(n//T):                    # n/T 轮
+            As = np.zeros((T, T), np.float32)    # 模拟 __shared__
+            Bs = np.zeros((T, T), np.float32)
+            for ty in range(T):
+                for tx in range(T):
+                    As[ty, tx] = A[by*T+ty, p*T+tx]; tiled += 1
+                    Bs[ty, tx] = B[p*T+ty, bx*T+tx]; tiled += 1
+            acc += As @ Bs                       # 读 shared 做内积
+        C[by*T:(by+1)*T, bx*T:(bx+1)*T] = acc
+print("naive global loads =", naive, " tiled global loads =", tiled, " ratio =", naive/tiled)
+print("blocks =", (n//T)**2, " rounds/block =", n//T, " loads/block =", (n//T)*2*T*T)
+print("C == A@B :", np.array_equal(C, A@B))
+print("C =\n", C.astype(int))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，逐字粘贴）：</p>
+<pre><code class="language-plaintext">naive global loads = 128  tiled global loads = 64  ratio = 2.0
+blocks = 4  rounds/block = 2  loads/block = 16
+C == A@B : True
+C =
+ [[ 250  260  270  280]
+ [ 618  644  670  696]
+ [ 986 1028 1070 1112]
+ [1354 1412 1470 1528]]
+</code></pre>
+
+<p>镜像同时给出<b>访存计数</b>（128 → 64）与<b>数值正确性</b>（<code>C == A@B</code>）——两者都对，账才不是纸上空谈。</p>
+
+<h3>3.4 放大到真实规模：\(n=1024\) 与 \(n=4096\)</h3>
+
+<table>
+<tr><th>\(n\)</th><th>\(T\)</th><th>block 数 \((n/T)^2\)</th><th>轮数 \(n/T\)</th><th>naive 元素数 \(2n^3\)</th><th>tiled 元素数 \(2n^3/T\)</th><th>降低倍数</th><th>tiled 字节（FP32）</th></tr>
+<tr><td>1024</td><td>16</td><td>4096</td><td>64</td><td>2,147,483,648</td><td>134,217,728</td><td>16×</td><td>0.537 GB</td></tr>
+<tr><td>1024</td><td>32</td><td>1024</td><td>32</td><td>2,147,483,648</td><td>67,108,864</td><td>32×</td><td>0.268 GB</td></tr>
+<tr><td>1024</td><td>64</td><td>256</td><td>16</td><td>2,147,483,648</td><td>33,554,432</td><td>64×</td><td>0.134 GB</td></tr>
+<tr><td>4096</td><td>64</td><td>4096</td><td>64</td><td>137,438,953,472</td><td>2,147,483,648</td><td>64×</td><td>8.590 GB</td></tr>
+<tr><td>64</td><td>4</td><td>256</td><td>16</td><td>524,288</td><td>131,072</td><td>4×</td><td>0.524 MB</td></tr>
+</table>
+
+<p class="cap"><b>表 5-1</b>｜tiled 访存量闭式的数值表。naive 列与 \(T\) 无关（\(2n^3\)），tiled 列严格等于 \(2n^3/T\)。字节数 = 元素数 × 4 B（FP32），只计 A/B 读取，不含 C 写出。全部数字经 python3 复核（§6.3）。</p>
+
+<p>C 的写出：\(n=1024\) 时 \(1024^2\times4\,\text{B}=4.19\,\text{MB}\)，占 \(T=16\) 总流量的 <b>0.775%</b>、\(T=64\) 的 <b>3.03%</b>——大 \(n\) 可忽略，小 \(n\) 或大 \(T\) 不可。第 0 篇 §7.1 的 GEMM 账是「每元素只读一次」的<b>理想下界</b>，本章 \(2n^3/T\) 是<b>单级 tiling 实际值</b>，相差 \(n/T\) 倍（\(n=1024,T=16\) 差 64 倍），这正是第 23 章三级 tile 要吃掉的部分。</p>
+
+<div class="infer">「shared 读次数仍是 \(2n^3\)」的前提是<b>每线程每轮读 \(2T\) 个 shared 元素、不做寄存器级复用</b>，即本章「一线程一 C 元素」的写法；寄存器级 tiling 会把它也降下来（§6.2、第 23 章），所以 \(2n^3\) 不是所有 tiled GEMM 的下界。</div>
+
+<h2 id="kernel">4. tiled kernel 与两个 barrier：各自防什么</h2>
+
+<h3>4.1 完整 kernel</h3>
+
+<p>本章主代码，把 §3 的账原样翻译成 CUDA：一个 block 算一个 \(T\times T\) 的 C tile，\(T^2\) 个线程各算一个 C 元素，沿 \(K\) 分 \(\lceil n/T\rceil\) 轮载入。<b>教学简化示意，本机无 nvcc、无 NVIDIA GPU，未编译未运行</b>；数值行为与访存计数由 §3.3 的 python3 镜像独立验证。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：tiled matmul（方阵 n×n，行主序）
+// 一个 block 负责一个 T×T 的 C tile；block 内 T×T 个线程各算一个 C 元素。
+// 未编译未运行。数值行为见 §3.3 的 python3 镜像。
+template &lt;int T&gt;
+__global__ void matmul_tiled(const float* __restrict__ A,
+                             const float* __restrict__ B,
+                             float* __restrict__ C, int n) {
+  __shared__ float As[T][T];        // 静态 shared：2*T*T*4 字节 / block
+  __shared__ float Bs[T][T];
+
+  const int tx = threadIdx.x;       // block 内列号
+  const int ty = threadIdx.y;       // block 内行号
+  const int row = blockIdx.y * T + ty;   // 该线程负责的 C 行
+  const int col = blockIdx.x * T + tx;   // 该线程负责的 C 列
+  float acc = 0.0f;                 // 累加器全程留在寄存器
+
+  const int nPhases = (n + T - 1) / T;   // 向上取整，处理 n 不是 T 的倍数
+  for (int p = 0; p &lt; nPhases; ++p) {
+    // ---- phase 1：载入。每线程各搬一个 A 元素、一个 B 元素 ----
+    const int aCol = p * T + tx;    // A 的列沿 K 前进
+    const int bRow = p * T + ty;    // B 的行沿 K 前进
+    As[ty][tx] = (row &lt; n &amp;&amp; aCol &lt; n) ? A[row * n + aCol] : 0.0f;
+    Bs[ty][tx] = (bRow &lt; n &amp;&amp; col &lt; n) ? B[bRow * n + col] : 0.0f;
+
+    __syncthreads();                // ===== barrier #1 =====
+
+    // ---- phase 2：计算。读 shared，写寄存器 ----
+    #pragma unroll
+    for (int k = 0; k &lt; T; ++k)
+      acc += As[ty][k] * Bs[k][tx];
+
+    __syncthreads();                // ===== barrier #2 =====
+  }
+  if (row &lt; n &amp;&amp; col &lt; n) C[row * n + col] = acc;
+}
+
+// host 侧启动（示意）：
+//   dim3 block(T, T);
+//   dim3 grid((n + T - 1) / T, (n + T - 1) / T);
+//   matmul_tiled&lt;16&gt;&lt;&lt;&lt;grid, block&gt;&gt;&gt;(dA, dB, dC, n);
+</code></pre>
+
+<p>三个细节值得停一下：</p>
+
+<ul>
+  <li><b>载入索引与计算索引不同。</b>载入时线程 \((ty,tx)\) 写 <code>As[ty][tx]</code>（沿列展开），计算时读 <code>As[ty][k]</code>（沿行展开）。<b>同一数组、两种访问方向</b>——这正是 §5 bank conflict 的来源。</li>
+  <li><b>累加器 <code>acc</code> 从不落 shared</b>，在寄存器里活过整个 \(K\) 循环：中间结果绝不往慢的地方放。</li>
+  <li><b><code>T</code> 是模板参数而非运行时变量</b>：shared 大小编译期已知，循环可完全展开、索引可常量折叠。运行时 <code>T</code> 会让编译器保守分配寄存器，甚至把小数组推进 local（§1.2）。</li>
+</ul>
+
+<h3>4.2 两个 barrier 各自防什么</h3>
+
+<div class="trap"><b>两个 <code>__syncthreads()</code> 防的是两件不同的事，少任何一个都错。</b><br>
+<b>#1（载入后、计算前）</b>：防「还没载完就开始算」。线程 \((0,0)\) 可能跑得比 \((15,15)\) 快，无 barrier 时它读到的 <code>As[15][15]</code> 还是上一轮旧值或未初始化垃圾。<b>它保证「读到的已经写好」。</b><br>
+<b>#2（计算后、下一轮载入前）</b>：防「下一轮载入覆盖还在被读的 tile」。快线程已进 \(p+1\) 轮写 <code>As[ty][tx]</code>，慢线程还在 \(p\) 轮读 <code>As[ty][k]</code>——同址读写竞态。<b>它保证「要写的不会踩到正在读的」。</b></div>
+
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="tiled matmul 的载入-同步-计算三相位流水，以及去掉第二个 barrier 后的读写竞态">
+  <defs>
+    <marker id="c05f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#b3261e"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">一轮 = 载入 → barrier #1 → 计算 → barrier #2</text>
+
+  <g font-size="11" font-weight="bold" fill="#2456c4" text-anchor="middle">
+  <text x="250" y="62">barrier #1</text><text x="460" y="62">barrier #2</text><text x="670" y="62">barrier #1</text>
+  </g>
+  <g stroke="#2456c4" stroke-width="2" stroke-dasharray="5 3">
+  <line x1="250" y1="70" x2="250" y2="134"/><line x1="460" y1="70" x2="460" y2="134"/><line x1="670" y1="70" x2="670" y2="134"/>
+  </g>
+  <g stroke-width="1.3">
+  <rect x="60" y="80" width="170" height="44" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="270" y="80" width="170" height="44" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  <rect x="480" y="80" width="170" height="44" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="690" y="80" width="170" height="44" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  <rect x="60" y="212" width="170" height="44" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="270" y="212" width="170" height="44" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  </g>
+  <rect x="480" y="212" width="170" height="44" rx="6" fill="#fff2f0" stroke="#b3261e" stroke-width="1.6"/>
+  <g font-size="11.5" fill="#2a3040" text-anchor="middle">
+  <text x="145" y="98">① 载入 As/Bs(p)</text><text x="355" y="98">② 计算 acc += As·Bs</text>
+  <text x="565" y="98">③ 载入 As/Bs(p+1)</text><text x="775" y="98">④ 计算(p+1)</text>
+  <text x="145" y="230">载入(p)</text><text x="355" y="230">计算(p) 仍在读 As</text>
+  </g>
+  <text x="565" y="230" font-size="11.5" fill="#b3261e" text-anchor="middle">载入(p+1) 覆盖 As</text>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="145" y="114">global → shared</text><text x="355" y="114">读 shared，写寄存器</text>
+  <text x="565" y="114">覆盖同一块 shared</text><text x="775" y="114">读新的 tile</text>
+  <text x="670" y="152">同 #1</text>
+  <text x="145" y="246">shared 写入 tile p</text><text x="355" y="246">慢线程还没读完</text><text x="565" y="246">快线程已经写新值</text>
+  <text x="450" y="362">__syncthreads() 必须被 block 内所有线程执行到；放进分歧分支会挂死或行为未定义</text>
+  </g>
+  <g font-size="11" fill="#2456c4" text-anchor="middle">
+  <text x="250" y="152">防：还没载完就开始算</text><text x="460" y="152">防：下一轮载入覆盖正在被读的 tile</text>
+  </g>
+  <text x="60" y="178" font-size="12" font-weight="bold" fill="#1f7a49">正确：两个 barrier 都在</text>
+  <text x="60" y="202" font-size="12" font-weight="bold" fill="#b3261e">错误：去掉 barrier #2</text>
+  <line x1="442" y1="234" x2="478" y2="234" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#c05f2a)"/>
+  <text x="460" y="206" font-size="11" font-weight="bold" fill="#b3261e" text-anchor="middle">竞态</text>
+  <g font-size="11.5" fill="#2a3040">
+  <text x="60" y="282">线程 A 读到的 As[ty][k] 可能是 tile p 也可能是 tile p+1 的值——结果错，且错得不确定。</text>
+  <text x="60" y="306">更糟的是不一定每次都错：规模小、warp 少时可能碰巧全对，规模一大就崩，最难查的一类 bug。</text>
+  </g>
+  <text x="450" y="338" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">#1 保「读到的已经写好」；#2 保「要写的不会踩到正在读的」</text>
+</svg>
+</div>
+<p class="cap"><b>图 5-2</b>｜三相位与两个 barrier 的位置。上排正确：#1 隔开「写 shared」与「读 shared」，#2 隔开「读 shared」与「下一轮写 shared」。下排是去掉 #2 的竞态：同一块 <code>As</code> 被慢线程读、被快线程写。barrier 是 <b>block 级</b>的，跨 block 不同步——所以 §3 的复用只能发生在 block 内，跨 block 复用只能靠 L2。</p>
+
+<div class="infer">「少一个 barrier 不一定每次都错」是工程经验判断：竞态是否显形取决于 warp 调度顺序、block 内线程数、编译器把哪些读提前/合并。它<b>不是</b>「可以省略」的理由——CUDA 内存模型下这是未定义行为，任何一次正确都是运气。本机无法运行验证，此判断依据同步语义而非实测。</div>
+
+<h3>4.3 边界处理：\(n\) 不是 \(T\) 的整数倍</h3>
+
+<p>真实矩阵边长几乎从不是 16 或 32 的倍数。办法是<b>向上取整划分 + 越界补零</b>：grid 每边 \(\lceil n/T\rceil\) 个 block，轮数也是 \(\lceil n/T\rceil\)，载入时用条件表达式把越界位置填 <code>0.0f</code>。补零不影响结果（\(0\times x=0\) 对内积无贡献），写出时再用 <code>if (row &lt; n &amp;&amp; col &lt; n)</code> 守住 C 的边界。</p>
+
+<p>手算 \(n=5, T=2\)：grid \(3\times3=9\) 个 block，每 block 3 轮，每轮 8 个载入槽 → <b>216 个槽</b>，真正读到有效数据的只有 <b>150 个</b>，<b>66 个补零</b>（30.6% 浪费）。naive 是 \(2\times5^3=250\) 次 → 降低倍数只有 \(250/216 = 1.157\)，<b>远小于 \(T=2\)</b>。</p>
+
+<pre><code class="language-python">import math
+n, T = 5, 2
+nb = math.ceil(n/T)                       # 每边 3 个 block
+slots = nb*nb * nb * 2*T*T                # 越界槽位也发一次载入指令
+ok = lambda r0, c0: sum(r0+ty &lt; n and c0+tx &lt; n for ty in range(T) for tx in range(T))
+useful = sum(ok(by*T, p*T) + ok(p*T, bx*T) for by in range(nb) for bx in range(nb) for p in range(nb))
+print("blocks =", nb*nb, " rounds =", nb, " slots =", slots)
+print("useful =", useful, " zero-filled =", slots-useful)
+print("naive =", 2*n**3, " ratio =", 2*n**3/slots)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：</p>
+<pre><code class="language-plaintext">blocks = 9  rounds = 3  slots = 216
+useful = 150  zero-filled = 66
+naive = 250  ratio = 1.1574074074074074
+</code></pre>
+
+<div class="keypoint"><b>闭式 \(2n^3/T\) 的前提是 \(T \mid n\)。</b>不整除时降低倍数退化：\(n\) 越大、\(T\) 相对越小，浪费越可忽略（\(n=1024,T=16\) 整除，浪费 0；\(n=1000,T=32\) 每边补到 1024，槽位浪费约 \((1024/1000)^2-1=4.9\%\)）。工程上常<b>把矩阵 pad 到 tile 的倍数</b>，或「主 kernel 处理整除部分 + 边界 kernel 处理余量」两段式。</div>
+
+<div class="trap">补零守卫 <code>(row &lt; n &amp;&amp; aCol &lt; n) ? ... : 0.0f</code> 会让 warp 内部分线程走不同分支 → <b>控制分歧</b>。但分歧只发生在<b>边界 block</b>，内部 block 条件恒真，不付额外代价（第 6 章细算）。另外<b>不要</b>把 <code>__syncthreads()</code> 放进 <code>if (row &lt; n)</code>——边界 block 的部分线程到不了 barrier，直接挂死。</div>
+
+<h2 id="bank">5. bank 结构与 conflict：32-way 怎么来，padding 怎么消</h2>
+
+<h3>5.1 为什么 shared memory 要分 bank</h3>
+
+<p>shared memory 要在一拍里服务整个 warp 的 32 个请求。若它是单端口 SRAM，32 个请求只能串行，「片上快速」就失去意义。硬件的解法是<b>把地址空间切成 32 个可并行访问的存储体（bank）</b>，每 bank 宽 4 B：32 个请求落 32 个不同 bank 就能一拍服务完，吞吐 <b>32 × 4 B = 128 B / 请求</b>。</p>
+
+<div class="formula">
+\[ \text{bank} = \left\lfloor \frac{\text{byte\_address}}{4} \right\rfloor \bmod 32 \]
+</div>
+
+<p>FP32（4 B）下 byte_address = 4 × 线性下标，故 <b>bank = 线性下标 mod 32</b>。二维数组 <code>tile[R][P]</code>（<code>P</code> 是<b>行距 pitch</b>，每行占多少元素）的线性下标 = 行号 × P + 列号：</p>
+
+<div class="formula">
+\[ \text{bank}\big(\texttt{tile}[r][c]\big) = (r\cdot P + c) \bmod 32 \qquad (\text{fp32}) \]
+</div>
+
+<p>三种落点，务必分清：</p>
+
+<table>
+<tr><th>warp 内 32 个 lane 的访问</th><th>硬件行为</th><th>算不算冲突</th></tr>
+<tr><td>落在 32 个<b>不同 bank</b></td><td>一拍服务完，128 B 全部有效</td><td>无冲突</td></tr>
+<tr><td><b>同一 bank 的同一地址</b>（同一 32-bit 字）</td><td><b>broadcast</b>：取一次发给所有需要的 lane</td><td><b>不算冲突</b></td></tr>
+<tr><td><b>同一 bank 的不同地址</b></td><td>串行化：几个不同地址就分几拍</td><td><b>n-way conflict</b></td></tr>
+</table>
+
+<div class="trap">「同一 bank」不等于「冲突」。<b>32 个线程全读同一地址是 broadcast，一拍搞定</b>（constant memory 的整个设计就建立在这上面）。冲突的定义是「同 bank <b>且</b> 不同地址」。且 bank conflict 只在<b>同一 warp 的一条指令</b>内判定；不同 warp 之间不叫 conflict，那是正常排队。</div>
+
+<h3>5.2 手算：为什么 <code>tile[32][32]</code> 的跨行访问是 32-way</h3>
+
+<p>设 warp 的 32 个 lane 各负责 tile 的<b>一行</b>：lane \(t\) 读 <code>tile[t][k]</code>，\(k\) 这一拍是同一常数（内积循环的当前 \(k\)）。行距 \(P=32\)：</p>
+
+<div class="formula">
+\[ \text{bank} = (t\cdot 32 + k)\bmod 32 = k \bmod 32 \quad\text{——与 } t \text{ 无关！} \]
+</div>
+
+<p><b>32 个 lane 全落同一 bank</b> 且地址各不相同 → <b>32-way conflict</b>，一个请求串行 32 拍，shared 的带宽优势被削掉 32 倍。padding 一行成 <code>tile[32][33]</code>，行距 \(P=33\)：</p>
+
+<div class="formula">
+\[ \text{bank} = (t\cdot 33 + k)\bmod 32 = (t + k)\bmod 32 \quad\text{——} t=0..31 \text{ 恰好遍历 32 个 bank} \]
+</div>
+
+<p><b>无冲突</b>。代价：每行多 4 B，整个 tile 多 \(32\times4 = 128\,\text{B}\)（1024 → 1056 B，+3.1%）。用 3% 容量换 32 倍 shared 吞吐，是 GPU 编程里性价比最高的一行代码。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 412" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="32 个 bank 的落点对照：行距 32 时全落 bank 0 造成 32 路冲突，行距 33 时均匀落满 32 个 bank">
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一份 tile，两种行距，两种命运</text>
+  <text x="450" y="52" font-size="12" fill="#5a6272" text-anchor="middle">bank = (byte_address / 4) % 32；fp32 下 word 号 = 行号 × 行距 + 列号</text>
+  <line x1="455" y1="76" x2="455" y2="380" stroke="#e3e7ee" stroke-width="1.4"/>
+
+  <text x="240" y="88" font-size="12.5" font-weight="bold" fill="#b3261e" text-anchor="middle">tile[32][32]：lane t 读 tile[t][0]</text>
+  <text x="240" y="108" font-size="11" fill="#5a6272" text-anchor="middle">行距 32 → bank = (32t+0) % 32 = 0</text>
+  <line x1="45" y1="330" x2="435" y2="330" stroke="#5a6272" stroke-width="1.2"/>
+  <rect x="50" y="130" width="8" height="200" fill="#b3261e"/>
+  <line x1="62" y1="328" x2="430" y2="328" stroke="#dfe3ea" stroke-width="4" stroke-dasharray="8 4"/>
+  <text x="70" y="150" font-size="11.5" font-weight="bold" fill="#b3261e">32 路冲突</text>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="54" y="348">0</text><text x="102" y="348">4</text><text x="150" y="348">8</text><text x="198" y="348">12</text>
+  <text x="246" y="348">16</text><text x="294" y="348">20</text><text x="342" y="348">24</text><text x="390" y="348">28</text>
+  </g>
+  <text x="45" y="372" font-size="11.5" fill="#2a3040">一个 warp 请求要串行 32 次才服务完</text>
+
+  <text x="670" y="88" font-size="12.5" font-weight="bold" fill="#1f7a49" text-anchor="middle">tile[32][33]：lane t 读 tile[t][0]</text>
+  <text x="670" y="108" font-size="11" fill="#5a6272" text-anchor="middle">行距 33 → bank = (33t+0) % 32 = t</text>
+  <line x1="485" y1="330" x2="875" y2="330" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="490" y1="326" x2="870" y2="326" stroke="#2f9e63" stroke-width="8" stroke-dasharray="8 4"/>
+  <text x="490" y="300" font-size="11.5" font-weight="bold" fill="#1f7a49">32 个 bank 各 1 次</text>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="494" y="348">0</text><text x="542" y="348">4</text><text x="590" y="348">8</text><text x="638" y="348">12</text>
+  <text x="686" y="348">16</text><text x="734" y="348">20</text><text x="782" y="348">24</text><text x="830" y="348">28</text>
+  </g>
+  <text x="485" y="372" font-size="11.5" fill="#2a3040">一次服务完，128 B 全部有效</text>
+
+  <text x="450" y="398" font-size="11" fill="#5a6272" text-anchor="middle">同 bank 同一地址 = broadcast（不算冲突）；同 bank 不同地址 = n-way conflict（串行 n 次）</text>
+</svg>
+</div>
+<p class="cap"><b>图 5-3</b>｜一个 warp 的 32 次 shared 访问在 32 个 bank 上的落点。左：行距 32，全压在 bank 0，柱高 = 该 bank 上的<b>不同地址数</b>（冲突路数 32）。右：行距 33，32 个 bank 各 1 次，一拍服务完。柱高按「路数/32 × 200 px」缩放，灰短桩 = 0 次。此图对应 \(k=0\)、fp32、lane 号映射到行号；其他 \(k\) 只是整体旋转 bank 编号，路数不变。</p>
+
+<h4>python3 枚举验证（本机实跑）</h4>
+
+<pre><code class="language-python">def warp_banks(pitch, cross, k=0, elem=4):
+    """返回 (冲突路数, 用到的 bank 数)。cross=True 表示 lane t 读 tile[t][k]。"""
+    per_bank = {}
+    for t in range(32):
+        idx = t*pitch + k if cross else k*pitch + t
+        word = idx*elem // 4                 # 32-bit 字号；bank 按字编号
+        per_bank.setdefault(word % 32, set()).add(word)   # 同字 = broadcast，只算一次
+    ways = max(len(s) for s in per_bank.values())
+    return ways, len(per_bank)
+
+print("tile[32][32] cross tile[t][0] :", warp_banks(32, True))
+print("tile[32][33] cross tile[t][0] :", warp_banks(33, True))
+print("tile[32][32] row   tile[0][t] :", warp_banks(32, False))
+for T in (4, 8, 16, 32, 64):
+    print("T=%2d  cross pitch=%2d -> %s   cross pitch=%2d -> %s"
+          % (T, T, warp_banks(T, True), T+1, warp_banks(T+1, True)))
+print("fp16 pitch32 cross:", warp_banks(32, True, elem=2),
+      " fp16 pitch33:", warp_banks(33, True, elem=2))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴）：</p>
+<pre><code class="language-plaintext">tile[32][32] cross tile[t][0] : (32, 1)
+tile[32][33] cross tile[t][0] : (1, 32)
+tile[32][32] row   tile[0][t] : (1, 32)
+T= 4  cross pitch= 4 -> (4, 8)   cross pitch= 5 -> (1, 32)
+T= 8  cross pitch= 8 -> (8, 4)   cross pitch= 9 -> (1, 32)
+T=16  cross pitch=16 -> (16, 2)   cross pitch=17 -> (1, 32)
+T=32  cross pitch=32 -> (32, 1)   cross pitch=33 -> (1, 32)
+T=64  cross pitch=64 -> (32, 1)   cross pitch=65 -> (1, 32)
+fp16 pitch32 cross: (16, 2)  fp16 pitch33: (1, 32)
+</code></pre>
+
+<p>元组第一位是冲突路数，第二位是用到的 bank 数。规律：<b>路数 = \(\gcd(P,32)\)，用到的 bank 数 = \(32/\gcd(P,32)\)</b>（上面每一行输出都符合）。<b>任何与 32 互素的行距（fp32 下即任何奇数行距）都能消掉跨行冲突</b>，这就是 padding 的数学本质。</p>
+
+<h3>5.3 关键澄清：§4 那个 tiled matmul 其实没有 bank conflict</h3>
+
+<p><b>bank conflict 取决于「warp 内 lane 号 → 地址」的映射，不取决于数组怎么声明。</b>§4 用 <code>dim3 block(T, T)</code>，线性 lane 号 = <code>ty * T + tx</code>，所以<b>warp 内变化最快的是 <code>tx</code>（列号）</b>：</p>
+
+<table>
+<tr><th>\(T\)</th><th>一个 warp 覆盖的 (ty, tx)</th><th><code>As[ty][k]</code></th><th><code>Bs[k][tx]</code></th><th>路数</th></tr>
+<tr><td>32</td><td>ty 固定，tx = 0..31</td><td>32 lane <b>同一地址</b> → broadcast</td><td>步长 1 → 32 个不同 bank</td><td><b>1</b></td></tr>
+<tr><td>16</td><td>ty ∈ {0,1}，tx = 0..15 各两轮</td><td>2 地址落 2 bank，各 broadcast 给 16 lane</td><td>16 地址，每个被 2 lane 同址读</td><td><b>1</b></td></tr>
+<tr><td>8</td><td>ty ∈ {0..3}，tx = 0..7 各四轮</td><td>4 地址落 4 bank，各 broadcast 给 8 lane</td><td>8 地址，每个被 4 lane 同址读</td><td><b>1</b></td></tr>
+</table>
+
+<p class="cap"><b>表 5-2</b>｜§4 kernel 在 \(k=0\) 时的 bank 落点，python3 枚举复核：三种 \(T\) 下 <code>As</code>、<code>Bs</code> 路数都是 1。<b>经典 tiled matmul 天然无冲突</b>——载入沿列展开（步长 1），计算时 A 侧同址 broadcast、B 侧步长 1。</p>
+
+<p>32-way 什么时候真出现？<b>lane 号映射到行号、且行距是 32 的倍数时</b>：<b>矩阵转置</b>（padding 成 <code>[32][33]</code> 是标准修法）；<b>按行分工的 kernel</b>（attention 里 lane 对应 query 行、stencil 里对应网格行，读 <code>tile[lane][k]</code>）；<b><code>blockDim.x</code> 很小</b>（如 <code>dim3(1,32)</code>，warp 内 <code>threadIdx.y</code> 各不相同）；<b>归约 / scan 的 stride 阶段</b>（stride 为 2 的幂时撞同 bank，第 10、11 章）。</p>
+
+<div class="keypoint"><b>判定姿势：</b>写出「lane 号 \(t\) → 线性下标」表达式，代入 \(\text{下标}\bmod 32\)，数有几个<b>不同 bank</b>、每 bank 上几个<b>不同的字</b>。别凭「列访问所以有冲突」这种口号判断——§4 kernel 就是反例。demo 可直接切换这个映射。</div>
+
+<h3>5.4 元素宽度不是 4 B 时，padding 的结论要重算</h3>
+
+<div class="trap"><b>「padding 一个元素消冲突」只对 4 B 元素成立。</b>bank 永远按 <b>32-bit 字</b>编号：<br>
+<b>fp16 / bf16（2 B）</b>：两元素共用一个字。行距 32 个 fp16 = 64 B = 16 个字 → word 步长 16 而非 32 → <b>16-way（不是 32-way）</b>，落 2 个 bank。padding 到 33 个元素 = 66 B，word 号变成 \(\lfloor(33t+k)/2\rfloor\)，枚举后确实落满 32 bank（§5.2 输出末行），但<b>推导与 fp32 完全不同</b>，不能照搬「奇数行距就行」。<br>
+<b>double / fp64（8 B）</b>：一个元素占<b>两个</b>字，warp 的 32 次访问共 256 B &gt; 128 B，<b>不可能落进 32 个不同 bank</b>——「32 lane 落 32 bank」判据在 8 B 元素上不适用。</div>
+
+<div class="infer">宽访问的服务方式依计算能力而异：本系列的理解是硬件把它<b>拆成多相</b>（如 64-bit 按 16 线程一相），冲突在<b>每相内部</b>判定。用此模型枚举 double 跨行访问：行距 32 → 每相 16 路；33 → 每相 1 路；34 → 每相 2 路。<b>这是「bank 按 4 B 字编号 + 宽访问分相」推出的结论，不是实测</b>；分相宽度以 Programming Guide 的 Shared Memory 与对应 Compute Capability 小节为准。fp16「同一字内两个 half 不算冲突」则是文档 broadcast 规则的直接推论。</div>
+
+<h2 id="tension">6. tiling 与 occupancy 的张力：T 不是越大越好</h2>
+
+<h3>6.1 三条约束一起夹住 T</h3>
+
+<p>§3 说降低倍数 = \(T\)，看起来 \(T\) 越大越好。但 \(T\) 增大同时推高三个占用量，每一个都会反噬：</p>
+
+<div class="formula">
+\[ S_b = 2T^2 \times 4\,\text{B} \quad(\text{As + Bs}),\qquad T_b = T^2 \quad(\text{一线程一 C 元素}),\qquad \mathrm{AI} = \frac{2n^3}{(2n^3/T)\cdot 4} = \frac{T}{4}\ \text{FLOP/B} \]
+</div>
+
+<p>驻留 block 数由<b>最紧的那条约束</b>决定（第 4 章 occupancy 公式的简化版，此处忽略寄存器）：</p>
+
+<div class="formula">
+\[ B_{\text{resident}} = \min\!\left(\left\lfloor \frac{S_{sm}}{S_b} \right\rfloor,\ \left\lfloor \frac{T_{sm}}{T_b} \right\rfloor,\ B_{sm}\right) \]
+</div>
+
+<p>A100 代入 \(S_{sm}=164\,\text{KB}=167936\,\text{B}\)、\(T_{sm}=2048\)、\(B_{sm}=32\)（<a href="pmpp-t0-overview.html#hw">表 0-1</a>）：</p>
+
+<table>
+<tr><th>\(T\)</th><th>\(S_b\) = 2T²·4 B</th><th>\(T_b\) = T²（封顶 1024）</th><th>smem 限 \(\lfloor S_{sm}/S_b\rfloor\)</th><th>线程限 \(\lfloor T_{sm}/T_b\rfloor\)</th><th>综合驻留 block</th><th>AI = T/4</th></tr>
+<tr><td>4</td><td>128 B</td><td>16</td><td>1312</td><td>128</td><td><b>32</b>（被 \(B_{sm}\) 卡）</td><td>1.0</td></tr>
+<tr><td>8</td><td>512 B</td><td>64</td><td>328</td><td>32</td><td><b>32</b>（被 \(B_{sm}\) 卡）</td><td>2.0</td></tr>
+<tr><td>16</td><td>2048 B = 2 KB</td><td>256</td><td>82</td><td>8</td><td><b>8</b>（被线程卡）</td><td>4.0</td></tr>
+<tr><td>32</td><td>8192 B = 8 KB</td><td>1024</td><td>20</td><td>2</td><td><b>2</b>（被线程卡）</td><td>8.0</td></tr>
+<tr><td>64</td><td>32768 B = 32 KB</td><td>4096 → <b>超上限</b></td><td><b>5</b></td><td>2（须 coarsening）</td><td><b>2</b></td><td>16.0</td></tr>
+</table>
+
+<p class="cap"><b>表 5-3</b>｜A100 上 \(T\) 的三条约束。只看共享内存（「smem 限」列）：\(T=16\to82\)、\(T=32\to20\)、\(T=64\to\lfloor164/32\rfloor=5\)；<b>综合驻留还要被线程上限与 \(B_{sm}\) 夹</b>：\(T=16\) 实际只驻留 8 个 block、\(T=32\) 只有 2 个。\(T=64\) 时 \(T^2=4096&gt;1024\)，<b>「一线程一 C 元素」非法</b>，必须 thread coarsening（此时 \(T_b\ne T^2\)）。</p>
+
+<div class="trap">\(T=64\) 那一行有两个口径：<b>「smem 限 5」只考虑共享内存</b>（\(164/32=5.125\to5\)），<b>「综合 2」再叠加每 block 1024 线程上限</b>；把前者当 occupancy 会高估 2.5 倍。另外静态 <code>__shared__</code> 上限 <b>48 KB / block</b>：\(T=64\) 的 32 KB 还行，\(T=128\) 需 \(2\times128^2\times4=131072\,\text{B}=128\,\text{KB}\)，<b>必须改用动态 shared + <code>cudaFuncSetAttribute(cudaFuncAttributeMaxDynamicSharedMemorySize)</code> 提额</b>，否则编译或启动失败。</div>
+
+<h3>6.2 定量结论：单级 shared tiling 在 FP32 上够不够？</h3>
+
+<p>\(\mathrm{AI} = T/4\)（只计 A/B 读取），A100 FP32 脊点 9.56 FLOP/B（表 0-1 / 0-2，第 0 篇 §4.4）：</p>
+
+<div class="formula">
+\[ \frac{T}{4} \ge 9.56 \;\Longrightarrow\; T \ge 38.25 \]
+</div>
+
+<p>即 <b>\(T=16\)（AI=4）与 \(T=32\)（AI=8）都还在带宽瓶颈区</b>，只有 \(T \ge 40\) 越过脊点；而 \(T=32\) 已撞 1024 线程上限，\(T=64\) 必须 coarsening。把 C 写出算进去更保守：\(n=1024\) 时 \(T=32\) 的 AI 是 <b>7.877</b>，\(T=64\) 是 <b>15.515</b>。由此得到本章最重要的工程结论：</p>
+
+<div class="keypoint"><b>「加大 shared tile」这条路在 \(T=32\) 附近就走完了。</b>要继续降访存，必须把复用<b>再往寄存器推一层</b>：每线程从 shared 读一小片（如 8×1 的 A 片段与 1×8 的 B 片段），在寄存器里做 8×8 外积累加。这样一个线程算 64 个 C 元素，shared 读次数也降下来，等效 \(T\) 远大于 32 而线程数不超上限。这就是 CUTLASS 的 <b>block tile → warp tile → instruction tile</b> 三级结构（§8.1）与第 23 章的全部内容。<b>本章的 \(2n^3/T\) 是单级 tiling 的账，不是 GEMM 的极限。</b></div>
+
+<h3>6.3 数值验证片段</h3>
+
+<pre><code class="language-python">S_sm, T_sm, B_sm = 164*1024, 2048, 32      # A100，表 0-1
+bw, peak = 2039e9, 19.5e12                 # 表 0-2 带宽 / 表 0-1 FP32 峰值
+n = 1024
+print(" T  smem/blk  thr/blk  smem-lim  thr-lim  resident   AI(A+B)   AI(+C)")
+for T in (4, 8, 16, 32, 64):
+    smem = 2*T*T*4
+    thr = min(T*T, 1024)                   # T=64 需 thread coarsening，此处封顶
+    sb, tb = S_sm//smem, T_sm//thr
+    res = min(sb, tb, B_sm)
+    ai_ab = (2*n**3) / (2*n**3/T*4)
+    ai_c  = (2*n**3) / (2*n**3/T*4 + n*n*4)
+    print("%2d %9d %8d %9d %8d %9d %9.3f %8.4f" % (T, smem, thr, sb, tb, res, ai_ab, ai_c))
+print("ridge = %.4f   T needed = %.3f" % (peak/bw, 4*peak/bw))
+for n, T in ((1024,16),(1024,32),(4096,64),(64,4)):
+    nv, td = 2*n**3, 2*n**3//T
+    print("n=%4d T=%2d naive=%13d tiled=%12d reduce=%2d  %.4f GB  %.4f ms"
+          % (n,T,nv,td,nv//td,td*4/1e9,td*4/bw*1e3))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；时间列只计 A/B 读取字节 / 2039 GB/s，是<b>带宽下界</b>而非实测）：</p>
+<pre><code class="language-plaintext"> T  smem/blk  thr/blk  smem-lim  thr-lim  resident   AI(A+B)   AI(+C)
+ 4       128       16      1312      128        32     1.000   0.9981
+ 8       512       64       328       32        32     2.000   1.9922
+16      2048      256        82        8         8     4.000   3.9690
+32      8192     1024        20        2         2     8.000   7.8769
+64     32768     1024         5        2         2    16.000  15.5152
+ridge = 9.5635   T needed = 38.254
+n=1024 T=16 naive=   2147483648 tiled=   134217728 reduce=16  0.5369 GB  0.2633 ms
+n=1024 T=32 naive=   2147483648 tiled=    67108864 reduce=32  0.2684 GB  0.1317 ms
+n=4096 T=64 naive= 137438953472 tiled=  2147483648 reduce=64  8.5899 GB  4.2128 ms
+n=  64 T= 4 naive=       524288 tiled=      131072 reduce= 4  0.0005 GB  0.0003 ms
+</code></pre>
+
+<div class="infer">表 5-3 与上面输出<b>都没计寄存器约束</b>。真实驻留还要满足 \(\lfloor R_{sm}/(R_t\cdot T_b)\rfloor\)，\(R_t\) 由编译器决定：本章这种简单 kernel 约 20–40 个寄存器，\(T=16\)（256 线程）时寄存器限约 \(65536/(32\times256)=8\) 个 block，与线程限同量级；第 23 章的寄存器级 tiling 会让 \(R_t\) 涨到 128–256，届时<b>寄存器往往才是卡住 occupancy 的那一条</b>。具体值须用 <code>-Xptxas -v</code> 查，本机无 nvcc，给不出实测 \(R_t\)。</div>
+
+<h2 id="demo">7. 交互 demo：tile 尺寸 → 访存量与 bank 落点</h2>
+
+<p>这个 demo 把本章两笔账放在一起拖：<b>上半</b>是 tile 划分与一个 block 的载入范围（由 \(n\)、\(T\) 决定），<b>下半</b>是一个 warp 的 32 次 shared 访问在 32 个 bank 上的落点（由访问模式决定）。两者共用同一个 \(T\)，正好让你看到 §6 的张力：<b>\(T\) 拖大，访存量掉下去，smem 占用和冲突路数却可能顶上来</b>。</p>
+
+<p>模式选择框给的是<b>「lane 号 \(t\) 映射到哪个下标」</b>，不是含糊的「行访问/列访问」（§5.3 已说明后者会误导）。<code>tile[t][k]</code> = lane 号进<b>行号</b>（步长 = 行距）；<code>tile[k][t]</code> = lane 号进<b>列号</b>（步长 1）。padding 选项把声明改成 <code>[T][T+1]</code>，即行距 \(T+1\)。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="p1">n=1024 T=16 跨行</button>
+    <button type="button" data-p="p2">n=1024 T=32 无 padding</button>
+    <button type="button" data-p="p3">n=1024 T=32 padding</button>
+    <button type="button" data-p="p4">n=4096 T=64 smem 吃紧</button>
+    <button type="button" data-p="p5">n=64 T=4 教学小例</button>
+    <button type="button" data-p="p6">n=1024 T=32 同行</button>
+  </div>
+  <div class="ctl">
+    <label>矩阵边长 n <input id="c05s-n" type="range" min="6" max="12" step="1" value="10"><span class="val" id="c05v-n">1024</span></label>
+    <label>TILE 边长 T <input id="c05s-tile" type="range" min="0" max="4" step="1" value="2"><span class="val" id="c05v-tile">16</span></label>
+    <label>warp 访问模式
+      <select id="c05s-mode">
+        <option value="cross" selected>tile[t][k]：lane→行号，步长 T</option>
+        <option value="row">tile[k][t]：lane→列号，步长 1</option>
+        <option value="crosspad">tile[t][k] + [T][T+1]：步长 T+1</option>
+        <option value="rowpad">tile[k][t] + [T][T+1]：步长 1</option>
+      </select>
+    </label>
+  </div>
+  <div class="out-grid" id="c05dm-out"></div>
+  <p class="dnote" id="c05dm-note">拖动滑块或点预置按钮。</p>
+</div>
+
+<div class="fig">
+<svg id="c05dm-svg" viewBox="0 0 900 660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="上半：A 行条、B 列条与 C tile 的载入范围示意；下半：32 个 bank 的竖条与当前 warp 的访问落点">
+  <text x="450" y="24" font-size="14.5" font-weight="bold" fill="#1a1f2e" text-anchor="middle">上：一个 block 的载入范围　下：一个 warp 的 32 次 shared 访问落点</text>
+
+  <g font-size="12" font-weight="bold" text-anchor="middle">
+  <text x="140" y="52" fill="#9a5b12">A（n×K）</text><text x="360" y="52" fill="#163a86">B（K×n）</text><text x="600" y="52" fill="#1f7a49">C（n×n）</text>
+  </g>
+  <g fill="#fff" stroke="#5a6272" stroke-width="1.2">
+  <rect x="60" y="60" width="160" height="160"/><rect x="280" y="60" width="160" height="160"/><rect x="520" y="60" width="160" height="160"/>
+  </g>
+  <rect id="c05dm-astrip" x="60" y="80" width="160" height="20" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3"/>
+  <rect id="c05dm-bstrip" x="320" y="60" width="20" height="160" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.3"/>
+  <g font-size="18" fill="#5a6272" text-anchor="middle"><text x="250" y="148">×</text><text x="470" y="148">=</text></g>
+  <g font-size="11" fill="#2a3040" text-anchor="middle">
+  <text id="c05dm-atxt" x="140" y="240">行条 T×K = 16×1024</text>
+  <text id="c05dm-btxt" x="360" y="240">列条 K×T = 1024×16</text>
+  <text id="c05dm-ctxt" x="600" y="240">block 算 T×T = 16×16</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="140" y="258">每轮只载入 T×T</text><text x="360" y="258">每轮只载入 T×T</text>
+  <text id="c05dm-gridtxt" x="600" y="258">每边 n/T = 64 个 tile（图示 8 格）</text>
+  </g>
+  <g stroke="#e3e7ee" stroke-width="1">
+  <line id="c05dm-gv1" x1="540" y1="60" x2="540" y2="220"/>
+  <line id="c05dm-gv2" x1="560" y1="60" x2="560" y2="220"/>
+  <line id="c05dm-gv3" x1="580" y1="60" x2="580" y2="220"/>
+  <line id="c05dm-gv4" x1="600" y1="60" x2="600" y2="220"/>
+  <line id="c05dm-gv5" x1="620" y1="60" x2="620" y2="220"/>
+  <line id="c05dm-gv6" x1="640" y1="60" x2="640" y2="220"/>
+  <line id="c05dm-gv7" x1="660" y1="60" x2="660" y2="220"/>
+  <line id="c05dm-gh1" x1="520" y1="80" x2="680" y2="80"/>
+  <line id="c05dm-gh2" x1="520" y1="100" x2="680" y2="100"/>
+  <line id="c05dm-gh3" x1="520" y1="120" x2="680" y2="120"/>
+  <line id="c05dm-gh4" x1="520" y1="140" x2="680" y2="140"/>
+  <line id="c05dm-gh5" x1="520" y1="160" x2="680" y2="160"/>
+  <line id="c05dm-gh6" x1="520" y1="180" x2="680" y2="180"/>
+  <line id="c05dm-gh7" x1="520" y1="200" x2="680" y2="200"/>
+  </g>
+  <rect id="c05dm-ctile" x="560" y="80" width="20" height="20" fill="#d9f0e2" stroke="#2f9e63" stroke-width="2"/>
+  <g font-size="11.5" fill="#2a3040">
+  <text x="710" y="80" id="c05dm-r1">block 数 = 4,096</text>
+  <text x="710" y="100" id="c05dm-r2">轮数 n/T = 64</text>
+  <text x="710" y="120" id="c05dm-r3">每 block 载入 = 32,768</text>
+  <text x="710" y="140" id="c05dm-r4">smem/block = 2 KB</text>
+  <text x="710" y="160" id="c05dm-r5">smem 限驻留 = 82</text>
+  <text x="710" y="180" id="c05dm-r6">线程限驻留 = 8</text>
+  </g>
+  <text x="710" y="200" font-size="11.5" font-weight="bold" fill="#163a86" id="c05dm-r7">综合驻留 = 8</text>
+
+  <text x="450" y="284" font-size="11.5" fill="#5a6272" text-anchor="middle">橙 = A 的 T 行；蓝 = B 的 T 列；绿 = 一个 block 负责的 C tile</text>
+  <line x1="40" y1="302" x2="860" y2="302" stroke="#e3e7ee" stroke-width="1.4"/>
+
+  <text x="450" y="326" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">32 个 bank（每 bank 宽 4 B）：当前 warp 的落点</text>
+  <text id="c05dm-formula" x="40" y="348" font-size="11.5" fill="#2a3040">lane t → 行号：bank = (t·P + k) % 32，P = 32</text>
+  <text x="580" y="348" font-size="11" fill="#5a6272">绿 1 次 · 橙 2–8 路 · 红 &gt;8 路 · 灰 0 次</text>
+  <line x1="40" y1="580" x2="860" y2="580" stroke="#5a6272" stroke-width="1.2"/>
+
+  <g id="c05dm-banks" fill="#2f9e63">
+  <rect id="c05dm-bk0" x="49" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk1" x="74" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk2" x="99" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk3" x="124" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk4" x="149" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk5" x="174" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk6" x="199" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk7" x="224" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk8" x="249" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk9" x="274" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk10" x="299" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk11" x="324" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk12" x="349" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk13" x="374" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk14" x="399" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk15" x="424" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk16" x="449" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk17" x="474" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk18" x="499" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk19" x="524" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk20" x="549" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk21" x="574" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk22" x="599" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk23" x="624" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk24" x="649" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk25" x="674" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk26" x="699" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk27" x="724" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk28" x="749" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk29" x="774" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk30" x="799" y="574" width="17" height="6"/>
+  <rect id="c05dm-bk31" x="824" y="574" width="17" height="6"/>
+  </g>
+
+  <g id="c05dm-counts" font-size="11" fill="#1f7a49" text-anchor="middle">
+  <text id="c05dm-bc0" x="57.5" y="569">1</text>
+  <text id="c05dm-bc1" x="82.5" y="569">1</text>
+  <text id="c05dm-bc2" x="107.5" y="569">1</text>
+  <text id="c05dm-bc3" x="132.5" y="569">1</text>
+  <text id="c05dm-bc4" x="157.5" y="569">1</text>
+  <text id="c05dm-bc5" x="182.5" y="569">1</text>
+  <text id="c05dm-bc6" x="207.5" y="569">1</text>
+  <text id="c05dm-bc7" x="232.5" y="569">1</text>
+  <text id="c05dm-bc8" x="257.5" y="569">1</text>
+  <text id="c05dm-bc9" x="282.5" y="569">1</text>
+  <text id="c05dm-bc10" x="307.5" y="569">1</text>
+  <text id="c05dm-bc11" x="332.5" y="569">1</text>
+  <text id="c05dm-bc12" x="357.5" y="569">1</text>
+  <text id="c05dm-bc13" x="382.5" y="569">1</text>
+  <text id="c05dm-bc14" x="407.5" y="569">1</text>
+  <text id="c05dm-bc15" x="432.5" y="569">1</text>
+  <text id="c05dm-bc16" x="457.5" y="569">1</text>
+  <text id="c05dm-bc17" x="482.5" y="569">1</text>
+  <text id="c05dm-bc18" x="507.5" y="569">1</text>
+  <text id="c05dm-bc19" x="532.5" y="569">1</text>
+  <text id="c05dm-bc20" x="557.5" y="569">1</text>
+  <text id="c05dm-bc21" x="582.5" y="569">1</text>
+  <text id="c05dm-bc22" x="607.5" y="569">1</text>
+  <text id="c05dm-bc23" x="632.5" y="569">1</text>
+  <text id="c05dm-bc24" x="657.5" y="569">1</text>
+  <text id="c05dm-bc25" x="682.5" y="569">1</text>
+  <text id="c05dm-bc26" x="707.5" y="569">1</text>
+  <text id="c05dm-bc27" x="732.5" y="569">1</text>
+  <text id="c05dm-bc28" x="757.5" y="569">1</text>
+  <text id="c05dm-bc29" x="782.5" y="569">1</text>
+  <text id="c05dm-bc30" x="807.5" y="569">1</text>
+  <text id="c05dm-bc31" x="832.5" y="569">1</text>
+  </g>
+
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+  <text x="57.5" y="598">0</text>
+  <text x="157.5" y="598">4</text>
+  <text x="257.5" y="598">8</text>
+  <text x="357.5" y="598">12</text>
+  <text x="457.5" y="598">16</text>
+  <text x="557.5" y="598">20</text>
+  <text x="657.5" y="598">24</text>
+  <text x="757.5" y="598">28</text>
+  <text x="832.5" y="598">31</text>
+  </g>
+
+  <text x="450" y="622" font-size="11" fill="#5a6272" text-anchor="middle">bank 编号 0–31 · 一次无冲突的 warp 请求共服务 128 B</text>
+  <text id="c05dm-sum" x="450" y="648" font-size="12" font-weight="bold" fill="#b3261e" text-anchor="middle">冲突路数 32：这一个 warp 请求要串行 32 拍</text>
+</svg>
+</div>
+<p class="cap"><b>图 5-4</b>｜动态 demo。上半方格是<b>示意图</b>：每边 tile 数 \(n/T&gt;8\) 时只画 8 格，真实格数写在图下文字里。下半柱高 = 该 bank 上的<b>不同 32-bit 字数</b>（冲突路数），按 路数/32 × 200 px 缩放，灰短桩 = 0 次。所有读数由页面内 JS 现算，并与 §3、§5、§6 的 python3 模型逐参数对齐。</p>
+
+<h3>7.1 六个预置在说什么</h3>
+
+<table>
+<tr><th>预置</th><th>\(n\)</th><th>\(T\)</th><th>模式</th><th>tiled 元素数</th><th>smem/block</th><th>smem 限驻留</th><th>冲突路数</th><th>看点</th></tr>
+<tr><td>p1</td><td>1024</td><td>16</td><td>tile[t][k]</td><td>134,217,728</td><td>2 KB</td><td>82</td><td><b>16</b></td><td>gcd(16,32)=16 → 2 bank、16 路</td></tr>
+<tr><td>p2</td><td>1024</td><td>32</td><td>tile[t][k]</td><td>67,108,864</td><td>8 KB</td><td>20</td><td><b>32</b></td><td>访存降 32×，shared 吞吐也削 32×，白干</td></tr>
+<tr><td>p3</td><td>1024</td><td>32</td><td>tile[t][k] + [T][T+1]</td><td>67,108,864</td><td>8 KB</td><td>20</td><td><b>1</b></td><td>一行 padding（+128 B）换回 32× 吞吐</td></tr>
+<tr><td>p4</td><td>4096</td><td>64</td><td>tile[t][k]</td><td>2,147,483,648</td><td>32 KB</td><td><b>5</b></td><td><b>32</b></td><td>访存降 64×，但 smem 只够 5 block，T²=4096 超线程上限</td></tr>
+<tr><td>p5</td><td>64</td><td>4</td><td>tile[k][t]</td><td>131,072</td><td>128 B</td><td>1312</td><td><b>1</b></td><td>步长 1 天然无冲突，驻留被 \(B_{sm}=32\) 卡</td></tr>
+<tr><td>p6</td><td>1024</td><td>32</td><td>tile[k][t]</td><td>67,108,864</td><td>8 KB</td><td>20</td><td><b>1</b></td><td>§4 kernel 的真实映射：同样 [32][32]，无冲突</td></tr>
+</table>
+
+<p class="cap"><b>表 5-4</b>｜六个预置的账。<b>p2 与 p6 的对照是本章最重要的一次点击</b>：数组声明相同（<code>[32][32]</code>）、访存量相同，只有「lane 号映射到行还是列」不同，路数就从 32 变成 1。p2 与 p3 的对照说明 padding 的作用与代价。</p>
+
+<div class="trap">demo 的 bank 模型按 <b>fp32（4 B）</b>算，且只画<b>一个 warp、一条指令、\(k=0\)</b> 的落点。它不模拟多 warp 排队、8 B/2 B 元素的分相（§5.4）、L1 与 shared 的带宽竞争、指令发射率。所以「路数 1」只代表<b>没有 bank 冲突</b>，不代表 kernel 跑满了——合并访存与控制分歧是第 6 章的另外两笔账。</div>
+
+<h2 id="eng">8. 工程侧栏：本章的账在真实系统里长什么样</h2>
+
+<div class="eng">
+
+<h3>8.1 CUTLASS 的三级 tile：本章思想的递归应用</h3>
+
+<p>§6.2 的结论是「单级 shared tiling 在 \(T=32\) 附近就走完了」。CUTLASS 的答案是<b>把 tiling 递归做三层</b>，每一层解决上一层留下的复用问题：</p>
+
+<table>
+<tr><th>层级</th><th>CUTLASS 里的名字</th><th>数据落在哪</th><th>一个常见取值</th><th>解决的复用</th></tr>
+<tr><td>① block tile</td><td><code>ThreadblockShape</code></td><td>global → <b>shared memory</b></td><td>128 × 128 × 32</td><td>本章 §3 的账：显存读降 \(T\) 倍</td></tr>
+<tr><td>② warp tile</td><td><code>WarpShape</code></td><td>shared → <b>register</b></td><td>64 × 64 × 32</td><td>§6.2 的账：shared 读也降下来，突破 1024 线程上限</td></tr>
+<tr><td>③ instruction tile</td><td><code>InstructionShape</code></td><td>register → <b>Tensor Core</b></td><td>16 × 8 × 16</td><td>硬件 MMA 指令的原生形状，喂满 Tensor Core</td></tr>
+</table>
+
+<p>三元组 <code>(128×128×32, 64×64×32, 16×8×16)</code> 只是 CUTLASS 配置空间里<b>一个常见点</b>（Ampere FP16 GEMM 的典型档位之一），<b>不是唯一正解</b>：block tile 还可取 256×128、128×256、64×64，warp/instruction tile 随精度、架构、K 长度变化。细节（含 Hopper <code>wgmma</code> 与 cluster 级 tile）留到<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</p>
+
+<p>用本章口径核对：block tile 128×128、K 步长 32 → 每轮 shared 载入 \((128+128)\times32 = 8192\) 个元素，FP16 下 16 KB；一个 block 算 \(128\times128 = 16384\) 个 C 元素，线程数通常 128 或 256 → <b>每线程算 64–128 个 C 元素</b>。这正是 §6.2 的 register tiling：等效「\(T\)」远大于 32，而 \(T_b\) 只有 128–256，不被线程上限卡死。</p>
+
+<h3>8.2 smem swizzle：为什么 CUTLASS 不用 padding</h3>
+
+<p>§5 的 padding 有个致命副作用：<b>它改变行距，破坏了 layout 的连续性与对齐</b>。Tensor Core 的 <code>ldmatrix</code> 与 Hopper TMA 都要求 shared 里的 tile 是<b>规则的、128 B 对齐的连续块</b>；<code>[32][33]</code> 既不对齐也不能被 <code>ldmatrix</code> 直接吃。padding 消了 conflict，却堵死了通往 Tensor Core 的路。</p>
+
+<p>CUTLASS / CuTe 的解法是 <b>XOR swizzle</b>：<b>物理布局完全规则（行距仍 32、仍 128 B 对齐），但算地址时把行号的一部分异或进列号</b>：</p>
+
+<div class="formula">
+\[ \text{swizzled\_col} = \text{col} \oplus \big((\text{row} \bmod 2^b) \ll s\big) \]
+</div>
+
+<p>\(b\) 取行号低几位、\(s\) 决定打散到列号哪一段。异或是<b>双射</b>：同行元素一一对应、没有空洞，只是<b>存放顺序被置换</b>，不同行的同一逻辑列落到不同 bank → 冲突消失；读写用同一函数，语义不变。<b>swizzle 与 padding 解决同一问题，但额外保住了 layout 规则性</b>：手写简单 kernel 用 padding 够了，要喂 Tensor Core 就必须 swizzle（见 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 报告</a>）。</p>
+
+<div class="infer">具体 \((b,s)\) 位模式<b>依 layout、元素宽度与 MMA 指令形状而定</b>，CuTe 用 <code>Swizzle&lt;B,M,S&gt;</code> 表达。上式只是<b>直觉示意</b>，不是「通用正确」的位模式——给错了会静默算错数；真实实现请读 CuTe layout/swizzle 文档与 CUTLASS 源码。本机无 CUDA 工具链，无法验证任何具体配置的 bank 分布。</div>
+
+<h3>8.3 Hopper TMA：把「载入 tile」变成一条指令</h3>
+
+<p>§4 的 phase 1 是 \(T^2\) 个线程各搬一个元素的<b>手写循环</b>：占发射槽、占寄存器算地址、还要两个 barrier 围着。Hopper 的 <b>TMA（Tensor Memory Accelerator）</b>把它变成<b>一条异步批量拷贝指令</b>：一个线程发起，硬件把整块多维 tile 从 global 搬进 shared，完成后用 mbarrier 通知。收益三重：</p>
+
+<ul>
+  <li><b>地址计算消失</b>：多维坐标与边界裁剪（正是 §4.3 的补零逻辑）由硬件处理，省寄存器省指令。</li>
+  <li><b>异步重叠</b>：载入第 \(p+1\) 块的同时算第 \(p\) 块，形成 software pipeline。两个 barrier 换成 <b>mbarrier 的 arrive/wait</b>，但<b>语义一样</b>：「读到的已写好」与「要写的没踩到正在读的」一个都不能少（第 24 章）。</li>
+  <li><b>更大 tile 变得可行</b>：H100 \(S_{sm} = 228\,\text{KB}\)（<a href="pmpp-t0-overview.html#hw">表 0-1</a>）比 A100 的 164 KB 多 39%，配合多级缓冲能放下更大 block tile 与更深 pipeline。</li>
+</ul>
+
+<h3>8.4 FlashAttention：同一笔 tiling 账用在 attention 上</h3>
+
+<p>平移到 attention：\(QK^{\mathsf T}\) 是 \(S\times S\) 矩阵乘，softmax 后再乘 \(V\)。朴素实现把 \(S\times S\) 中间矩阵<b>物化到 HBM</b> 再读回——正是 §2「把复用变成显存流量」的极端版，流量随 \(S^2\) 增长。FlashAttention 做的与本章一模一样：<b>Q/K/V 分块装进 shared，在片上完成 \(QK^{\mathsf T}\)、online softmax、乘 V 的整条链，中间矩阵永不落 HBM</b>。浮点运算一次没少，只是把中间结果的读从显存挪到片上。</p>
+
+<p>账不用重编：<a href="pmpp-t0-overview.html#roofline">第 0 篇 §7.1 ④</a> 已用 python3 验证，\(B=1, H=32, S=8192, d=128\)、BF16 时 FlashAttention 式 AI = <b>4096 FLOP/B</b>（算力瓶颈），朴素物化式 AI = <b>124 FLOP/B</b>（低于 H100 BF16 脊点 295，翻转成带宽瓶颈）。<b>33 倍的 AI 差距全部来自「搬不搬中间矩阵」这一个决定。</b>细节见 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>，可拖的账本见 <a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>；本章的 tiling 账在第 18 章会重新用在 KV cache 与 decode 上。</p>
+
+</div>
+
+<h2 id="check">9. 自查清单</h2>
+
+<p>读完本章你应当能不翻页面回答下面九条。答案内联，先自己答再对照。</p>
+
+<ul class="checklist">
+  <li>GPU 为什么需要内存层级？两条掩盖访存延迟的手段是什么？<span class="ans">→ 容量/带宽/延迟不可能同时最优，越快的存储只能越小；两条手段是「海量线程掩盖延迟」（第 4 章）与「把复用数据搬到片上」（本章）。shared 的特殊之处是<b>程序员显式管理</b>。</span></li>
+  <li>local memory 在片上还是片外？什么会落进去？<span class="ans">→ <b>片外</b>，它是 global 的 per-thread 区域，「local」指作用域不指位置。三类触发：寄存器 spill、过大局部数组、编译期不可知索引的局部数组（§1.2）。用 <code>-Xptxas -v</code> 的 spill stores/loads 查。</span></li>
+  <li>naive 方阵乘的显存读取量？A 的每个元素被读几次？<span class="ans">→ \(2n^3\) 个元素；A 的每个元素被读 \(n\) 次（B 同理），搬运量是数据量的 \(n\) 倍。\(n=1024\) FP32 时 8.39 MB 数据被搬成 8.59 GB（§2）。</span></li>
+  <li>写出 tiled 闭式与降低倍数，并说明前提。<span class="ans">→ \(L_{\text{tiled}} = (n/T)^2 \cdot (n/T) \cdot 2T^2 = 2n^3/T\)，降低倍数 \(= T\)，与 \(n\) 无关；前提是 \(T \mid n\) 且「一线程一 C 元素」的单级 tiling（§3.2、§4.3）。</span></li>
+  <li>tiling 之后 shared 的读次数变了吗？<span class="ans">→ <b>没变</b>，仍是 \(2n^3\)。tiling 改变的是这些读落在哪一层；shared/global 读次数之比 = \(T\)（§3.2）。</span></li>
+  <li>两个 <code>__syncthreads()</code> 各自防什么？<span class="ans">→ #1 防「还没载完就开始算」（读到旧值/垃圾）；#2 防「下一轮载入覆盖还在被读的 tile」（读写竞态）。少任何一个都错，且可能只在大规模下偶发显形（§4.2，图 5-2）。</span></li>
+  <li>bank 冲突的判据？32 个线程读同一地址算冲突吗？<span class="ans">→ bank = (byte/4) % 32；<b>同 bank 且不同地址</b>才冲突，路数 = 该 bank 上不同 32-bit 字的个数。同 bank 同地址是 <b>broadcast，不算冲突</b>（§5.1）。</span></li>
+  <li><code>tile[32][32]</code> 什么时候 32-way，什么时候完全没有？<span class="ans">→ 取决于 lane 映射：lane \(t\) 读 <code>tile[t][k]</code>（跨行，步长 32）→ 32-way；读 <code>tile[k][t]</code>（步长 1）→ 无冲突。§4 的 tiled matmul 属后者，<b>天然无冲突</b>（§5.3，表 5-2）。</span></li>
+  <li>为什么 \(T\) 不是越大越好？给出 A100 上 \(T=64\) 的两个数。<span class="ans">→ smem/block = 32 KB → smem 限驻留 \(\lfloor164/32\rfloor=5\)；同时 \(T^2=4096 &gt; 1024\) 线程上限，必须 coarsening，叠加线程限后综合只有 2（§6.1，表 5-3）。AI = \(T/4\)，越过 A100 FP32 脊点 9.56 需 \(T \ge 38.25\)，单级 shared tiling 在 \(T=32\) 就走完了（§6.2）。</span></li>
+</ul>
+
+<h2 id="ex">10. 习题</h2>
+
+<ol>
+  <li><b>tiling 账全套。</b>\(n=2048\)、\(T=32\)、FP32、A100。求：(a) naive 与 tiled 的显存读取元素数与字节数；(b) 降低倍数；(c) block 数、每 block 轮数与载入元素数；(d) smem/block 与「smem 限驻留 block 数」；(e) 叠加线程上限与 \(B_{sm}\) 后的综合驻留数与 occupancy；(f) AI（只计 A/B）与只计 A/B 读取的带宽下界时间。</li>
+  <li><b>bank 冲突判定四连。</b>fp32，一个 warp 的 lane \(t\)（0–31）分别做下列访问，求冲突路数与用到的 bank 数，并说明理由：(a) <code>tile[64][64]</code> 读 <code>tile[t][0]</code>；(b) <code>tile[64][65]</code> 读 <code>tile[t][0]</code>；(c) <code>tile[32][34]</code> 读 <code>tile[t][0]</code>；(d) <code>tile[32][32]</code> 读 <code>tile[t][t]</code>。(e) 从这四问总结「padding 该加多少」的判据。</li>
+  <li><b>barrier 辨析。</b>有人把 §4 kernel 的两个 <code>__syncthreads()</code> 都换成 <code>__syncwarp()</code>，说「反正一个 warp 内同步就够了，还更快」。(a) 这样改在 \(T=32\)（1024 线程 = 32 warp）时会发生什么？(b) 在 \(T=4\)（16 线程 = 1 warp）时呢？(c) 为什么「跑了 100 次结果都对」不能证明去掉 barrier #2 是安全的？</li>
+  <li><b>coarsening 的取舍。</b>A100，\(n=4096\)。方案 A：\(T=32\)，一线程一 C 元素（1024 线程/block）。方案 B：\(T=64\)，每线程算 \(4\times4=16\) 个 C 元素（256 线程/block）。求两方案的显存读取元素数、smem/block、smem 限驻留、线程限驻留、综合驻留、occupancy、AI。哪个访存更省？哪个 occupancy 更高？这说明什么？</li>
+  <li><b>口径与诚实性。</b>(a) 表 5-3 里 \(T=64\) 的「smem 限 5」与「综合 2」为什么不同？哪个能当 occupancy 用？(b) §1.1 的延迟 cycle 数为什么全部挂 <code>.infer</code>，而 \(S_{sm}=164\,\text{KB}\) 不挂？(c) §5.4 里 double 的「每相 16 路 / 1 路 / 2 路」为什么挂 <code>.infer</code>？要把标注去掉需要补什么？</li>
+</ol>
+
+<details>
+<summary>参考答案（含全部数值，均经 python3 复核）</summary>
+<ol>
+  <li><b>(a)</b> naive \(=2\times2048^3 = 17{,}179{,}869{,}184\) 元素 \(= 68.7195\,\text{GB}\)；tiled \(=2n^3/T = 536{,}870{,}912\) 元素 \(= 2.1475\,\text{GB}\)。<b>(b)</b> 降低倍数 \(=T=32\)。<b>(c)</b> block 数 \((2048/32)^2=4096\)；轮数 64；每 block 载入 \(64\times2\times32^2=131{,}072\)（核对 \(4096\times131072=536{,}870{,}912\) ✓）。<b>(d)</b> smem/block \(=2\times32^2\times4=8192\,\text{B}=8\,\text{KB}\)；smem 限 \(\lfloor167936/8192\rfloor=\mathbf{20}\)。<b>(e)</b> \(T^2=1024\) → 线程限 \(\lfloor2048/1024\rfloor=2\)；\(B_{sm}=32\)；综合 \(\min(20,2,32)=\mathbf{2}\) → 驻留线程 2048 → occupancy \(\mathbf{100\%}\)（忽略寄存器）。<b>(f)</b> \(\mathrm{AI}=T/4=\mathbf{8.0}\) FLOP/B（含 C 写出 7.938），低于脊点 9.56 → 仍带宽瓶颈；带宽下界时间 \(2.1475\text{e}9/2039\text{e}9=\mathbf{1.0532\,ms}\)（naive 对应 33.70 ms）。<b>occupancy 100% 与带宽瓶颈并存不矛盾</b>：occupancy 只保证有 warp 可切换，不改变每 warp 要搬的字节数。</li>
+  <li>用「bank = 线性下标 mod 32，路数 = 同 bank 上不同字数」直接算：<b>(a)</b> 下标 \(64t\)，bank \(=0\) → 全落 bank 0、32 个不同字 → <b>32 路、1 bank</b>。<b>(b)</b> 下标 \(65t\)，bank \(=t\) → <b>1 路、32 bank</b>。<b>(c)</b> 下标 \(34t\)，bank \(=2t\bmod32\) → 只落偶数 bank，16 个 bank 各 2 个不同字（\(t\) 与 \(t+16\)）→ <b>2 路、16 bank</b>。<b>(d)</b> 下标 \(32t+t=33t\)，bank \(=t\) → <b>1 路、32 bank</b>，<b>对角访问在 [32][32] 下反而无冲突</b>。<b>(e)</b> 判据是 \(\gcd(P,32)=1\)，即<b>行距与 32 互素</b>（fp32 下等价于奇数行距）：加 1（33、65）满足，加 2（34）不满足（\(\gcd=2\) 仍留 2 路）。所以口诀不是「padding 一个元素」，而是<b>「让行距与 bank 数互素」</b>；(d) 还说明冲突取决于<b>地址表达式</b>，不是数组形状。</li>
+  <li><b>(a)</b> \(T=32\) 时 block 有 1024 线程 = 32 warp，<code>As</code>/<code>Bs</code> 由<b>整个 block 协作载入</b>：warp 0 只写了第 0 行，却要读全部 32 行。<code>__syncwarp()</code> 只同步 warp 内部，<b>跨 warp 载入完全没同步</b> → warp 0 读到别的 warp 还没写的垃圾/旧值，#1 的作用丢失；#2 同理，快 warp 覆盖慢 warp 正在读的 tile。结果错误且不确定。<b>(b)</b> \(T=4\) 时 block 只有 16 线程 = <b>不到一个 warp</b>，<code>__syncwarp()</code> 恰好覆盖所有参与者，<b>功能上碰巧等价</b>；但它依赖「block ≤ 32 线程」这个隐含前提，且 Volta+ 独立线程调度下应写 <code>__syncwarp(mask)</code> 明确掩码，故仍不推荐。<b>(c)</b> 竞态是否显形取决于 warp 调度顺序、驻留 block 数、时钟与编译器调度；小规模低 occupancy 时快慢差距小，可能碰巧每次都对。<b>100 次正确只是 100 次采样，不是证明</b>——这是未定义行为，规模一大就崩。正确性只能由<b>同步语义</b>保证，不能由测试保证。</li>
+  <li>方案 A（\(T=32\)，1024 线程）：显存读 \(2\times4096^3/32 = 4{,}294{,}967{,}296\) 元素；smem/block 8 KB；smem 限 20；线程限 2；综合 <b>2</b>；occupancy \(2\times1024/2048=\mathbf{100\%}\)；AI \(=\mathbf{8}\)。<br>
+  方案 B（\(T=64\)，256 线程）：显存读 \(2\times4096^3/64 = 2{,}147{,}483{,}648\) 元素（<b>A 的一半</b>）；smem/block 32 KB；smem 限 \(\lfloor167936/32768\rfloor=\mathbf{5}\)；线程限 \(\lfloor2048/256\rfloor=8\)；综合 \(\min(5,8,32)=\mathbf{5}\)；occupancy \(5\times256/2048=\mathbf{62.5\%}\)；AI \(=\mathbf{16}\)。<br>
+  <b>结论：B 访存省一半、AI 翻倍（16 &gt; 9.56，越过脊点），但 occupancy 从 100% 掉到 62.5%。</b>这正是 §6 的张力：<b>大 tile 用 smem 容量换访存量，代价是驻留 block 变少、延迟掩盖变弱</b>。哪个更快取决于能否靠 ILP（每线程 16 个独立累加器）补偿 occupancy 损失，须实测，本系列不声称实测结论。B 的每线程寄存器数也显著上升，<b>寄存器可能取代 smem 成为真正的限制项</b>（§6.3）。</li>
+  <li><b>(a)</b> 「smem 限 5」只算共享内存一条约束（\(164/32=5.125\to5\)）；「综合 2」再叠加线程数与 \(B_{sm}\)。<b>能当 occupancy 用的是综合值</b>（还要叠加寄存器约束才是真值）；把 smem 限当 occupancy 会高估 2.5 倍。<b>(b)</b> 延迟 cycle 数是<b>本系列的量级估计</b>，依架构/命中率/指令类型而变，本机无 GPU 无法测量，文献数值也不一致 → 推断，必须标注；\(S_{sm}=164\,\text{KB}\) 是 <b>Programming Guide 与白皮书公布的可查规格</b>，已收进表 0-1 作为单一事实来源 → 引用，不标注。<b>(c)</b> double 的「每相 16 路 / 1 路 / 2 路」是在<b>「bank 按 4 B 字编号 + 宽访问按 16 线程分相」这个自设模型</b>下枚举出来的：分相宽度依计算能力而异，本机无 GPU 无法测量，NVIDIA 也未公布逐架构的分相细节 → 推断。去掉标注需要 ① Programming Guide / Compute Capability 文档对该架构宽访问服务方式的明确说明，或 ② <b>可复现的微基准测量</b>并给出出处、架构与访问模式。这与第 1 章习题 5 的「官方公布值 vs 自行推算值」纪律一致。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 5 章 Memory architecture and data locality</b>（仅目录级对应，原书正文未获取；本章为原创中文教学，小节划分本系列自拟）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Shared Memory（4 B bank 宽、32 bank、broadcast、conflict 判定）、Compute Capabilities（local 每线程 512 KB、constant 64 KB、静态 shared 48 KB 与动态提额）、<code>__syncthreads()</code> 语义。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">Programming Guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — shared 与 occupancy 的取舍、register spill 诊断。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">Best Practices Guide</a>。</li>
+  <li>NVIDIA. <i>CUTLASS</i> — 三级 tile（<code>ThreadblockShape</code>/<code>WarpShape</code>/<code>InstructionShape</code>）、swizzle layout、Hopper TMA 与 pipeline。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a> · <a href="https://cutlass.readthedocs.io/">cutlass.readthedocs.io</a>。</li>
+  <li>NVIDIA. <i>CuTe layout 与 swizzle 文档</i> — <code>Swizzle&lt;B,M,S&gt;</code> 语义与 128 B 对齐要求。<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/cute/01_layout.md">cute/01_layout.md</a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/cute/04_algorithms.md">cute/04_algorithms.md</a>。</li>
+  <li>Dao, Fu, Ermon, Rudra, Ré. <i>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</i>. NeurIPS 2022 — §8.4 tiling 账的原始出处。<a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a>。</li>
+  <li>Jia, Maggioni, Staiger, Scarpazza. <i>Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking</i> — §1.1 延迟量级参考（只取量级，已挂 <code>.infer</code>）。<a href="https://arxiv.org/abs/1804.06826">arXiv:1804.06826</a>。</li>
+  <li>NVIDIA A100 / H100 / RTX 4090 官方 datasheet 与架构白皮书 — 本章全部硬件数字的出处，统一收在<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>，本章不重复声明。</li>
+  <li>本仓库接续阅读：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>、<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>、<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode</a>、<a href="../misc/mla-training-inference.html">MLA 深潜</a>、<a href="../hub/hardware.html">硬件主题</a>、<a href="../hub/inference.html">推理主题</a>。</li>
+  <li>系列内引用：<a href="pmpp-t0-overview.html">第 0 篇</a>（§3 记号、§4 硬件表、§7.1 roofline）、<a href="pmpp-c03-grids-data.html">第 3 章</a>（索引映射）、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（occupancy）、<a href="pmpp-c06-performance.html">第 6 章</a>（合并访存与分歧）、<a href="pmpp-c07-convolution.html">第 7 章</a>（constant + halo）、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>（三级 tile）。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c06-performance.html">第 6 章 Performance considerations</a>——本章解决「搬多少次」，第 6 章解决「每次搬得值不值」：同样 32 线程的 global 请求，步长 1 与步长 32 的 <b>32 B sector 利用率</b>差 32 倍；控制分歧的代价怎么按 warp 算；以及把 tiling、occupancy 与合并访存合成一张<b>优化排查顺序表</b>。配「stride → sector 利用率」滑块 demo。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 5 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var TS = [4, 8, 16, 32, 64];
+  var S_SM = 164 * 1024, T_SM = 2048, B_SM = 32;   /* A100，表 0-1 */
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function fmtInt(x) {
+    var s = String(Math.round(x)), out = '', c = 0, i;
+    for (i = s.length - 1; i >= 0; i--) {
+      out = s.charAt(i) + out; c++;
+      if (c % 3 === 0 && i > 0) out = ',' + out;
+    }
+    return out;
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  /* ==== pure model (no DOM) ==== */
+  function bankModel(pitch, cross, k) {
+    var per = {}, t, idx, word, b, i, c, w;
+    for (t = 0; t < 32; t++) {
+      idx = cross ? (t * pitch + k) : (k * pitch + t);
+      word = idx;                       /* fp32：4 B 元素，32-bit 字号 = 线性下标 */
+      b = word % 32;
+      if (!per[b]) per[b] = {};
+      per[b][word] = 1;                 /* 同字只记一次 = broadcast */
+    }
+    var ways = 0, used = 0, counts = [];
+    for (i = 0; i < 32; i++) {
+      c = 0;
+      if (per[i]) { for (w in per[i]) { if (per[i].hasOwnProperty(w)) c++; } }
+      counts.push(c);
+      if (c > ways) ways = c;
+      if (c > 0) used++;
+    }
+    return { counts: counts, ways: ways, used: used };
+  }
+  function model(n, T, mode) {
+    var cross = (mode === 'cross' || mode === 'crosspad');
+    var pad = (mode === 'crosspad' || mode === 'rowpad');
+    var pitch = pad ? T + 1 : T;
+    var naive = 2 * n * n * n;
+    var tiled = naive / T;
+    var rounds = n / T;
+    var blocks = rounds * rounds;
+    var perBlock = rounds * 2 * T * T;
+    var smem = 2 * T * T * 4;
+    var thr = Math.min(T * T, 1024);
+    var smemLim = Math.floor(S_SM / smem);
+    var thrLim = Math.floor(T_SM / thr);
+    var resident = Math.min(smemLim, thrLim, B_SM);
+    var bk = bankModel(pitch, cross, 0);
+    return {
+      n: n, T: T, mode: mode, pitch: pitch, cross: cross, pad: pad,
+      naive: naive, tiled: tiled, blocks: blocks, rounds: rounds, perBlock: perBlock,
+      reduce: naive / tiled, bytesNaive: naive * 4, bytesTiled: tiled * 4,
+      smem: smem, thr: thr, smemLim: smemLim, thrLim: thrLim, resident: resident,
+      ai: T / 4, counts: bk.counts, ways: bk.ways, used: bk.used
+    };
+  }
+  /* ==== end pure model ==== */
+
+  function color(c) {
+    if (c === 0) return '#dfe3ea';
+    if (c === 1) return '#2f9e63';
+    if (c <= 8) return '#e8862a';
+    return '#b3261e';
+  }
+
+  function render() {
+    var nExp = parseInt(g('c05s-n').value, 10);
+    var tIdx = parseInt(g('c05s-tile').value, 10);
+    var mode = g('c05s-mode').value;
+    var n = Math.pow(2, nExp), T = TS[tIdx];
+    var m = model(n, T, mode);
+
+    txt('c05v-n', String(n));
+    txt('c05v-tile', String(T));
+
+    /* 上半：tile 划分示意（每边超过 8 格时只画 8 格） */
+    var perSide = n / T;
+    var d = Math.min(perSide, 8);
+    var cell = 160 / d;
+    var byS = Math.min(1, d - 1), bxS = Math.min(2, d - 1);
+    var i;
+    for (i = 1; i <= 7; i++) {
+      var on = (i < d) ? '' : 'none';
+      set('c05dm-gv' + i, 'display', on);
+      set('c05dm-gh' + i, 'display', on);
+      set('c05dm-gv' + i, 'x1', (520 + 160 * i / d).toFixed(2));
+      set('c05dm-gv' + i, 'x2', (520 + 160 * i / d).toFixed(2));
+      set('c05dm-gh' + i, 'y1', (60 + 160 * i / d).toFixed(2));
+      set('c05dm-gh' + i, 'y2', (60 + 160 * i / d).toFixed(2));
+    }
+    set('c05dm-astrip', 'y', (60 + cell * byS).toFixed(2));
+    set('c05dm-astrip', 'height', cell.toFixed(2));
+    set('c05dm-bstrip', 'x', (280 + cell * bxS).toFixed(2));
+    set('c05dm-bstrip', 'width', cell.toFixed(2));
+    set('c05dm-ctile', 'x', (520 + cell * bxS).toFixed(2));
+    set('c05dm-ctile', 'y', (60 + cell * byS).toFixed(2));
+    set('c05dm-ctile', 'width', cell.toFixed(2));
+    set('c05dm-ctile', 'height', cell.toFixed(2));
+    txt('c05dm-atxt', '行条 T×K = ' + T + '×' + n);
+    txt('c05dm-btxt', '列条 K×T = ' + n + '×' + T);
+    txt('c05dm-ctxt', 'block 算 T×T = ' + T + '×' + T);
+    txt('c05dm-gridtxt', '每边 n/T = ' + perSide + ' 个 tile（图示 ' + d + ' 格）');
+    txt('c05dm-r1', 'block 数 = ' + fmtInt(m.blocks));
+    txt('c05dm-r2', '轮数 n/T = ' + m.rounds);
+    txt('c05dm-r3', '每 block 载入 = ' + fmtInt(m.perBlock));
+    txt('c05dm-r4', 'smem/block = ' + (m.smem / 1024).toFixed(2) + ' KB');
+    txt('c05dm-r5', 'smem 限驻留 = ' + m.smemLim);
+    txt('c05dm-r6', '线程限驻留 = ' + m.thrLim);
+    txt('c05dm-r7', '综合驻留 = ' + m.resident);
+
+    /* 下半：32 个 bank 的落点 */
+    txt('c05dm-formula', m.cross
+      ? 'lane t → 行号：bank = (t·P + k) % 32，P = ' + m.pitch
+      : 'lane t → 列号：bank = (k·P + t) % 32，P = ' + m.pitch);
+    for (i = 0; i < 32; i++) {
+      var c = m.counts[i];
+      var h = c > 0 ? Math.max(c / 32 * 200, 6.25) : 2;
+      var y = 580 - h;
+      var col = color(c);
+      set('c05dm-bk' + i, 'y', y.toFixed(2));
+      set('c05dm-bk' + i, 'height', h.toFixed(2));
+      set('c05dm-bk' + i, 'fill', col);
+      set('c05dm-bc' + i, 'y', (y - 5).toFixed(2));
+      set('c05dm-bc' + i, 'fill', c > 0 ? col : '#8a91a0');
+      txt('c05dm-bc' + i, String(c));
+    }
+    if (m.ways > 1) {
+      txt('c05dm-sum', '冲突路数 ' + m.ways + '：这一个 warp 请求要串行 ' + m.ways + ' 拍，shared 带宽利用率 ' + (100 / m.ways).toFixed(1) + '%');
+      set('c05dm-sum', 'fill', '#b3261e');
+    } else {
+      txt('c05dm-sum', '无冲突：用到 ' + m.used + ' 个 bank，一拍服务完' + (m.used < 32 ? '（含 broadcast）' : '，128 B 全部有效'));
+      set('c05dm-sum', 'fill', '#1f7a49');
+    }
+
+    /* 输出卡片 */
+    var html = '';
+    html += card('naive global load（元素）', fmtInt(m.naive), '2n³，与 T 无关');
+    html += card('tiled global load（元素）', fmtInt(m.tiled), '2n³/T，只计 A/B 读取', 'okv');
+    html += card('降低倍数', m.reduce + '×', '= T = ' + T, 'okv');
+    html += card('tiled 字节数', (m.bytesTiled / 1e9).toFixed(4) + ' GB', fmtInt(m.bytesTiled) + ' B（FP32）');
+    html += card('smem / block', m.smem + ' B', (m.smem / 1024).toFixed(2) + ' KB = 2T²·4 B');
+    html += card('A100 smem 限驻留 block', String(m.smemLim), '⌊164 KB / smem⌋（表 0-1）');
+    html += card('综合驻留 block', String(m.resident), 'min(smem ' + m.smemLim + ', 线程 ' + m.thrLim + ', B_sm 32)', m.resident < 4 ? 'warnv' : '');
+    html += card('bank conflict 路数', String(m.ways), '用到 ' + m.used + ' 个 bank（k=0，fp32）', m.ways > 1 ? 'warnv' : 'okv');
+    html += card('算术强度 AI', m.ai.toFixed(2) + ' FLOP/B', 'T/4；A100 FP32 脊点 9.56', m.ai < 9.5635 ? 'warnv' : 'okv');
+    g('c05dm-out').innerHTML = html;
+
+    /* 解说 */
+    var note = '';
+    if (m.ways > 1) {
+      note += '跨行访问（lane 号进行号），行距 ' + m.pitch + ' 与 32 的 gcd = ' + m.ways + ' → ' + m.ways + ' 路冲突。';
+      note += (m.pitch % 2 === 0) ? '行距改成奇数（padding 一个元素）即可归零：试试 padding 选项。' : '行距已是奇数却仍冲突，说明元素宽度不是 4 B（§5.4）。';
+    } else {
+      note += '无 bank 冲突：' + (m.cross ? '行距 ' + m.pitch + ' 与 32 互素，32 lane 落满 32 bank。' : 'lane 号进列号，步长 1，天然落满 32 bank（§4 kernel 就是这种映射）。');
+    }
+    if (T * T > 1024) {
+      note += ' T=' + T + ' 时 T²=' + (T * T) + ' 超过每 block 1024 线程上限，「一线程一 C 元素」非法，必须 thread coarsening；此处线程数按 1024 封顶估算。';
+    }
+    if (m.smemLim < m.thrLim) {
+      note += ' smem 是最紧的约束（' + m.smemLim + ' < ' + m.thrLim + '）。';
+    } else if (m.thrLim < m.smemLim) {
+      note += ' 线程数是最紧的约束（' + m.thrLim + ' < ' + m.smemLim + '），smem 还剩很多没用上。';
+    }
+    note += ' AI=' + m.ai.toFixed(2) + (m.ai < 9.5635 ? ' 低于 A100 FP32 脊点 9.56 → 仍是带宽瓶颈，加大 T 或上寄存器级 tiling（§6.2）。' : ' 已越过脊点 9.56 → 进入算力瓶颈区。');
+    txt('c05dm-note', note);
+  }
+
+  var PRE = {
+    p1: [10, 2, 'cross'], p2: [10, 3, 'cross'], p3: [10, 3, 'crosspad'],
+    p4: [12, 4, 'cross'], p5: [6, 0, 'row'], p6: [10, 3, 'row']
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c05s-n').value = String(v[0]);
+      g('c05s-tile').value = String(v[1]);
+      g('c05s-mode').value = v[2];
+      render();
+    });
+  }
+  g('c05s-n').addEventListener('input', render);
+  g('c05s-tile').addEventListener('input', render);
+  g('c05s-mode').addEventListener('change', render);
+  g('c05s-mode').addEventListener('input', render);
+  render();
+})();
+</script>
+</body>
+</html>

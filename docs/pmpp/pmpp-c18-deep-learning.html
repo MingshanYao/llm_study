@@ -1,0 +1,1350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 18 章：Deep learning——你的算子是 compute bound 还是 memory bound</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 18 章：Deep learning——你的算子是 compute bound 还是 memory bound</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c17-graph-traversal.html">← 17 图遍历</a>
+  <a class="here">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a class="here">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 18 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 18 章 Deep learning</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表（表 0-1、0-2）与 roofline 账本；<a href="pmpp-c05-memory-locality.html">第 5 章</a> tiling、<a href="pmpp-c07-convolution.html">第 7 章</a> 卷积、<a href="pmpp-c10-reduction.html">第 10 章</a> 归约。其余模式章（8、9、11–15、17）随用随查。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列的<b>枢纽章</b>：把前 17 章的并行模式装进真实 DL 算子（CNN 前向反向 + LLM 负载），并回答一个贯穿所有优化的问题——<b>这个算子到底是 compute bound 还是 memory bound</b>。本章也是通往仓库其余报告（FlashAttention、MHA/MLA、推理框架）的桥。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 一张对照表把前 17 章的模式映射到 DL 算子——卷积、归约、scan、排序、过滤、稀疏、图遍历在 Transformer/CNN 里各就各位；② 算清卷积三种实现（直接 / im2col+GEMM / implicit GEMM）的账，看懂 <b>9 倍膨胀</b>为什么逼出 implicit GEMM；③ 用与 <code>scripts/pmpp_checks.py</code> 完全一致的口径算 GEMM（AI=1024）与 GEMV（AI=1）：<b>同一个权重矩阵，prefill 是算力瓶颈，decode 是带宽瓶颈</b>；④ attention 的两种访存口径（naive AI≈124 vs flash AI=4096）与 KV cache 的每 token 访存下界；⑤ 反向传播的三个 GEMM、归一化算子的融合账、以及量化收益的<b>两种完全不同的机制</b>；⑥ 交付一个「DL 算子账本」计算器：选算子、选 GPU、选精度，立刻得到 FLOPs / 字节 / AI / bound 判定 / 理论最短时间。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#map">从模式到算子：本章的枢纽对照表</a></li>
+  <li><a href="#conv">卷积的三种实现与 im2col 的 9 倍膨胀账</a></li>
+  <li><a href="#gemm">GEMM 与 GEMV：同一个权重矩阵的两副面孔</a></li>
+  <li><a href="#attn">Attention 的两种访存口径与 KV cache 账</a></li>
+  <li><a href="#bwd">反向传播：三个 GEMM 与逐元素梯度</a></li>
+  <li><a href="#fusion">归一化与逐元素算子：永远 memory bound，只有融合能救</a></li>
+  <li><a href="#quant">量化的账：算力翻倍 ≠ 收益翻倍</a></li>
+  <li><a href="#demo">交互 demo：DL 算子账本</a></li>
+  <li><a href="#eng">工程侧栏：cuDNN / CUTLASS / FlashAttention / vLLM / DeepInfer / MoE</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="map">1. 从模式到算子：本章的枢纽对照表</h2>
+
+<p>前 17 章每章交付一套可复用的并行骨架：卷积的 halo tiling、归约的树形合并、scan 的幺半群、排序的 radix pass、过滤的三段式、稀疏的格式取舍、图遍历的前沿扩张。这些骨架不是孤立的练习题——<b>每一个现代 DL 算子都是它们的组合</b>。先建立映射，再逐个算账，这是本章的读法。</p>
+
+<p>为什么先问「哪个模式」而不是「怎么并行」？因为模式决定了算子的<b>依赖结构</b>（逐元素独立 / 邻域复用 / 全局归约 / 顺序递推 / 数据依赖分支），而依赖结构决定了访存形态，访存形态决定算术强度 AI，AI 决定它是 compute bound 还是 memory bound——这条因果链才是优化的起点。判断顺序反过来（先堆算力再找瓶颈）几乎必然白费力气，第 0 篇 §8 的 checklist 已经定下这个纪律。</p>
+
+<table>
+<tr><th>DL 算子</th><th>出现在哪</th><th>核心并行模式</th><th>章</th><th>访存 / 计算性格</th></tr>
+<tr><td>Conv2d（标准卷积）</td><td>CNN 主干、ViT patch embed</td><td>滑窗邻域 + GEMM</td><td><a href="pmpp-c07-convolution.html">7</a>、<a href="pmpp-c23-advanced-matmul.html">23</a></td><td>理想口径下接近脊点，实现方式决定成败（§2）</td></tr>
+<tr><td>Depthwise conv</td><td>MobileNet、ConvNeXt</td><td>stencil（每通道独立邻域）</td><td><a href="pmpp-c08-stencil.html">8</a></td><td>无跨通道归约 → AI 低，带宽瓶颈；见 <a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 报告</a></td></tr>
+<tr><td>Pooling / 邻域归一化</td><td>CNN 下采样、局部响应归一化</td><td>stencil：邻域载入 + 局部归约</td><td><a href="pmpp-c08-stencil.html">8</a>、<a href="pmpp-c10-reduction.html">10</a></td><td>每元素只做几次比较/加法 → 带宽瓶颈</td></tr>
+<tr><td>量化统计 / MoE 路由计数</td><td>PTQ 校准直方图、专家容量统计</td><td>histogram：原子冲突消解</td><td><a href="pmpp-c09-histogram.html">9</a></td><td>bin 少冲突多，私有副本 + 归约是骨架</td></tr>
+<tr><td>Softmax 的 max/sum、LN 的 mean/var</td><td>attention、LayerNorm/RMSNorm</td><td>reduction：树形 / warp shuffle</td><td><a href="pmpp-c10-reduction.html">10</a></td><td>行内归约，带宽瓶颈；online 化后可融合（§4、§6）</td></tr>
+<tr><td>SSM 递推 / cumulative mask</td><td>Mamba 类状态空间模型、因果掩码前缀</td><td>scan：幺半群前缀组合</td><td><a href="pmpp-c11-scan.html">11</a></td><td>结合律把顺序递推变成 log 深度并行</td></tr>
+<tr><td>Top-k sampling / beam search</td><td>LLM 解码采样、束搜索</td><td>merge / sort：radix top-k</td><td><a href="pmpp-c12-merge.html">12</a>、<a href="pmpp-c13-sorting.html">13</a></td><td>词表 10⁵ 量级，部分排序比全排序省得多</td></tr>
+<tr><td>MoE token 丢弃 / 稀疏注意力选块</td><td>专家容量溢出、block 选择</td><td>filtering：predicate → scan → scatter</td><td><a href="pmpp-c14-filtering.html">14</a></td><td>选择率决定紧凑化收益</td></tr>
+<tr><td>Block-sparse attention / 2:4 剪枝</td><td>长上下文稀疏化、结构化稀疏权重</td><td>sparse：格式与负载均衡</td><td><a href="pmpp-c15-sparse.html">15</a></td><td>块状稀疏才能喂饱 Tensor Core（第 0 篇表 0-1 的稠密/稀疏口径）</td></tr>
+<tr><td>GNN 邻域聚合</td><td>图神经网络消息传递</td><td>graph traversal：前沿扩张</td><td><a href="pmpp-c17-graph-traversal.html">17</a></td><td>度数不均 → 负载不均是主要矛盾</td></tr>
+<tr><td>GEMM（QKV/O 投影、FFN）</td><td>Transformer 的全部线性层</td><td>tiling 三级复用（全系列公共地基）</td><td><a href="pmpp-c05-memory-locality.html">5</a>、<a href="pmpp-c23-advanced-matmul.html">23</a></td><td>prefill 算力瓶颈 / decode 带宽瓶颈（§3）</td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DL 算子到并行模式章节的映射图，九行对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c18f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">DL 算子 ↔ 并行模式：本章的枢纽映射</text>
+  <text x="230" y="58" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">DL 算子（模型里看到的）</text>
+  <text x="680" y="58" font-size="13" font-weight="bold" fill="#2f9e63" text-anchor="middle">并行模式（用哪章的骨架）</text>
+
+  <rect x="40" y="74" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="98" font-size="13" fill="#1a1f2e" text-anchor="middle">Conv2d：CNN 的主力算子</text>
+  <rect x="500" y="74" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="98" font-size="12" fill="#1a1f2e" text-anchor="middle">第 7 章 卷积：halo tiling + constant memory</text>
+  <line x1="422" y1="93" x2="498" y2="93" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="124" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="148" font-size="13" fill="#1a1f2e" text-anchor="middle">Pooling、邻域归一化</text>
+  <rect x="500" y="124" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="148" font-size="12" fill="#1a1f2e" text-anchor="middle">第 8 章 stencil：邻域复用与 halo 比</text>
+  <line x1="422" y1="143" x2="498" y2="143" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="174" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="198" font-size="13" fill="#1a1f2e" text-anchor="middle">量化校准、MoE 路由计数</text>
+  <rect x="500" y="174" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="198" font-size="12" fill="#1a1f2e" text-anchor="middle">第 9 章 直方图：私有副本消原子冲突</text>
+  <line x1="422" y1="193" x2="498" y2="193" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="224" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="248" font-size="13" fill="#1a1f2e" text-anchor="middle">Softmax 的 max·sum、LN 的 mean·var</text>
+  <rect x="500" y="224" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="248" font-size="12" fill="#1a1f2e" text-anchor="middle">第 10 章 归约：树形归约与 warp shuffle</text>
+  <line x1="422" y1="243" x2="498" y2="243" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="274" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="298" font-size="13" fill="#1a1f2e" text-anchor="middle">SSM 递推、cumulative mask</text>
+  <rect x="500" y="274" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="298" font-size="12" fill="#1a1f2e" text-anchor="middle">第 11 章 scan：幺半群前缀组合</text>
+  <line x1="422" y1="293" x2="498" y2="293" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="324" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="348" font-size="13" fill="#1a1f2e" text-anchor="middle">Top-k sampling、beam search</text>
+  <rect x="500" y="324" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="348" font-size="12" fill="#1a1f2e" text-anchor="middle">第 12/13 章 归并·排序：radix top-k</text>
+  <line x1="422" y1="343" x2="498" y2="343" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="374" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="398" font-size="13" fill="#1a1f2e" text-anchor="middle">MoE token 丢弃、稀疏注意力选块</text>
+  <rect x="500" y="374" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="398" font-size="12" fill="#1a1f2e" text-anchor="middle">第 14 章 过滤：predicate→scan→scatter</text>
+  <line x1="422" y1="393" x2="498" y2="393" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="424" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="448" font-size="13" fill="#1a1f2e" text-anchor="middle">Block-sparse attention、2:4 剪枝</text>
+  <rect x="500" y="424" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="448" font-size="12" fill="#1a1f2e" text-anchor="middle">第 15 章 稀疏：格式取舍与负载均衡</text>
+  <line x1="422" y1="443" x2="498" y2="443" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <rect x="40" y="474" width="380" height="38" rx="6" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="230" y="498" font-size="13" fill="#1a1f2e" text-anchor="middle">GNN 邻域聚合</text>
+  <rect x="500" y="474" width="360" height="38" rx="6" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="498" font-size="12" fill="#1a1f2e" text-anchor="middle">第 17 章 图遍历：前沿扩张与负载均衡</text>
+  <line x1="422" y1="493" x2="498" y2="493" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f1a)"/>
+
+  <text x="450" y="540" font-size="11" fill="#5a6272" text-anchor="middle">GEMM 是所有算子的公共地基（第 5 章 tiling、第 23 章三级 tiling）；第 16 章波前对应 DP 类顺序依赖</text>
+</svg>
+</div>
+<p class="cap"><b>图 18-1</b>｜DL 算子 ↔ 并行模式的全景映射。左边是你在模型代码里看到的算子，右边是它骨子里的并行骨架与对应章。一个算子可能同时用多个骨架（attention = GEMM + 归约 + 逐元素），图中只画主骨架。第 16 章波前在 DL 里对应动态规划类依赖（如某些比对/对齐解码），不在主表展开。</p>
+
+<div class="keypoint"><b>本章的枢纽问题只有一个：这个算子的 AI 落在脊点哪一侧？</b>脊点 \(\mathrm{AI}_{\text{ridge}} = P_{\text{peak}}/\beta\) 随 GPU 与精度变化（<a href="pmpp-t0-overview.html#hw">表 0-1、0-2</a>），算子的 AI 随形状与实现变化。两侧的答案对应两套完全不同的优化手段——这就是下面每一节都在重复的事。</div>
+
+<h2 id="conv">2. 卷积的三种实现与 im2col 的 9 倍膨胀账</h2>
+
+<h3>2.1 三种实现，一个动机</h3>
+
+<p>卷积在第 7 章已经写过直接实现：每个线程算一个输出点，从 constant memory 读滤波器，tile 边缘多载 halo。它的问题不在正确性而在<b>效率</b>：索引计算复杂、边界线程分歧、滤波器复用靠 constant cache、而输入复用靠 L1/smem 的命中运气。GPU 上最快的算子是 GEMM——Tensor Core 指令、三级 tiling、成熟的库（第 23 章）。于是自然的想法：<b>把卷积变成 GEMM</b>。三条路线：</p>
+
+<table>
+<tr><th>实现</th><th>做法</th><th>代价</th><th>谁在用</th></tr>
+<tr><td>① 直接卷积</td><td>第 7 章骨架：halo tiling + constant memory，逐输出点滑窗</td><td>索引/边界开销，难喂饱 Tensor Core</td><td>小 kernel、depthwise、教学</td></tr>
+<tr><td>② im2col + GEMM</td><td>先把每个滑窗展平成一行，物化出 col 矩阵，再调一次大 GEMM</td><td><b>col 矩阵膨胀 ≈ R·S 倍</b>，额外写出 + 读回两趟 HBM</td><td>早期 cuDNN / 框架 fallback</td></tr>
+<tr><td>③ implicit GEMM</td><td>不物化 col：GEMM kernel 在载入 A  tile 时<b>按需现算</b> im2col 索引，直接从原输入取数</td><td>索引逻辑进 kernel，地址计算变复杂</td><td>cuDNN / CUTLASS 的主力路线</td></tr>
+</table>
+
+<h3>2.2 手算一个最小 im2col</h3>
+
+<p>取单通道 \(4\times4\) 输入（值 1…16）、\(3\times3\) 核 \(w=\begin{smallmatrix}1&0&-1\\1&0&-1\\1&0&-1\end{smallmatrix}\)（竖边检测），valid 卷积输出 \(2\times2\)。im2col 把 4 个滑窗各展平成 9 列的一行，得到 \(4\times9\) 矩阵；核展平成 \(9\times1\) 列向量。<b>卷积 = 一次 \(4\times9\) 乘 \(9\times1\) 的 GEMM</b>。</p>
+
+<p>纸上算第一行：窗口 (0,0) 覆盖 \(\begin{smallmatrix}1&2&3\\5&6&7\\9&10&11\end{smallmatrix}\)，展平为 <code>[1,2,3,5,6,7,9,10,11]</code>，与核展平 <code>[1,0,-1,1,0,-1,1,0,-1]</code> 点积：\((1+5+9)-(3+7+11)=15-21=\mathbf{-6}\)。其余三个窗口同理都是 \(-6\)——因为输入每行是公差 1 的等差数列，「左列减右列」恒为 \(-2\)，三行合计 \(-6\)。这个核在常数斜坡上响应恒定，正是边缘检测核的性质。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="im2col 展开几何：4×4 输入的 3×3 滑窗展平成一行，组成 4×9 矩阵；下方是元素数膨胀对比条形图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c18f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">im2col：每个滑窗展平成一行，卷积变成一次 GEMM</text>
+
+  <rect x="48" y="56" width="144" height="144" fill="#fff" stroke="#5a6272" stroke-width="1.4"/>
+  <line x1="84" y1="56" x2="84" y2="200" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="120" y1="56" x2="120" y2="200" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="156" y1="56" x2="156" y2="200" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="48" y1="92" x2="192" y2="92" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="48" y1="128" x2="192" y2="128" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="48" y1="164" x2="192" y2="164" stroke="#c9d2e0" stroke-width="1"/>
+  <rect x="48" y="56" width="108" height="108" fill="#fbe3cc" fill-opacity="0.55" stroke="#e8862a" stroke-width="2.5" stroke-dasharray="6 3"/>
+  <text x="66" y="79" font-size="13" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="102" y="79" font-size="13" fill="#1a1f2e" text-anchor="middle">2</text>
+  <text x="138" y="79" font-size="13" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="174" y="79" font-size="13" fill="#1a1f2e" text-anchor="middle">4</text>
+  <text x="66" y="115" font-size="13" fill="#1a1f2e" text-anchor="middle">5</text>
+  <text x="102" y="115" font-size="13" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="138" y="115" font-size="13" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="174" y="115" font-size="13" fill="#1a1f2e" text-anchor="middle">8</text>
+  <text x="66" y="151" font-size="13" fill="#1a1f2e" text-anchor="middle">9</text>
+  <text x="102" y="151" font-size="13" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="138" y="151" font-size="13" fill="#1a1f2e" text-anchor="middle">11</text>
+  <text x="174" y="151" font-size="13" fill="#1a1f2e" text-anchor="middle">12</text>
+  <text x="66" y="187" font-size="13" fill="#1a1f2e" text-anchor="middle">13</text>
+  <text x="102" y="187" font-size="13" fill="#1a1f2e" text-anchor="middle">14</text>
+  <text x="138" y="187" font-size="13" fill="#1a1f2e" text-anchor="middle">15</text>
+  <text x="174" y="187" font-size="13" fill="#1a1f2e" text-anchor="middle">16</text>
+  <text x="120" y="222" font-size="12" fill="#5a6272" text-anchor="middle">输入 4×4（单通道）</text>
+  <text x="120" y="240" font-size="11" fill="#e8862a" text-anchor="middle">3×3 窗口 (0,0)</text>
+
+  <line x1="196" y1="110" x2="294" y2="98" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f2a)"/>
+  <text x="453" y="70" font-size="12" fill="#5a6272" text-anchor="middle">展平 → im2col 的第 0 行</text>
+  <rect x="300" y="80" width="306" height="34" fill="#eef3fc" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="334" y1="80" x2="334" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="368" y1="80" x2="368" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="402" y1="80" x2="402" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="436" y1="80" x2="436" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="470" y1="80" x2="470" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="504" y1="80" x2="504" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="538" y1="80" x2="538" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <line x1="572" y1="80" x2="572" y2="114" stroke="#c9d2e0" stroke-width="1"/>
+  <text x="317" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="351" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">2</text>
+  <text x="385" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="419" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">5</text>
+  <text x="453" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="487" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="521" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">9</text>
+  <text x="555" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="589" y="102" font-size="12" fill="#1a1f2e" text-anchor="middle">11</text>
+
+  <text x="417" y="160" font-size="11" fill="#5a6272" text-anchor="middle">C·R·S = 9 列</text>
+  <rect x="300" y="170" width="234" height="104" fill="#fff" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="326" y1="170" x2="326" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="352" y1="170" x2="352" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="378" y1="170" x2="378" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="404" y1="170" x2="404" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="430" y1="170" x2="430" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="456" y1="170" x2="456" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="482" y1="170" x2="482" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="508" y1="170" x2="508" y2="274" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="300" y1="196" x2="534" y2="196" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="300" y1="222" x2="534" y2="222" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="300" y1="248" x2="534" y2="248" stroke="#e3e7ee" stroke-width="1"/>
+  <text x="292" y="187" font-size="11" fill="#5a6272" text-anchor="end">(0,0)</text>
+  <text x="292" y="213" font-size="11" fill="#5a6272" text-anchor="end">(0,1)</text>
+  <text x="292" y="239" font-size="11" fill="#5a6272" text-anchor="end">(1,0)</text>
+  <text x="292" y="265" font-size="11" fill="#5a6272" text-anchor="end">(1,1)</text>
+  <text x="313" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="339" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+  <text x="365" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="391" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">5</text>
+  <text x="417" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="443" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="469" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">9</text>
+  <text x="495" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="521" y="187" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+  <text x="313" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+  <text x="339" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="365" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">4</text>
+  <text x="391" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="417" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="443" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">8</text>
+  <text x="469" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="495" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+  <text x="521" y="213" font-size="11" fill="#1a1f2e" text-anchor="middle">12</text>
+  <text x="313" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">5</text>
+  <text x="339" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="365" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="391" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">9</text>
+  <text x="417" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="443" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+  <text x="469" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">13</text>
+  <text x="495" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">14</text>
+  <text x="521" y="239" font-size="11" fill="#1a1f2e" text-anchor="middle">15</text>
+  <text x="313" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="339" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="365" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">8</text>
+  <text x="391" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+  <text x="417" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+  <text x="443" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">12</text>
+  <text x="469" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">14</text>
+  <text x="495" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">15</text>
+  <text x="521" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">16</text>
+  <text x="417" y="296" font-size="12" fill="#5a6272" text-anchor="middle">im2col 矩阵 4×9（valid 卷积，输出 2×2）</text>
+
+  <text x="640" y="100" font-size="12" fill="#1a1f2e">GEMM：col(4×9) × Wᵀ(9×1)</text>
+  <text x="640" y="124" font-size="12" fill="#1a1f2e">输出 4×1，reshape 回 2×2</text>
+  <text x="640" y="148" font-size="12" fill="#1a1f2e">valid：P = H − R + 1 = 2</text>
+  <text x="640" y="172" font-size="12" fill="#1a1f2e">same padding stride 1：P = H</text>
+  <text x="640" y="196" font-size="12" fill="#5a6272">本例用 valid 只为手算小</text>
+
+  <line x1="40" y1="320" x2="860" y2="320" stroke="#e3e7ee" stroke-width="1.4"/>
+  <text x="450" y="344" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">元素数膨胀：N=1, C=64, H=W=32, R=S=3（same padding stride 1）</text>
+  <text x="170" y="381" font-size="12" fill="#5a6272" text-anchor="end">输入 N·C·H·W</text>
+  <rect x="180" y="366" width="66.7" height="22" fill="#2f9e63"/>
+  <text x="254" y="382" font-size="12" fill="#1a1f2e">65536 元素 · fp16 0.13 MB</text>
+  <text x="170" y="425" font-size="12" fill="#5a6272" text-anchor="end">im2col N·P·Q·C·R·S</text>
+  <rect x="180" y="410" width="600" height="22" fill="#e8862a"/>
+  <text x="772" y="426" font-size="12" fill="#fff" text-anchor="end">589824 元素 · fp16 1.18 MB</text>
+  <text x="450" y="466" font-size="12" font-weight="bold" fill="#b3261e" text-anchor="middle">膨胀比 = R·S·(P·Q)/(H·W) = 9 倍 —— 这就是 implicit GEMM 存在的理由</text>
+</svg>
+</div>
+<p class="cap"><b>图 18-2</b>｜im2col 的展开几何与膨胀账。上：4×4 输入的每个 3×3 滑窗展平成一行，4 个窗口组成 4×9 的 col 矩阵，卷积变成 col×Wᵀ 的 GEMM（行标签是输出坐标 (p,q)）。下：真实尺寸 N=1、C=64、H=W=32、R=S=3 时，输入 65536 元素而 col 矩阵 589824 元素——<b>同一个像素被复制进最多 R·S=9 个窗口</b>。条形按元素数等比例。</p>
+
+<h3>2.3 膨胀账与 FLOPs（python3 复核）</h3>
+
+<p>一般地：输入 \(N\times C\times H\times W\)，滤波器 \(K\times C\times R\times S\)，输出 \(P\times Q\)。im2col 矩阵尺寸 \((N\cdot P\cdot Q)\times(C\cdot R\cdot S)\)，元素数 \(N\cdot P\cdot Q\cdot C\cdot R\cdot S\)。膨胀比：</p>
+
+<div class="formula">
+\[ \frac{N P Q\, C R S}{N C H W} = R S\cdot\frac{P Q}{H W} \approx R S \quad(\text{same padding, stride }1) \]
+</div>
+
+<p>代入 \(N=1, C=64, H=W=32, R=S=3, K=128\)：输入 \(1\cdot64\cdot32\cdot32=65536\) 元素，col 矩阵 \(1\cdot32\cdot32\cdot64\cdot9=589824\) 元素，<b>恰好 9 倍</b>；fp16 下 0.131 MB → 1.180 MB。FLOPs（一次乘加记 2）：</p>
+
+<div class="formula">
+\[ F = 2\,N K P Q\, C R S = 2\cdot1\cdot128\cdot32\cdot32\cdot64\cdot9 = 150994944 \approx 151\,\text{MFLOP} \]
+</div>
+
+<p>下面这段 numpy 镜像同时验证<b>数值等价</b>（直接卷积 = im2col+GEMM）与上面的膨胀账。教学简化示意，本机实跑：</p>
+
+<pre><code class="language-python">import numpy as np
+x = np.arange(1, 17).reshape(4, 4)          # 输入 4x4，值 1..16
+w = np.array([[1,0,-1],[1,0,-1],[1,0,-1]])  # 3x3「竖边」核
+out = np.zeros((2, 2), dtype=int)           # 直接卷积（valid）
+col = np.zeros((4, 9), dtype=int)           # im2col: (2*2) x (1*3*3)
+for p in range(2):
+    for q in range(2):
+        win = x[p:p+3, q:q+3]
+        out[p, q] = (win * w).sum()
+        col[p*2+q] = win.reshape(-1)
+print("im2col 矩阵 =\n", col)
+print("直接卷积 =\n", out)
+print("col @ w.flatten() =", col @ w.reshape(-1))
+assert np.array_equal(out.reshape(-1), col @ w.reshape(-1))
+
+N,C,H,W,K,R,S = 1,64,32,32,128,3,3          # same padding stride 1 -> P=Q=32
+P = Q = H
+inp, colN = N*C*H*W, N*P*Q*C*R*S
+F = 2*N*K*P*Q*C*R*S
+B_imp = 2*(inp + K*C*R*S + N*K*P*Q)         # fp16，implicit GEMM 理想口径
+B_i2c = B_imp + 2*2*colN                    # + im2col 写出与读回
+print(f"输入 {inp} 元素 ({inp*2/1e6:.3f} MB), im2col {colN} 元素 ({colN*2/1e6:.3f} MB), 膨胀 {colN/inp:.0f} 倍")
+print(f"FLOPs = {F} ({F/1e6:.2f} MFLOP)")
+print(f"AI: implicit = {F/B_imp:.2f}, im2col = {F/B_i2c:.2f} FLOP/B")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<br><code>im2col 矩阵 =<br>&nbsp;[[ 1&nbsp;&nbsp;2&nbsp;&nbsp;3&nbsp;&nbsp;5&nbsp;&nbsp;6&nbsp;&nbsp;7&nbsp;&nbsp;9 10 11]<br>&nbsp;&nbsp;[ 2&nbsp;&nbsp;3&nbsp;&nbsp;4&nbsp;&nbsp;6&nbsp;&nbsp;7&nbsp;&nbsp;8 10 11 12]<br>&nbsp;&nbsp;[ 5&nbsp;&nbsp;6&nbsp;&nbsp;7&nbsp;&nbsp;9 10 11 13 14 15]<br>&nbsp;&nbsp;[ 6&nbsp;&nbsp;7&nbsp;&nbsp;8 10 11 12 14 15 16]]<br>直接卷积 =<br>&nbsp;[[-6 -6]<br>&nbsp;&nbsp;[-6 -6]]<br>col @ w.flatten() = [-6 -6 -6 -6]<br>输入 65536 元素 (0.131 MB), im2col 589824 元素 (1.180 MB), 膨胀 9 倍<br>FLOPs = 150994944 (150.99 MFLOP)<br>AI: implicit = 279.27, im2col = 52.07 FLOP/B</code></p>
+
+<div class="trap">「膨胀 ≈ R·S」只在 <b>same padding、stride 1</b> 时成立。valid 卷积 \(P Q < H W\)，膨胀比打折扣（上例 4×4 输入 valid 3×3：col 36 元素 vs 输入 16，只有 2.25 倍）；stride 2 时 \(P Q \approx H W/4\)，膨胀再除以 4。另外 col 的<b>访存代价是双份</b>：写出一次、GEMM 读回一次——所以 im2col 路线的额外 HBM 流量是 \(2\times N P Q C R S\times w\) 字节，不是 1 份。</div>
+
+<h3>2.4 implicit GEMM：把索引计算搬进 GEMM</h3>
+
+<p>既然 col 矩阵的每个元素都能由 \((n,p,q,c,r,s)\) 六个坐标<b>现算</b>出它在原输入里的地址，为什么还要物化它？implicit GEMM 的答案：GEMM kernel 照常按 tile 乘加，只是在「载入 A 的第 i 行第 j 列」这一步，把线性索引拆成六元组、算出源地址、越界补零——<b>col 矩阵只存在于寄存器里，从不落 HBM</b>。FLOPs 一次没少，分母却砍掉了膨胀部分。</p>
+
+<p>下面这个简化的 im2col kernel 展示的正是 implicit GEMM 在载入阶段要现算的那套索引（教学简化示意，本机无 nvcc，未编译未运行；数值行为已由上面的 numpy 镜像验证）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：NCHW im2col，stride=1，pad=floor(R/2)（same，奇数核）。
+// col 布局：(N*P*Q) 行 x (C*R*S) 列，row-major。
+// 每线程负责 col 的一个元素：把线性索引拆成 (n,p,q,c,r,s)，
+// 现算输入源地址，越界补 0。implicit GEMM 就是把这段逻辑
+// 搬进 GEMM kernel 的 A-tile 载入阶段，从而不物化 col。
+__global__ void im2col_kernel(const float* __restrict__ x,
+                              float* __restrict__ col,
+                              int N, int C, int H, int W,
+                              int R, int S) {
+  int P = H, Q = W;                    // same padding, stride 1, 奇数核
+  int CRS = C * R * S;
+  long long idx = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  long long total = (long long)N * P * Q * CRS;
+  if (idx >= total) return;            // 边界守卫（第 2 章）
+
+  int s =  idx % S;
+  int r = (idx / S) % R;
+  int c = (idx / (S * R)) % C;
+  int q = (idx / CRS) % Q;
+  int p = (idx / (CRS * Q)) % P;
+  int n =  idx / ((long long)CRS * Q * P);
+
+  int h = p - R / 2 + r;               // pad = R/2
+  int w = q - S / 2 + s;
+  float v = 0.f;
+  if (h >= 0 && h < H && w >= 0 && w < W)
+    v = x[((long long)n * C + c) * H * W + (long long)h * W + w];
+  col[idx] = v;
+}
+// 启动：total = N*P*Q*C*R*S；grid = (total+255)/256，block = 256。
+// 之后 col (N*P*Q x C*R*S) × Wmat (C*R*S x K) 一次 GEMM 得到输出。
+</code></pre>
+
+<p>两种实现的 AI 对照（fp16，理想口径：输入/权重/输出各读写一次；H100 BF16 脊点 295.22，见<a href="pmpp-t0-overview.html#hw">表 0-1、0-2</a>）：</p>
+
+<table>
+<tr><th>实现</th><th>HBM 字节</th><th>AI (FLOP/B)</th><th>AI / 脊点</th><th>判定</th></tr>
+<tr><td>implicit GEMM（理想）</td><td>540672 B = 0.54 MB</td><td><b>279.27</b></td><td>0.946</td><td>贴着脊点，两侧都紧（BALANCED）</td></tr>
+<tr><td>im2col + GEMM</td><td>2899968 B = 2.90 MB</td><td><b>52.07</b></td><td>0.176</td><td>深度带宽瓶颈（MEM）</td></tr>
+</table>
+
+<div class="infer">「输入/权重/输出各读写一次」是<b>理想下界</b>：真实 tiling 里同一输入元素会被多个 CTA 重复读取，权重也随 tile 复用次数放大，实际 AI 低于表中值。这个例子想说明的是<b>相对关系</b>——物化 col 让分母膨胀 5.4 倍，把卷积从脊点附近直接推到带宽瓶颈区；implicit GEMM 省掉的正是这部分。工业实现（cuDNN、CUTLASS conv）走 implicit 路线的原因在此，见 §9 工程侧栏。</div>
+
+<p>顺带一提 <b>depthwise conv</b>：它没有跨通道求和，每个输出点只做 \(R\cdot S\) 次乘加，AI 天然低一个量级，是彻头彻尾的 stencil（第 8 章）而非 GEMM。仓库 <a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 报告</a>讲的正是如何把这种「不像 GEMM」的算子重新组织到 Tensor Core 上。</p>
+
+<h2 id="gemm">3. GEMM 与 GEMV：同一个权重矩阵的两副面孔</h2>
+
+<h3>3.1 prefill：GEMM 4096³ 的账</h3>
+
+<p>LLM 的 QKV/O 投影与 FFN 全是 GEMM。取 \(M=N=K=4096\)、bf16 输入。<b>口径与 <code>scripts/pmpp_checks.py</code> 完全一致</b>：A、B 按 bf16（2 B）各读一次，C 按 FP32（4 B）写出一次（Tensor Core 累加器是 FP32）：</p>
+
+<div class="formula">
+\[ F = 2MNK = 2\cdot4096^3 = 137.438953\,\text{GFLOP},\qquad B = MK\cdot2 + KN\cdot2 + MN\cdot4 = 134.22\,\text{MB} \]
+\[ \mathrm{AI} = \frac{137438953472}{134217728} = \mathbf{1024.0}\ \text{FLOP/B} \]
+</div>
+
+<p>对照 H100 BF16 脊点 295.22：高出 3.47 倍 → <b>深度 compute bound</b>。可达算力就是峰值 989 TFLOPS，理论最短时间 \(t_{\min}=137.44\text{e}9/989\text{e}12=139.0\,\mu s\)。这正是第 23 章三级 tiling 要逼近的状态。</p>
+
+<div class="trap">若 C 也按 bf16 写出（某些推理 kernel 的口径），\(B = 3\cdot2\cdot4096^2 = 100.66\,\text{MB}\)，AI 变成 1365.33——<b>结论不变但数字不同</b>。本章正文与 demo 统一采用脚本口径（FP32 输出，AI=1024.0）；引用任何 AI 数字前先问「输出按几字节算」。两套口径混用是 roofline 讨论里最常见的争吵来源。</div>
+
+<h3>3.2 decode：GEMV 的账</h3>
+
+<p>解码阶段每步只生成 1 个 token：\(M=1\)，权重矩阵 \(4096\times4096\) 仍要<b>整个读一遍</b>，而计算量缩到 \(2\cdot1\cdot4096^2=33.55\,\text{MFLOP}\)。激活与输出相对权重可忽略（脚本口径）：</p>
+
+<div class="formula">
+\[ B \approx NK\cdot2 = 33.55\,\text{MB},\qquad \mathrm{AI} = \frac{2\cdot4096^2}{2\cdot4096^2} = \mathbf{1.0}\ \text{FLOP/B} \]
+</div>
+
+<p>对照脊点 295.22：低 <b>295 倍</b>。可达算力 \(=1.0\times3350/1000=3.35\,\text{TFLOPS}\)，只有峰值的 <b>0.34%</b>；理论最短时间由带宽决定：\(33.55\text{e}6/3350\text{e}9=10.0\,\mu s\)。换更猛的算力对这一步<b>毫无帮助</b>。</p>
+
+<div class="keypoint"><b>同一个权重矩阵，prefill 时是 compute bound（AI=1024），decode 时是 memory bound（AI=1）。</b>差别不在矩阵，在 \(M\)：一次读入的权重被多少个 token 复用。这是 LLM 推理一切优化的出发点——权重量化、batching、投机解码、prefill/decode 分离部署，全都在 manipulate 这个复用次数。详细的成本结构见仓库 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>。</div>
+
+<h3>3.3 数值复核与 roofline 图</h3>
+
+<pre><code class="language-python">HW = {"a100": (19.5, 312.0, None, 2039.0),
+      "h100": (67.0, 989.0, 1979.0, 3350.0),
+      "4090": (82.6, 165.2, 330.3, 1008.0)}   # fp32/bf16/fp8 TFLOPS, 带宽 GB/s（表 0-1、0-2）
+
+def roof(F, B, gpu="h100", prec="bf16"):
+    f32, bf16, fp8, bw = HW[gpu]
+    peak = {"fp32": f32, "bf16": bf16, "fp8": fp8 or bf16}[prec]
+    ai = F / B if B else 0.0
+    ridge = peak * 1e12 / (bw * 1e9)
+    attain = min(peak, ai * bw / 1000)
+    t = max(F / (peak * 1e12), B / (bw * 1e9)) * 1e6   # us，roofline 下界
+    return ai, ridge, attain, t
+
+m = n = k = 4096                              # bf16 输入、FP32 输出（脚本口径）
+print("GEMM 4096^3 :", roof(2*m*n*k, 2*m*k*2 + n*k*4))
+print("GEMV M=1    :", roof(2*4096*4096, 4096*4096*2))
+print("GEMV M=32   :", roof(2*32*4096*4096, 4096*4096*2))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑；返回四元组 = AI, 脊点, 可达 TFLOPS, 最短 µs）：<br><code>GEMM 4096^3 : (1024.0, 295.2238805970149, 989.0, 138.96759703943377)<br>GEMV M=1&nbsp;&nbsp;&nbsp;&nbsp;: (1.0, 295.2238805970149, 3.35, 10.016248358208955)<br>GEMV M=32&nbsp;&nbsp;&nbsp;: (32.0, 295.2238805970149, 107.2, 10.016248358208955)</code><br>与 <code>scripts/pmpp_checks.py</code> 的 GEMM/GEMV 账逐项一致（AI=1024.0 / 1.0，t=139.0 / 10.0 µs）。后续 §4、§6、§7 的片段复用这里的 <code>roof()</code> 与 <code>HW</code>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="H100 BF16 roofline：GEMM prefill AI=1024 落在水平段，GEMV decode AI=1 落在斜线段，脊点 295.22">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c18f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一个权重矩阵的两副面孔：prefill vs decode（H100 · BF16）</text>
+  <line x1="90" y1="340" x2="850" y2="340" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f3a)"/>
+  <line x1="90" y1="340" x2="90" y2="55" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f3a)"/>
+  <text x="850" y="372" font-size="11" fill="#5a6272" text-anchor="end">算术强度 AI (FLOP/Byte，对数轴)</text>
+  <text x="94" y="48" font-size="11" fill="#5a6272">可达算力 (TFLOPS，对数轴)</text>
+
+  <line x1="90" y1="60" x2="90" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="198.6" y1="60" x2="198.6" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="307.1" y1="60" x2="307.1" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="415.7" y1="60" x2="415.7" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="524.3" y1="60" x2="524.3" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="632.9" y1="60" x2="632.9" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="741.4" y1="60" x2="741.4" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="850" y1="60" x2="850" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="340" x2="850" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="293.3" x2="850" y2="293.3" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="246.7" x2="850" y2="246.7" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="200" x2="850" y2="200" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="153.3" x2="850" y2="153.3" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="106.7" x2="850" y2="106.7" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="60" x2="850" y2="60" stroke="#e3e7ee" stroke-width="1"/>
+  <text x="90" y="358" font-size="11" fill="#5a6272" text-anchor="middle">0.01</text>
+  <text x="198.6" y="358" font-size="11" fill="#5a6272" text-anchor="middle">0.1</text>
+  <text x="307.1" y="358" font-size="11" fill="#5a6272" text-anchor="middle">1</text>
+  <text x="415.7" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10</text>
+  <text x="524.3" y="358" font-size="11" fill="#5a6272" text-anchor="middle">100</text>
+  <text x="632.9" y="358" font-size="11" fill="#5a6272" text-anchor="middle">1000</text>
+  <text x="741.4" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10⁴</text>
+  <text x="850" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10⁵</text>
+  <text x="84" y="344" font-size="11" fill="#5a6272" text-anchor="end">0.01</text>
+  <text x="84" y="297" font-size="11" fill="#5a6272" text-anchor="end">0.1</text>
+  <text x="84" y="251" font-size="11" fill="#5a6272" text-anchor="end">1</text>
+  <text x="84" y="204" font-size="11" fill="#5a6272" text-anchor="end">10</text>
+  <text x="84" y="157" font-size="11" fill="#5a6272" text-anchor="end">100</text>
+  <text x="84" y="111" font-size="11" fill="#5a6272" text-anchor="end">1000</text>
+  <text x="84" y="64" font-size="11" fill="#5a6272" text-anchor="end">10⁴</text>
+
+  <polyline fill="none" stroke="#2456c4" stroke-width="2.6" points="90,315.5 575.3,106.9 850,106.9"/>
+  <line x1="575.3" y1="60" x2="575.3" y2="340" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="580" y="76" font-size="11" fill="#e8862a">脊点 295.22</text>
+  <text x="845" y="100" font-size="11" fill="#2456c4" text-anchor="end">峰值 989 TFLOPS</text>
+  <text x="104" y="300" font-size="11" fill="#2456c4">斜率 = HBM 带宽 3350 GB/s</text>
+  <circle cx="634" cy="106.9" r="7" fill="#1f7a49" stroke="#fff" stroke-width="2"/>
+  <text x="642" y="130" font-size="12" font-weight="bold" fill="#1f7a49">GEMM prefill：AI=1024</text>
+  <circle cx="307.1" cy="222.2" r="7" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text x="315" y="246" font-size="12" font-weight="bold" fill="#b3261e">GEMV decode：AI=1</text>
+  <text x="450" y="400" font-size="11" fill="#5a6272" text-anchor="middle">M=4096（prefill）落在水平段：算力瓶颈；M=1（decode）落在斜线段：带宽瓶颈</text>
+</svg>
+</div>
+<p class="cap"><b>图 18-3</b>｜H100 BF16 的 roofline 上，同一个 4096×4096 权重矩阵的两个工作点。绿点 GEMM（M=4096）在水平段顶部，可达 989 TFLOPS；红点 GEMV（M=1）在斜线段上，可达仅 3.35 TFLOPS。橙虚线是脊点 295.22 FLOP/B。两轴对数刻度；这是 roofline <b>下界</b>图，不是实测。</p>
+
+<h3>3.4 batch 为什么是 decode 的免费午餐</h3>
+
+<p>上面镜像的第三行：把 \(M\) 从 1 加到 32（32 条请求一起解码），AI 从 1.0 涨到 32.0，但<b>理论最短时间纹丝不动</b>（10.0 µs）——权重还是只读一遍，32 个 token 分摊了同一趟搬运。吞吐直接 ×32，延迟不变。这就是 continuous batching 的算术本质。</p>
+
+<div class="infer">要摸到脊点需要 \(\mathrm{AI}=M\ge295.22\)，即 bf16 下约 296 个 token 同批（忽略激活字节的口径下）。但 \(M\) 大到几百时，激活 \(M\times K\) 与输出 \(M\times N\) 的字节已不可忽略（M=296 时约 2.4 MB，占权重 33.55 MB 的 7%），「GEMV 只算权重」的简化开始失真，且 KV cache 读取（§4.3）会随 batch 线性增长成为新瓶颈。所以「batch 越大越好」在 decode 里有上限，上限由 KV 与激活决定，不由权重决定。</div>
+
+<h2 id="attn">4. Attention 的两种访存口径与 KV cache 账</h2>
+
+<h3>4.1 物化 S 矩阵：O(L²) 的 HBM 往返</h3>
+
+<p>attention 的 FLOPs 来自两个 GEMM：\(S=QK^{\mathsf T}\) 与 \(O=\text{softmax}(S)\cdot V\)，各 \(2BHS^2d\)。朴素实现把 \(S\times S\) 的中间矩阵<b>写回显存</b>（softmax 要按行读回求 max/sum，再读回做加权），于是多出一趟 \(2\cdot BHS^2\) 元素的写+读。形状取 <code>scripts/pmpp_checks.py</code> 给定的 \(B=1, H=32, S=8192, d=128\)、bf16：</p>
+
+<table>
+<tr><th>口径</th><th>FLOPs</th><th>HBM 字节</th><th>AI (FLOP/B)</th><th>对脊点 295.22</th><th>理论最短时间</th></tr>
+<tr><td>FlashAttention 式（不物化 S）</td><td>1.0995 TFLOP</td><td>Q/K/V/O 各一次 = 268.44 MB</td><td><b>4096.0</b></td><td>高 13.9 倍 → COMPUTE</td><td>1111.7 µs</td></tr>
+<tr><td>naive（物化 S，写+读）</td><td>1.0995 TFLOP</td><td>+8.59 GB → 8.858 GB</td><td><b>124.12</b></td><td>低 2.4 倍 → MEM</td><td>2644.3 µs</td></tr>
+</table>
+
+<p><b>FLOPs 一次没变</b>，只是中间矩阵不落显存，AI 就从 124 抬到 4096（33 倍），kernel 从带宽瓶颈翻回算力瓶颈，下界时间缩短 2.4 倍。这就是 FlashAttention 的全部意义——它不是更快的数学，是<b>更少的搬运</b>。</p>
+
+<h3>4.2 online softmax：第 10 章的幺半群在 attention 里</h3>
+
+<p>为什么 softmax 能分块算？朴素 softmax 需要全行的 max 与 sum，看似必须等整行就绪。但把状态取为二元组 \((m, \ell)\)（当前最大值、当前指数和），两个块的状态可以<b>结合</b>：</p>
+
+<div class="formula">
+\[ (m_1,\ell_1)\oplus(m_2,\ell_2) = \big(\max(m_1,m_2),\ \ell_1 e^{m_1-\max} + \ell_2 e^{m_2-\max}\big) \]
+</div>
+
+<p>这个 \(\oplus\) 满足结合律（第 10 章归约、第 11 章 scan 的幺半群条件），于是可以<b>边扫 K/V 块边合并</b>：每块在寄存器/smem 里算局部 \(S\) 块、局部 \((m,\ell)\)，合并进运行状态，顺手把 \(O\) 的部分加权重缩放累加。整行扫描结束时状态就是精确 softmax 的结果——<b>\(S\) 矩阵从头到尾没离开过片上</b>。省掉的正是 §4.1 那趟 \(O(L^2)\) 的 HBM 往返。演进细节（v1 的 tiling、v2 的并行度重排、v3/v4 的 Hopper 异步与低精度）见仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 全解</a>；不同形状下两种口径的 AI 可以用 <a href="../misc/attention-ai-calculator.html">attention 算术强度计算器</a>交互核对。</p>
+
+<h3>4.3 KV cache：decode 每步的固定访存税</h3>
+
+<p>decode 时新 token 的 Q 要和<b>全部历史</b> K、V 做 attention。历史 KV 常驻显存，每生成一个 token 就要完整读一遍。字节账（K 和 V 两份，bf16）：</p>
+
+<div class="formula">
+\[ B_{KV} = 2\cdot L\cdot h_{kv}\cdot d\cdot S\cdot B_{\text{batch}}\cdot w \]
+</div>
+
+<p>代入 \(L=32, h_{kv}=8, d=128, S=4096, B_{\text{batch}}=1, w=2\)：\(2\cdot32\cdot8\cdot128\cdot4096\cdot2 = 536870912\,\text{B} = \mathbf{536.87\,MB}\)。按 H100 带宽 3350 GB/s（表 0-2）折算，<b>纯访存下界 ≈ 160.26 µs/token</b>——这一步还没算权重 GEMV、还没算任何 FLOPs。KV 读取是 decode 延迟里与序列长度成正比的那部分税。</p>
+
+<table>
+<tr><th>注意力变体</th><th>\(h_{kv}\)</th><th>KV 字节（同形状）</th><th>纯读下界 / token</th><th>机制</th></tr>
+<tr><td>MHA</td><td>32</td><td>2147.48 MB</td><td>641.04 µs</td><td>每个 query head 独立 KV</td></tr>
+<tr><td>GQA</td><td>8</td><td>536.87 MB</td><td>160.26 µs</td><td>4 个 query head 共享一组 KV</td></tr>
+<tr><td>MQA</td><td>1</td><td>67.11 MB</td><td>20.03 µs</td><td>全部 query head 共享一组 KV</td></tr>
+<tr><td>MLA</td><td>—</td><td>由低秩潜向量维度决定</td><td>—</td><td>KV 压缩成潜向量缓存，读时再展开；见 <a href="../misc/mla-training-inference.html">MLA 训练与推理深潜</a></td></tr>
+</table>
+
+<div class="trap">160 µs 是「每步把 KV 读一遍」的<b>下界</b>，不是实测每 token 时间：真实一步还要读权重（§3.2 的 10 µs 量级 × 层数）、做 attention 计算、跑采样与调度。反过来，任何声称 decode 每 token 快于「(权重字节+KV字节)/带宽」的说法都违反 roofline，可以直接质疑。另外 GQA 省的是<b>字节</b>不是 FLOPs：query head 数不变，计算量不变——它精确地只砍分母。</div>
+
+<h3>4.4 数值复核</h3>
+
+<pre><code class="language-python"># 复用 §3.3 的 roof() 与 HW
+b, h, s, d = 1, 32, 8192, 128                 # scripts/pmpp_checks.py 给定的形状
+F = 4*b*h*s*s*d                               # QK^T 与 softmax·V 各 2
+qkv = 4*b*h*s*d*2                             # Q/K/V/O 各读写一次，bf16
+print("flash :", roof(F, qkv))
+print("naive :", roof(F, qkv + 2*b*h*s*s*2))   # + S 矩阵写出与读回
+for hk in (32, 8, 1):                         # MHA / GQA / MQA，layers=32 d=128 S=4096
+    kv = 2*32*hk*128*4096*2
+    print(f"h_kv={hk:2d}: KV={kv/1e6:8.2f} MB, t={kv/3350e9*1e6:7.2f} us/token")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br><code>flash : (4096.0, 295.2238805970149, 989.0, 1111.7407763154702)<br>naive : (124.12121212121212, 295.2238805970149, 415.8060606060606, 2644.289566567164)<br>h_kv=32: KV= 2147.48 MB, t= 641.04 us/token<br>h_kv= 8: KV=&nbsp;&nbsp;536.87 MB, t= 160.26 us/token<br>h_kv= 1: KV=&nbsp;&nbsp;&nbsp;67.11 MB, t=&nbsp;&nbsp;20.03 us/token</code><br>flash AI=4096.0、naive AI≈124.12 与脚本断言逐项一致。</p>
+
+<h2 id="bwd">5. 反向传播：三个 GEMM 与逐元素梯度</h2>
+
+<p>训练比推理多一笔账：反向。以线性层 \(Y = XW\)（\(X: M\times K\)，\(W: K\times N\)，\(Y: M\times N\)）为例，链式法则拆出两个矩阵乘和一个逐元素运算：</p>
+
+<table>
+<tr><th>步骤</th><th>表达式</th><th>形状</th><th>FLOPs</th><th>模式</th></tr>
+<tr><td>前向</td><td>\(Y = XW\)</td><td>\((M\times K)(K\times N)\)</td><td>\(2MNK\)</td><td>GEMM（第 23 章）</td></tr>
+<tr><td>输入梯度</td><td>\(dX = dY\,W^{\mathsf T}\)</td><td>\((M\times N)(N\times K)\)</td><td>\(2MNK\)</td><td>GEMM，B  operand 转置</td></tr>
+<tr><td>权重梯度</td><td>\(dW = X^{\mathsf T}\,dY\)</td><td>\((K\times M)(M\times N)\)</td><td>\(2MNK\)</td><td>GEMM，A operand 转置；M 维被归约</td></tr>
+<tr><td>激活梯度</td><td>\(dA = dY\odot \sigma'(A)\)</td><td>\(M\times N\) 逐元素</td><td>\(\approx c\cdot MN\)（c 为个位数）</td><td>逐元素（§6），带宽瓶颈</td></tr>
+</table>
+
+<p>两个反向 GEMM 各与前向同量级，所以<b>反向 ≈ 2× 前向 FLOPs，训练一步 ≈ 3× 前向</b>。</p>
+
+<div class="infer">「反向是前向 2 倍」是<b>常见口径而非定律</b>：它假设不做激活重计算、忽略归一化/softmax 的反向（那些也是归约+逐元素的组合，FLOPs 占比小但访存占比不小）。开启 activation checkpointing 时反向要重跑前向，FLOPs 涨到约 4× 前向，换来激活显存大幅下降——这是「用算力换字节」的典型交易，第 24 章展开。GELU 这类激活的 \(\sigma'\) 含 tanh/exp，每元素 FLOPs 是十几而非 1，但仍是逐元素算子，bound 判定不变。</div>
+
+<p>注意 \(dW = X^{\mathsf T} dY\) 的形状陷阱：它沿 \(M\)（token 数）归约。decode 式的小 \(M\) 场景里它是「瘦长 GEMM」，AI 远低于方阵 GEMM——训练时 \(M\) 是 batch×seq 的大数所以没问题，但这解释了为什么<b>梯度累积</b>（把多个 micro-batch 的 dW 累加）既省显存又改善 dW 的形状。转置 operand 的访存形态（跨步读）正是第 6 章合并访存与第 23 章 smem swizzle 要处理的问题。</p>
+
+<p>卷积的反向同样是 GEMM 形状：\(dW = \text{col}^{\mathsf T}\cdot dY_{\text{mat}}\)（沿 \(N\cdot P\cdot Q\) 归约），\(dX = \text{col2im}(dY_{\text{mat}}\cdot W_{\text{mat}}^{\mathsf T})\)——col2im 是 im2col 的逆操作，把重叠窗口的梯度<b>累加</b>回原像素（一个 scatter-add，第 9 章的原子操作又出现了）。两者 FLOPs 各与前向卷积同量级，卷积训练一步同样 ≈ 3× 前向。</p>
+
+<h2 id="fusion">6. 归一化与逐元素算子：永远 memory bound，只有融合能救</h2>
+
+<h3>6.1 为什么 AI 永远上不去</h3>
+
+<p>LayerNorm/RMSNorm、GELU、残差加、dropout、cast——这类算子每元素只做<b>个位数 FLOPs</b>，却要读写<b>若干字节</b>。AI 的分子被算法定死在 O(1)，分母至少是「读一次写一次」的 \(2w\) 字节：bf16 下 AI 上限约 \(5/4\approx1.25\)，而 H100 BF16 脊点是 295.22。<b>差两个数量级，没有任何 tiling 能救</b>——tiling 提高的是复用，逐元素算子根本没有复用可言。归一化多两趟行内归约（第 10 章），也只是把常数从 5 变成 8，量级不变。</p>
+
+<div class="keypoint"><b>逐元素/归一化算子的唯一优化方向是减少 HBM 往返：算子融合。</b>把上下游算子并进一个 kernel，中间结果留在寄存器里，不落显存。融合改变的是分母（字节），不是分子（FLOPs）——它让 AI 翻倍，但永远翻不过脊点，目标是<b>吃满带宽</b>而不是吃满算力。</div>
+
+<h3>6.2 三算子融合的账（python3 复核）</h3>
+
+<p>例：残差加 + RMSNorm（统计 + 缩放），\(M=D=4096\)，bf16。FLOPs 按每元素 5 次计（加 1、平方 1、求和 1、乘 inv 1、乘 γ 1；rsqrt 每行一次，忽略）。两种实现的字节账：</p>
+
+<table>
+<tr><th>实现</th><th>HBM 流量明细</th><th>字节</th><th>AI</th><th>H100 下界时间</th></tr>
+<tr><td>未融合（3 kernel）</td><td>add：读 x、读 res、写 r（3MD）；统计：读 r（MD）；缩放：读 r、读 γ、写 y（2MD+D）</td><td>6MD·w + D·w = 201.33 MB</td><td>0.4166</td><td>60.10 µs</td></tr>
+<tr><td>融合（1 kernel）</td><td>读 x、读 res、读 γ，写 y；r 与统计量全程在寄存器</td><td>3MD·w + D·w = 100.67 MB</td><td>0.8333</td><td>30.05 µs</td></tr>
+</table>
+
+<pre><code class="language-python"># 复用 §3.3 的 roof()；M=D=4096，bf16，5 FLOP/元素（加/平方/求和/缩放/γ）
+M = D = 4096
+F = 5*M*D
+print("unfused 3 kernels:", roof(F, 6*M*D*2 + D*2))   # add 3MD + 统计 MD + 缩放 2MD+D
+print("fused 1 kernel  :", roof(F, 3*M*D*2 + D*2))   # 读 x/res/γ，写 y
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br><code>unfused 3 kernels: (0.41664971314643773, 295.2238805970149, 1.3957765390405663, 60.09993552238806)<br>fused 1 kernel&nbsp;&nbsp;: (0.833265522011555, 295.2238805970149, 2.7914394987387094, 30.051190447761194)</code><br>字节减半 → 下界时间减半（60.10 → 30.05 µs），AI 翻倍（0.417 → 0.833）但仍远低于脊点 295.22：融合前后都是带宽瓶颈，融合只是让你少搬一半。</p>
+
+<p>对应的 Triton 风格骨架（教学简化示意，未编译未运行；数值行为与上表口径一致——注意本口径<b>不写回</b>新残差，若实现需要写回则再加 MD·w 字节）：</p>
+
+<pre><code class="language-python"># 教学简化示意：Triton 风格 fused residual-add + RMSNorm。
+# 每行一个 program：读 x 与 residual，在寄存器里完成
+# 加/平方/求和/缩放/γ，只把 y 写回 HBM —— §6.2 的融合口径 (3MD+D)·w 字节。
+import triton
+import triton.language as tl
+
+@triton.jit
+def fused_add_rmsnorm(X, RES, G, Y, D: tl.constexpr, BLOCK: tl.constexpr):
+    row = tl.program_id(0)
+    offs = tl.arange(0, BLOCK)
+    mask = offs < D
+    x = tl.load(X + row * D + offs, mask=mask, other=0.).to(tl.float32)
+    r = tl.load(RES + row * D + offs, mask=mask, other=0.).to(tl.float32)
+    a = x + r                                  # ① 残差加
+    ss = tl.sum(a * a, axis=0)                 # ② 平方+求和（第 10 章归约）
+    inv = tl.rsqrt(ss / D + 1e-6)
+    g = tl.load(G + offs, mask=mask, other=0.).to(tl.float32)
+    y = a * inv * g                            # ③ 缩放 + γ
+    tl.store(Y + row * D + offs, y.to(Y.dtype.element_ty), mask=mask)
+# 启动：grid=(M,)，BLOCK=next_pow2(D)。一行读两次（x/res）写一次（y），
+# 中间量 a、ss、inv 全部留在寄存器——这就是「融合」在 kernel 里的样子。
+</code></pre>
+
+<p>编译器层面的自动融合（torch.compile / Triton / TVM）做的正是这件事：把逐元素算子链合并成单 kernel。但<b>跨归约的融合</b>（如 attention 里的 softmax）需要 online 化（§4.2）才可能——融合不是无条件的，依赖结构说了算。</p>
+
+<h2 id="quant">7. 量化的账：算力翻倍 ≠ 收益翻倍</h2>
+
+<p>fp16→fp8 在 H100 上把 Tensor 峰值从 989 翻到 1979 TFLOPS（<a href="pmpp-t0-overview.html#hw">表 0-1</a>，稠密口径）。但「峰值翻倍」只对<b>算力瓶颈</b>的算子有意义。脊点也跟着翻倍：bf16 295.22 → fp8 590.75 FLOP/B。两个算子，两种机制：</p>
+
+<table>
+<tr><th>算子（4096 维，H100）</th><th>bf16 下界</th><th>fp8 下界</th><th>加速来源</th></tr>
+<tr><td>GEMM 4096³（compute bound）</td><td>138.97 µs（可达 989 TFLOPS）</td><td>69.45 µs（可达 1979 TFLOPS）</td><td><b>分子</b>：峰值算力翻倍，AI=1365 仍高于新脊点 590.75</td></tr>
+<tr><td>GEMV decode（memory bound）</td><td>10.02 µs（可达 3.35 TFLOPS）</td><td>5.01 µs（可达 6.7 TFLOPS）</td><td><b>分母</b>：权重字节减半；可达算力只有 fp8 峰值的 0.34%，峰值翻倍完全无关</td></tr>
+</table>
+
+<pre><code class="language-python"># 复用 §3.3 的 roof()；fp8 输入按 1 B，GEMM 输出仍按 FP32（与 bf16 口径对齐）
+print("GEMM fp8:", roof(2*4096**3, 1*4096**2*2 + 4*4096**2, prec="fp8"))
+print("GEMV fp8:", roof(2*4096**2, 4096**2, prec="fp8"))
+print("fp8 ridge H100:", 1979*1e12/3350e9)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br><code>GEMM fp8: (1365.3333333333333, 590.7462686567164, 1979.0, 69.44868795957554)<br>GEMV fp8: (2.0, 590.7462686567164, 6.7, 5.0081241791044775)<br>fp8 ridge H100: 590.7462686567164</code></p>
+
+<div class="keypoint"><b>量化收益的两种机制必须分开说：</b>对 compute bound 算子，收益来自<b>峰值算力翻倍</b>（分子）；对 memory bound 的 decode，收益来自<b>权重/KV 字节减半</b>（分母），与算力峰值无关。给 decode 换一张算力翻倍但带宽不变的卡，收益是零；给 prefill GEMM 换带宽翻倍但算力不变的卡，收益也是零。先判 bound，再选优化——这是本章反复强调的纪律在量化上的应用。</div>
+
+<div class="infer">一个反直觉的推论：若算子的<b>全部</b>字节都随精度宽度缩放，则换 fp8 后 AI 翻倍、脊点也翻倍，<b>AI/脊点比值几乎不变</b>——bound 判定不会因量化而翻转（§2 的 conv implicit：bf16 比值 0.946 → fp8 0.945）。但若部分字节不缩放（GEMM 的 FP32 输出），比值会下降（3.47 → 2.31），算子相对更偏向带宽侧。所以「上 fp8 一定更 compute bound」是错的；方向取决于哪些字节没跟着缩。另外 A100 不支持 FP8 Tensor（表 0-1），demo 中该组合会回退到 BF16 口径并明确提示。</div>
+
+<h2 id="demo">8. 交互 demo：DL 算子账本</h2>
+
+<p>把本章所有账装进一个计算器：选算子、填形状、选 GPU 与精度（峰值取<a href="pmpp-t0-overview.html#hw">表 0-1、0-2</a>），立刻得到 FLOPs、HBM 字节、AI、脊点、bound 判定与理论最短时间，并在动态 roofline 上标出当前位置。判定规则：AI/脊点 ≥ 1.1 → COMPUTE，≤ 0.9 → MEM，其间 → BALANCED。所有数字是 <b>roofline 下界</b>，口径与 <code>scripts/pmpp_checks.py</code> 一致（GEMM 输出按 FP32；GEMV 只计权重字节；conv 为 same padding、stride 1 的理想读写口径）。</p>
+
+<div class="formula">
+\[ \mathrm{AI} = \frac{F}{B},\qquad \mathrm{AI}_{\text{ridge}} = \frac{P_{\text{peak}}}{\beta},\qquad P_{\text{attain}} = \min\!\big(P_{\text{peak}},\ \mathrm{AI}\cdot\beta\big),\qquad t_{\min} = \max\!\Big(\frac{F}{P_{\text{peak}}},\ \frac{B}{\beta}\Big) \]
+</div>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="conv3x3">3×3 conv 小图</button>
+    <button type="button" data-p="gemm4096">4096³ GEMM prefill</button>
+    <button type="button" data-p="gemvdecode">decode GEMV</button>
+    <button type="button" data-p="attn4096">4096 长 attention</button>
+    <button type="button" data-p="rmsnorm">RMSNorm</button>
+    <button type="button" data-p="kvgqa">32 层 GQA KV cache</button>
+  </div>
+  <fieldset>
+    <legend>算子与硬件</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-op">算子</label>
+        <select id="c18s-op">
+          <option value="conv">conv2d（same, stride 1）</option>
+          <option value="gemm" selected>GEMM（prefill）</option>
+          <option value="gemv">GEMV（decode）</option>
+          <option value="attn">attention（prefill）</option>
+          <option value="norm">residual+RMSNorm（融合）</option>
+          <option value="kv">KV-cache 读（每步）</option>
+        </select>
+      </span>
+      <span class="field"><label for="c18s-gpu">GPU</label>
+        <select id="c18s-gpu">
+          <option value="a100">A100 SXM4 80GB</option>
+          <option value="h100" selected>H100 SXM5 80GB</option>
+          <option value="4090">RTX 4090</option>
+        </select>
+      </span>
+      <span class="field"><label for="c18s-prec">精度</label>
+        <select id="c18s-prec">
+          <option value="fp32">FP32 CUDA core</option>
+          <option value="bf16" selected>BF16/FP16 Tensor（稠密）</option>
+          <option value="fp8">FP8 Tensor（稠密）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-conv" style="display:none">
+    <legend>conv2d：输入 N×C×H×W，滤波器 K×C×R×S（pad=floor(R/2)，stride 1）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-cn">N</label><input id="c18s-cn" type="number" value="1" min="1" step="1"></span>
+      <span class="field"><label for="c18s-cc">C</label><input id="c18s-cc" type="number" value="64" min="1" step="1"></span>
+      <span class="field"><label for="c18s-ch">H</label><input id="c18s-ch" type="number" value="32" min="1" step="1"></span>
+      <span class="field"><label for="c18s-cw">W</label><input id="c18s-cw" type="number" value="32" min="1" step="1"></span>
+      <span class="field"><label for="c18s-ck">K</label><input id="c18s-ck" type="number" value="128" min="1" step="1"></span>
+      <span class="field"><label for="c18s-cr">R</label><input id="c18s-cr" type="number" value="3" min="1" step="1"></span>
+      <span class="field"><label for="c18s-cs">S</label><input id="c18s-cs" type="number" value="3" min="1" step="1"></span>
+      <span class="field"><label for="c18s-cmode">口径</label>
+        <select id="c18s-cmode">
+          <option value="implicit" selected>implicit GEMM（理想）</option>
+          <option value="im2col">im2col 物化（+写/读）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-gemm">
+    <legend>GEMM：C(M×N) = A(M×K) · B(K×N)，输出按 FP32 写（脚本口径）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-gm">M</label><input id="c18s-gm" type="number" value="4096" min="1" step="1"></span>
+      <span class="field"><label for="c18s-gn">N</label><input id="c18s-gn" type="number" value="4096" min="1" step="1"></span>
+      <span class="field"><label for="c18s-gk">K</label><input id="c18s-gk" type="number" value="4096" min="1" step="1"></span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-gemv" style="display:none">
+    <legend>GEMV：M = 同批 token 数；只计权重字节（M≪N,K 口径，同脚本）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-vm">M（batch）</label><input id="c18s-vm" type="number" value="1" min="1" step="1"></span>
+      <span class="field"><label for="c18s-vn">N</label><input id="c18s-vn" type="number" value="4096" min="1" step="1"></span>
+      <span class="field"><label for="c18s-vk">K</label><input id="c18s-vk" type="number" value="4096" min="1" step="1"></span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-attn" style="display:none">
+    <legend>attention：B×H 个头，序列 S，head_dim d；F = 4·B·H·S²·d</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-ab">B</label><input id="c18s-ab" type="number" value="1" min="1" step="1"></span>
+      <span class="field"><label for="c18s-ah">H</label><input id="c18s-ah" type="number" value="32" min="1" step="1"></span>
+      <span class="field"><label for="c18s-as">S</label><input id="c18s-as" type="number" value="8192" min="1" step="1"></span>
+      <span class="field"><label for="c18s-ad">d</label><input id="c18s-ad" type="number" value="128" min="1" step="1"></span>
+      <span class="field"><label for="c18s-amode">口径</label>
+        <select id="c18s-amode">
+          <option value="flash" selected>flash（不物化 S）</option>
+          <option value="naive">naive（S 写+读）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-norm" style="display:none">
+    <legend>融合 residual-add + RMSNorm：M 行 × D 维，5 FLOP/元素，字节 (3MD+D)·w</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-nm">M</label><input id="c18s-nm" type="number" value="4096" min="1" step="1"></span>
+      <span class="field"><label for="c18s-nd">D</label><input id="c18s-nd" type="number" value="4096" min="1" step="1"></span>
+    </div>
+  </fieldset>
+  <fieldset id="c18fs-kv" style="display:none">
+    <legend>KV-cache 读：每 decode 步读全部历史 K/V；纯访存口径（F=0）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c18s-kl">layers</label><input id="c18s-kl" type="number" value="32" min="1" step="1"></span>
+      <span class="field"><label for="c18s-kh">heads_kv</label><input id="c18s-kh" type="number" value="8" min="1" step="1"></span>
+      <span class="field"><label for="c18s-kd">head_dim</label><input id="c18s-kd" type="number" value="128" min="1" step="1"></span>
+      <span class="field"><label for="c18s-ks">seq</label><input id="c18s-ks" type="number" value="4096" min="1" step="1"></span>
+      <span class="field"><label for="c18s-kb">batch</label><input id="c18s-kb" type="number" value="1" min="1" step="1"></span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c18dm-out"></div>
+  <p class="dnote" id="c18dm-note">选择算子与形状后，这里给出优化方向建议。</p>
+</div>
+
+<div class="fig">
+<svg id="c18dm-svg" viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="动态 roofline：当前算子的位置随输入实时更新">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c18f4a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">动态 roofline：当前算子落在哪一侧</text>
+  <line x1="90" y1="340" x2="850" y2="340" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f4a)"/>
+  <line x1="90" y1="340" x2="90" y2="55" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c18f4a)"/>
+  <text x="850" y="372" font-size="11" fill="#5a6272" text-anchor="end">算术强度 AI (FLOP/Byte，对数轴)</text>
+  <text x="94" y="48" font-size="11" fill="#5a6272">可达算力 (TFLOPS，对数轴)</text>
+
+  <g id="c18dm-grid">
+    <line x1="90" y1="60" x2="90" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="198.6" y1="60" x2="198.6" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="307.1" y1="60" x2="307.1" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="415.7" y1="60" x2="415.7" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="524.3" y1="60" x2="524.3" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="632.9" y1="60" x2="632.9" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="741.4" y1="60" x2="741.4" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="850" y1="60" x2="850" y2="340" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="293.3" x2="850" y2="293.3" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="246.7" x2="850" y2="246.7" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="200" x2="850" y2="200" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="153.3" x2="850" y2="153.3" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="106.7" x2="850" y2="106.7" stroke="#e3e7ee" stroke-width="1"/>
+    <line x1="90" y1="60" x2="850" y2="60" stroke="#e3e7ee" stroke-width="1"/>
+    <text x="90" y="358" font-size="11" fill="#5a6272" text-anchor="middle">0.01</text>
+    <text x="198.6" y="358" font-size="11" fill="#5a6272" text-anchor="middle">0.1</text>
+    <text x="307.1" y="358" font-size="11" fill="#5a6272" text-anchor="middle">1</text>
+    <text x="415.7" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10</text>
+    <text x="524.3" y="358" font-size="11" fill="#5a6272" text-anchor="middle">100</text>
+    <text x="632.9" y="358" font-size="11" fill="#5a6272" text-anchor="middle">1000</text>
+    <text x="741.4" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10⁴</text>
+    <text x="850" y="358" font-size="11" fill="#5a6272" text-anchor="middle">10⁵</text>
+    <text x="84" y="344" font-size="11" fill="#5a6272" text-anchor="end">0.01</text>
+    <text x="84" y="297" font-size="11" fill="#5a6272" text-anchor="end">0.1</text>
+    <text x="84" y="251" font-size="11" fill="#5a6272" text-anchor="end">1</text>
+    <text x="84" y="204" font-size="11" fill="#5a6272" text-anchor="end">10</text>
+    <text x="84" y="157" font-size="11" fill="#5a6272" text-anchor="end">100</text>
+    <text x="84" y="111" font-size="11" fill="#5a6272" text-anchor="end">1000</text>
+    <text x="84" y="64" font-size="11" fill="#5a6272" text-anchor="end">10⁴</text>
+  </g>
+  <polyline id="c18dm-roof" fill="none" stroke="#2456c4" stroke-width="2.6" points="90,315.5 575.3,106.9 850,106.9"/>
+  <line id="c18dm-ridge" x1="575.3" y1="60" x2="575.3" y2="340" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text id="c18dm-ridgetxt" x="580" y="76" font-size="11" fill="#e8862a">脊点 295.22</text>
+  <text id="c18dm-bandlabel" x="104" y="300" font-size="11" fill="#2456c4">斜率 = HBM 带宽 3350 GB/s</text>
+  <text id="c18dm-peaklabel" x="845" y="100" font-size="11" fill="#2456c4" text-anchor="end">峰值 989 TFLOPS (BF16)</text>
+  <circle id="c18dm-dot" cx="634" cy="106.9" r="7" fill="#1f7a49" stroke="#fff" stroke-width="2"/>
+  <text id="c18dm-dottxt" x="642" y="130" font-size="12" font-weight="bold" fill="#1f7a49" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">GEMM prefill：AI=1024</text>
+  <text x="450" y="400" font-size="11" fill="#5a6272" text-anchor="middle">斜线段 = 带宽瓶颈（斜率 = HBM 带宽）；水平段 = 算力瓶颈（高度 = 峰值算力）；橙虚线 = 脊点</text>
+</svg>
+</div>
+<p class="cap"><b>图 18-4</b>｜demo 的动态 roofline。点随当前算子/形状/GPU/精度实时重算：绿 = COMPUTE，红 = MEM，橙 = BALANCED。KV-cache 读是纯访存口径（F=0），点画在 AI≈0.01 处以示意「远低于脊点」。屋顶与脊点随所选精度切换（FP32/BF16/FP8 峰值取表 0-1）。</p>
+
+<h3>8.1 六个预置的期望值（先手算，再点按钮核对）</h3>
+
+<table>
+<tr><th>预置</th><th>形状</th><th>FLOPs</th><th>HBM 字节</th><th>AI</th><th>判定（H100 bf16）</th><th>下界时间</th></tr>
+<tr><td>3×3 conv 小图</td><td>N1 C64 H=W32 K128 R=S3，implicit</td><td>150.99 MFLOP</td><td>0.54 MB</td><td>279.27</td><td>BALANCED（比值 0.946）</td><td>0.16 µs</td></tr>
+<tr><td>4096³ GEMM prefill</td><td>M=N=K=4096</td><td>137.44 GFLOP</td><td>134.22 MB</td><td>1024.0</td><td>COMPUTE</td><td>138.97 µs</td></tr>
+<tr><td>decode GEMV</td><td>M=1, N=K=4096</td><td>33.55 MFLOP</td><td>33.55 MB</td><td>1.0</td><td>MEM</td><td>10.02 µs</td></tr>
+<tr><td>4096 长 attention</td><td>B1 H32 S4096 d128，naive</td><td>274.88 GFLOP</td><td>2.28 GB</td><td>120.47</td><td>MEM</td><td>681.10 µs</td></tr>
+<tr><td>RMSNorm</td><td>M=D=4096，融合</td><td>83.89 MFLOP</td><td>100.67 MB</td><td>0.8333</td><td>MEM</td><td>30.05 µs</td></tr>
+<tr><td>32 层 GQA KV cache</td><td>L32 h_kv8 d128 S4096 B1</td><td>0（纯读）</td><td>536.87 MB</td><td>0</td><td>MEM</td><td>160.26 µs</td></tr>
+</table>
+
+<p>两个值得动手试的对照：① attention 预置把口径从 naive 切到 flash，AI 从 120.47 跳到 2048.0，判定翻成 COMPUTE，下界时间 681.10 → 277.94 µs；② conv 预置把口径切到 im2col，AI 从 279.27 掉到 52.07，判定翻成 MEM——<b>同一个算子，实现方式直接决定 bound</b>。再把 GEMV 的 M 从 1 拖到 32、296，看红点沿斜线爬向脊点（§3.4）。</p>
+
+<h2 id="eng">9. 工程侧栏：这些账在工业实现里长什么样</h2>
+
+<div class="eng">
+<h3>① cuDNN 的 implicit GEMM 与 CUTLASS 的 conv</h3>
+<p>工业卷积库不物化 im2col：cuDNN 与 CUTLASS 的 conv kernel 把 §2.4 的索引计算融进 GEMM 主循环的载入阶段（CUTLASS 里是 iterator 抽象），配合第 23 章的三级 tiling 喂 Tensor Core。本章 9 倍膨胀账就是这条路线的存在理由。CUTLASS/CuTe 的 shape 代数与 DSL 分层见仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>，GEMM 深水区见 <a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</p>
+<h3>② FlashAttention v1→v4：本章 attention 账的展开</h3>
+<p>§4 的两口径 AI（124.12 vs 4096.0）是 FlashAttention 系列的动机账；v1 解决「不物化 S」，v2 重排并行度减少非矩阵乘 FLOPs 与 shared memory 往返，v3/v4 利用 Hopper 异步（TMA、wgmma）与低精度。逐代演进与硬件对应见 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 全解</a>。</p>
+<h3>③ vLLM 如何接入一个新算子</h3>
+<p>推理框架里「算子」不只是 kernel：还有 schema 注册、torch custom op 包装、fake tensor 元函数、编译图切分。仓库 <a href="../vllm/vllm-t9-ops.html">vLLM 算子接入指南</a>以真实流程讲一个新算子从 kernel 到可调度实体的全链路——本章的账决定「值不值得接」，那篇决定「怎么接」。</p>
+<h3>④ DeepInfer / 推理框架的算子调度</h3>
+<p>单个算子的 roofline 之上还有一层：框架按 bound 类型把算子排进不同的执行策略（compute bound 的 prefill 与 memory bound 的 decode 分离/混批、融合 pass、CUDA graph 消除启动开销）。见 <a href="../misc/deepinfer.html">DeepInfer 框架报告</a>与 <a href="../hub/inference.html">推理主题页</a>。</p>
+<h3>⑤ MoE 的负载与通信</h3>
+<p>MoE 把本章三个模式串成一条流水线：路由计数（第 9 章 histogram）→ token 分发/丢弃（第 14 章 filtering）→ 专家 GEMM（§3）→ 跨卡 all-to-all（第 19 章）。专家负载不均时，最慢专家决定整层时间——Amdahl（第 1 章）在 MoE 里的化身。通信量账见 <a href="../misc/multi-gpu-attention-moe.html">多 GPU attention 与 MoE 报告</a>、<a href="../misc/collective-communication.html">集合通信指南</a>与 <a href="pmpp-c19-multi-gpu.html">第 19 章</a>。</p>
+<h3>⑥ 本章所有数字都是下界，不是实测</h3>
+<p>roofline 给的是理论最短时间。真实 kernel 受 tile 复用不足、occupancy、启动开销、非矩阵乘指令等影响，达不到峰值。</p>
+<div class="infer">经验上，调优良好的大 GEMM 能到峰值的 70%~85%，attention/卷积类到 50%~70%，逐元素算子以带宽利用率计通常 70%~90%——这些区间是从业经验口径，依形状/架构/实现差异很大，仅作量级参考，不是任何具体 kernel 的测量值。本机无 NVIDIA GPU，本章未做任何实测。</div>
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>卷积的三种 GPU 实现各是什么？implicit GEMM 为什么存在？<span class="ans">→ 直接卷积（第 7 章 halo+constant）、im2col+GEMM（物化 col，膨胀 ≈R·S 倍且写+读双份流量）、implicit GEMM（索引现算、col 不落 HBM）。3×3 same stride 1 时 col 膨胀 9 倍，把 AI 从 279 压到 52（§2）。</span></li>
+  <li>GEMM 4096³ bf16 的 F、B、AI 各是多少？口径是什么？<span class="ans">→ F=137.438953 GFLOP；B=134.22 MB（A/B bf16 读、C FP32 写，脚本口径）；AI=1024.0 FLOP/B，深度 compute bound。若 C 按 bf16 写则 B=100.66 MB、AI=1365.33——口径必须声明（§3.1）。</span></li>
+  <li>同一个权重矩阵，prefill 和 decode 的 bound 为什么不同？<span class="ans">→ AI 取决于一次权重读取被多少 token 复用：M=4096 时 AI=1024（COMPUTE），M=1 时 AI=1（MEM）。batch 到 32 时间不变、吞吐 ×32（§3.2、§3.4）。</span></li>
+  <li>FlashAttention 减少了 FLOPs 吗？它到底省了什么？<span class="ans">→ 一次没减。省掉 O(L²) 的 S 矩阵 HBM 写+读：脚本形状下 B 从 8.858 GB 降到 268.44 MB，AI 从 124.12 抬到 4096.0，bound 翻转（§4.1）。</span></li>
+  <li>online softmax 为什么能分块？对应前面哪一章的什么概念？<span class="ans">→ 状态 (max, sum) 的合并算子满足结合律（幺半群），可边扫边合并——第 10 章归约/第 11 章 scan 的代数结构（§4.2）。</span></li>
+  <li>layers=32、h_kv=8、d=128、S=4096、bf16 的 KV cache 每步读多少字节？下界时间？<span class="ans">→ 2·32·8·128·4096·2 = 536870912 B = 536.87 MB；按 3350 GB/s 约 160.26 µs/token。MQA 把它除以 8，MLA 用低秩潜向量再压（§4.3）。</span></li>
+  <li>LayerNorm/GELU/残差加为什么永远 memory bound？唯一有效的优化是什么？<span class="ans">→ 每元素个位数 FLOPs、若干字节读写，AI~O(1) ≪ 脊点几百；无复用可挖，tiling 无效。唯一方向是融合减少 HBM 往返：3 算子融合例字节减半、时间 60.10→30.05 µs（§6）。</span></li>
+  <li>fp8 对 GEMM 和 GEMV 都提速约 2×，机制一样吗？<span class="ans">→ 不一样。GEMM 吃峰值翻倍（989→1979 TFLOPS，分子）；GEMV 吃权重字节减半（分母），其可达算力仅 fp8 峰值的 0.34%，峰值翻倍与它无关（§7）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>im2col 膨胀账。</b>ResNet 风格的一层：N=8, C=32, H=W=56, K=64, R=S=3，same padding stride 1，fp16。(a) 输入与 col 矩阵各多少元素、多少 MB？(b) 膨胀比？(c) FLOPs？(d) 分别按 implicit GEMM 理想口径与 im2col 物化口径算 HBM 字节与 AI，并对 H100 BF16 脊点 295.22 判定 bound。</li>
+  <li><b>decode batching。</b>权重 4096×4096 bf16，H100。(a) M=32 同批解码的 AI 与理论最短时间？与 M=1 比吞吐变化多少？(b) 忽略激活字节时，M 至少多大 AI 才摸到脊点？(c) 这个 M 下「只计权重字节」的口径还成立吗？用数字说明。</li>
+  <li><b>KV cache  scaling。</b>L=48, h_kv=8, d=128, S=8192, batch=4，bf16，H100。(a) 每 decode 步的 KV 字节与纯读下界时间？(b) 换成 MQA（h_kv=1）呢？(c) 若序列再翻倍到 16384，时间怎么变？这解释了什么部署现象？</li>
+  <li><b>融合账。</b>M=2048, D=4096，bf16，融合 residual-add+RMSNorm（5 FLOP/元素口径）。(a) 未融合（6MD+D 字节）与融合（3MD+D 字节）各多少 MB、AI 多少、H100 下界时间多少？(b) 加速比？(c) 融合后 bound 判定变了吗？为什么？</li>
+  <li><b>量化与脊点的相对运动。</b>(a) 某算子全部字节都随精度宽度缩放，bf16 下 AI/脊点 = 0.946（BALANCED）。换 fp8（峰值翻倍）后比值约多少？bound 翻转吗？(b) GEMM 4096³ 输出保持 FP32，bf16 比值 3.47，fp8 比值多少？(c) 用这两例说明「量化让算子更 compute bound」这句话什么时候对、什么时候错。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) 输入 \(8\cdot32\cdot56^2=802816\) 元素 = 1.606 MB（fp16）；col \(8\cdot56^2\cdot32\cdot9=7225344\) 元素 = 14.451 MB。(b) \(7225344/802816=\mathbf{9}\) 倍（=R·S）。(c) \(F=2\cdot8\cdot64\cdot56^2\cdot32\cdot9=924844032\approx924.84\) MFLOP。(d) implicit：\(B=2\times(802816+64\cdot32\cdot9+8\cdot64\cdot56^2)=4853760\) B，AI \(=924844032/4853760=\mathbf{190.54}\)，比值 0.645 → <b>MEM</b>（注意：这层比 §2 的 32×32 例子更偏带宽侧，因为归约深度 C·R·S 从 576 减半到 288，每字节输出对应的 FLOPs 减半；更大的空间尺寸只摊薄了权重字节）；im2col：\(B=4853760+2\cdot2\cdot7225344=33755136\) B，AI \(=\mathbf{27.40}\)，深度 MEM。物化 col 让 AI 再掉 7 倍。</li>
+  <li>(a) \(F=2\cdot32\cdot4096^2\)，\(B=4096^2\cdot2\)（权重只读一遍）→ AI \(=2\cdot32/2=\mathbf{32.0}\)；下界时间仍由带宽决定 \(=33.55\text{e}6/3350\text{e}9=\mathbf{10.02\,\mu s}\)，与 M=1 完全相同 → 吞吐 ×32、延迟不变。(b) bf16 下 AI=M，需 \(M\ge295.22\) → <b>M=296</b>。(c) 不再严格成立：M=296 时激活+输出约 \(296\cdot4096\cdot2\cdot2\approx4.85\) MB（读输入+写输出），占权重 33.55 MB 的 ~14%，AI 实际约 \(2\cdot296\cdot4096^2/(33.55+4.85)\text{e}6\approx259\)，低于 296；且 KV 读取随 batch 线性涨，会先于权重成为瓶颈（§3.4 推断框）。</li>
+  <li>(a) \(B=2\cdot48\cdot8\cdot128\cdot8192\cdot4\cdot2=6442450944\) B \(=\mathbf{6.442\,GB}\)；\(t=6.442\text{e}9/3350\text{e}9=\mathbf{1923.12\,\mu s}\)（约 1.92 ms/token，仅 KV 一项）。(b) MQA：\(h_{kv}=1\) → 字节除以 8 = 805.31 MB，\(t=\mathbf{240.39\,\mu s}\)。(c) S 翻倍 → 字节与时间翻倍（3846 µs）。这解释了长上下文部署的「上下文税」：KV 随 S 线性增长，长序列 decode 越来越慢，且 batch 越大税越重——所以长上下文服务要配合 GQA/MLA、KV 量化、分页与稀疏读取。</li>
+  <li>(a) \(MD=2048\cdot4096=8388608\)。未融合：\(6MD\cdot2+D\cdot2=100671488\) B = 100.67 MB，\(F=5MD=41943040\)，AI = 0.4166，\(t=100.67\text{e}6/3350\text{e}9=\mathbf{30.05\,\mu s}\)；融合：\(3MD\cdot2+8192=50339840\) B = 50.34 MB，AI = 0.8332，\(t=\mathbf{15.03\,\mu s}\)。(b) \(100671488/50339840\approx\mathbf{2.0}\) 倍（γ 的 8192 B 使比值略小于 2）。(c) 没变：AI 0.833 仍比脊点 295.22 低 354 倍，还是 MEM。融合把分母减半，但逐元素算子的 AI 量级被算法定死在 O(1)，永远翻不过脊点——目标始终是吃满带宽（§6.1）。</li>
+  <li>(a) 全部字节减半 → AI 翻倍；峰值翻倍 → 脊点翻倍；比值 \(0.946\times2/2\approx\mathbf{0.946}\)，<b>不翻转</b>（§2 conv 实例：bf16 0.946 → fp8 0.945，微小差异来自舍入）。(b) GEMM 输出 FP32 不缩：fp8 下 \(B=1\cdot4096^2\cdot2+4\cdot4096^2=100.66\) MB，AI = 1365.33，脊点 590.75，比值 \(=\mathbf{2.31}\)（从 3.47 下降）。(c) 「量化更 compute bound」只在<b>所有字节同比例缩放</b>时近似成立（比值不变，谈不上「更」）；有不缩放的字节（FP32 输出、FP32 累加器、scale 因子）时比值反而下降。正确表述：量化同时抬 AI 与脊点，bound 的相对位置取决于哪些字节没跟着缩——先算比值再下结论。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 18 章 Deep learning</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — kernel 语法、constant memory、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>cuDNN Documentation</i> — 卷积算法枚举（含 implicit GEMM 路线）与 API。<a href="https://docs.nvidia.com/deeplearning/cudnn/">docs.nvidia.com/deeplearning/cudnn</a>。</li>
+  <li>NVIDIA. <i>CUTLASS</i> — conv/GEMM 的 iterator 与三级 tile 实现，implicit GEMM 的开源参照。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a>。</li>
+  <li>Dao, Fu, Ermon, Rudra, Ré. <i>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</i>. NeurIPS 2022. <a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a>；Dao. <i>FlashAttention-2</i>. <a href="https://arxiv.org/abs/2307.08691">arXiv:2307.08691</a>；Shah, Bikshandi, Zhang, Thakkar, Ramani, Dao. <i>FlashAttention-3</i>. <a href="https://arxiv.org/abs/2407.08608">arXiv:2407.08608</a> — §4 两口径账的论文出处。</li>
+  <li>Vaswani et al. <i>Attention Is All You Need</i>. NeurIPS 2017. <a href="https://arxiv.org/abs/1706.03762">arXiv:1706.03762</a> — attention 定义。</li>
+  <li>Jouppi et al. <i>In-Datacenter Performance Analysis of a Tensor Processing Unit</i>. ISCA 2017. <a href="https://arxiv.org/abs/1704.04760">arXiv:1704.04760</a> — roofline 方法在 DL 加速器分析中的经典应用（选读）。</li>
+  <li>本仓库：<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 全解</a>、<a href="../misc/attention-ai-calculator.html">attention 算术强度计算器</a>、<a href="../misc/mla-training-inference.html">MLA 训练与推理深潜</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 报告</a>、<a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>、<a href="../misc/deepinfer.html">DeepInfer 框架报告</a>、<a href="../misc/multi-gpu-attention-moe.html">多 GPU attention 与 MoE</a>、<a href="../misc/collective-communication.html">集合通信指南</a>、<a href="../vllm/vllm-t9-ops.html">vLLM 算子接入</a>。</li>
+  <li>硬件常数：<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1、0-2</a>（NVIDIA A100/H100/RTX 4090 官方 datasheet 与架构白皮书）。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> — 本章 GEMM/GEMV/attention 账与其逐项一致；conv 膨胀、KV、融合、量化各账由本页镜像片段独立实跑复核。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c19-multi-gpu.html">第 19 章 Multi-GPU API</a>——单卡账算清了，模型放不下怎么办？NCCL/NVSHMEM 的原语通信量、ring vs tree 的取舍、以及本章 MoE all-to-all 与 KV 分片的通信地基。配「原语通信量计算器」，把表 0-2 的 NVLink 带宽用满。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 18 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var HW = {
+    a100: { fp32: 19.5, bf16: 312.0, fp8: null, bw: 2039.0 },
+    h100: { fp32: 67.0, bf16: 989.0, fp8: 1979.0, bw: 3350.0 },
+    '4090': { fp32: 82.6, bf16: 165.2, fp8: 330.3, bw: 1008.0 }
+  };
+  var OPNAME = { conv: 'conv2d', gemm: 'GEMM prefill', gemv: 'GEMV decode', attn: 'attention', norm: 'RMSNorm', kv: 'KV 读' };
+  var X0 = 90, XW = 760, Y0 = 340, YH = 280;
+
+  function g(id) { return document.getElementById(id); }
+  function num(id) { var v = parseFloat(g(id).value); return isFinite(v) && v > 0 ? v : 0; }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function xa(ai) { return X0 + (Math.log(ai) / Math.LN10 + 2) / 7 * XW; }
+  function yp(p) { return Y0 - (Math.log(p) / Math.LN10 + 2) / 6 * YH; }
+
+  function fmtF(x) {
+    if (x <= 0) return '0（纯读）';
+    if (x >= 1e12) return (x / 1e12).toFixed(3) + ' TFLOP';
+    if (x >= 1e9) return (x / 1e9).toFixed(3) + ' GFLOP';
+    if (x >= 1e6) return (x / 1e6).toFixed(2) + ' MFLOP';
+    return x.toFixed(0) + ' FLOP';
+  }
+  function fmtB(x) {
+    if (x >= 1e9) return (x / 1e9).toFixed(3) + ' GB';
+    if (x >= 1e6) return (x / 1e6).toFixed(2) + ' MB';
+    if (x >= 1e3) return (x / 1e3).toFixed(1) + ' KB';
+    return x.toFixed(0) + ' B';
+  }
+  function fmtAI(x) {
+    if (x <= 0) return '0';
+    if (x >= 1000) return x.toFixed(0);
+    if (x >= 100) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(3);
+    return x.toFixed(4);
+  }
+  function fmtR(x) {
+    if (x >= 10) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(3);
+    return x.toFixed(5);
+  }
+  function fmtT(us) {
+    if (us >= 1000) return (us / 1000).toFixed(3) + ' ms';
+    return us.toFixed(2) + ' µs';
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  /* 纯函数账本：与 scripts/pmpp_checks.py 及页面 python 镜像同口径 */
+  function acct(op, v, gpu, prec) {
+    var h = HW[gpu], fallback = false;
+    var peak = h[prec];
+    if (peak === null) { peak = h.bf16; fallback = true; }
+    var w = prec === 'fp32' ? 4 : (prec === 'bf16' ? 2 : 1);
+    var F = 0, B = 0, fsub = '', bsub = '';
+    if (op === 'conv') {
+      var P = v.ch + 2 * Math.floor(v.cr / 2) - v.cr + 1;
+      var Q = v.cw + 2 * Math.floor(v.cs / 2) - v.cs + 1;
+      F = 2 * v.cn * v.ck * P * Q * v.cc * v.cr * v.cs;
+      B = w * (v.cn * v.cc * v.ch * v.cw + v.ck * v.cc * v.cr * v.cs + v.cn * v.ck * P * Q);
+      fsub = '2·N·K·P·Q·C·R·S，P=' + P + ' Q=' + Q;
+      bsub = '输入+权重+输出各一次（理想下界）';
+      if (v.cmode === 'im2col') {
+        B += 2 * w * v.cn * P * Q * v.cc * v.cr * v.cs;
+        bsub = '+ im2col 写出与读回（2×N·P·Q·C·R·S）';
+      }
+    } else if (op === 'gemm') {
+      F = 2 * v.gm * v.gn * v.gk;
+      B = w * v.gm * v.gk + w * v.gk * v.gn + 4 * v.gm * v.gn;
+      fsub = '2·M·N·K';
+      bsub = 'w·MK + w·KN + 4·MN（输出 FP32，脚本口径）';
+    } else if (op === 'gemv') {
+      F = 2 * v.vm * v.vn * v.vk;
+      B = w * v.vn * v.vk;
+      fsub = '2·M·N·K，M=' + v.vm + ' 个 token 分摊权重';
+      bsub = 'w·N·K（只计权重，M≪N,K 口径）';
+    } else if (op === 'attn') {
+      F = 4 * v.ab * v.ah * v.as * v.as * v.ad;
+      B = 4 * v.ab * v.ah * v.as * v.ad * w;
+      fsub = '4·B·H·S²·d（QKᵀ 与 ·V 各 2）';
+      bsub = 'Q/K/V/O 各一次（不物化 S）';
+      if (v.amode === 'naive') {
+        B += 2 * v.ab * v.ah * v.as * v.as * w;
+        bsub = '+ S 矩阵写出与读回（2·B·H·S²）';
+      }
+    } else if (op === 'norm') {
+      F = 5 * v.nm * v.nd;
+      B = w * (3 * v.nm * v.nd + v.nd);
+      fsub = '5·M·D（加/平方/求和/缩放/γ）';
+      bsub = '读 x、res、γ，写 y（融合口径）';
+    } else if (op === 'kv') {
+      F = 0;
+      B = 2 * v.kl * v.kh * v.kd * v.ks * v.kb * w;
+      fsub = '纯读口径：只计 KV 读取的 HBM 下界';
+      bsub = '2·L·h_kv·d·S·B·w（K、V 各读一遍）';
+    }
+    var ai = B > 0 ? F / B : 0;
+    var ridge = peak * 1e12 / (h.bw * 1e9);
+    var attain = Math.min(peak, ai * h.bw / 1000);
+    var t = Math.max(F / (peak * 1e12), B / (h.bw * 1e9)) * 1e6;
+    var ratio = ai / ridge;
+    var bound = F === 0 ? 'MEM' : (ratio >= 1.1 ? 'COMPUTE' : (ratio <= 0.9 ? 'MEM' : 'BALANCED'));
+    return { F: F, B: B, ai: ai, ridge: ridge, attain: attain, t: t, ratio: ratio, bound: bound, peak: peak, bw: h.bw, w: w, fallback: fallback, fsub: fsub, bsub: bsub };
+  }
+
+  function readVals() {
+    return {
+      cn: num('c18s-cn'), cc: num('c18s-cc'), ch: num('c18s-ch'), cw: num('c18s-cw'),
+      ck: num('c18s-ck'), cr: num('c18s-cr'), cs: num('c18s-cs'), cmode: g('c18s-cmode').value,
+      gm: num('c18s-gm'), gn: num('c18s-gn'), gk: num('c18s-gk'),
+      vm: num('c18s-vm'), vn: num('c18s-vn'), vk: num('c18s-vk'),
+      ab: num('c18s-ab'), ah: num('c18s-ah'), as: num('c18s-as'), ad: num('c18s-ad'), amode: g('c18s-amode').value,
+      nm: num('c18s-nm'), nd: num('c18s-nd'),
+      kl: num('c18s-kl'), kh: num('c18s-kh'), kd: num('c18s-kd'), ks: num('c18s-ks'), kb: num('c18s-kb')
+    };
+  }
+
+  function gridHTML() {
+    var s = '', i, x, y;
+    var ax = ['0.01', '0.1', '1', '10', '100', '1000', '10⁴', '10⁵'];
+    var py = ['0.01', '0.1', '1', '10', '100', '1000', '10⁴'];
+    for (i = 0; i < 8; i++) {
+      x = X0 + i / 7 * XW;
+      if (i > 0) s += '<line x1="' + x.toFixed(1) + '" y1="60" x2="' + x.toFixed(1) + '" y2="340" stroke="#e3e7ee" stroke-width="1"/>';
+      s += '<text x="' + x.toFixed(1) + '" y="358" font-size="11" fill="#5a6272" text-anchor="middle">' + ax[i] + '</text>';
+    }
+    for (i = 0; i < 7; i++) {
+      y = Y0 - i / 6 * YH;
+      if (i > 0) s += '<line x1="90" y1="' + y.toFixed(1) + '" x2="850" y2="' + y.toFixed(1) + '" stroke="#e3e7ee" stroke-width="1"/>';
+      s += '<text x="84" y="' + (y + 4).toFixed(1) + '" font-size="11" fill="#5a6272" text-anchor="end">' + py[i] + '</text>';
+    }
+    return s;
+  }
+
+  function render() {
+    var op = g('c18s-op').value, gpu = g('c18s-gpu').value, prec = g('c18s-prec').value;
+    var v = readVals();
+    var r = acct(op, v, gpu, prec);
+
+    var fs = ['conv', 'gemm', 'gemv', 'attn', 'norm', 'kv'];
+    for (var i = 0; i < fs.length; i++) {
+      g('c18fs-' + fs[i]).style.display = (fs[i] === op) ? '' : 'none';
+    }
+
+    var html = '';
+    html += card('总 FLOPs', fmtF(r.F), r.fsub);
+    html += card('HBM 字节', fmtB(r.B), r.bsub);
+    html += card('算术强度 AI', fmtAI(r.ai) + ' FLOP/B', 'F / B');
+    html += card('脊点（该 GPU 该精度）', r.ridge.toFixed(2), r.peak + ' TFLOPS ÷ ' + r.bw + ' GB/s');
+    html += card('AI / 脊点', fmtR(r.ratio), '≥1.1 算力侧 · ≤0.9 带宽侧');
+    var cls = r.bound === 'COMPUTE' ? 'okv' : (r.bound === 'MEM' ? 'warnv' : '');
+    html += card('bound 判定', r.bound, '可达算力 = 峰值的 ' + (r.attain / r.peak * 100).toFixed(2) + '%', cls);
+    html += card('可达算力', r.attain >= 10 ? r.attain.toFixed(1) + ' TFLOPS' : r.attain.toFixed(3) + ' TFLOPS', 'min(峰值, AI×带宽)');
+    html += card('理论最短时间', fmtT(r.t), 'max(F/峰值, B/带宽)，下界非实测');
+    g('c18dm-out').innerHTML = html;
+
+    var dir;
+    if (op === 'kv') {
+      dir = '优化方向：纯访存下界，出路只有压缩 KV（MQA/GQA/MLA、fp8 KV）或减少读取（稀疏/分页注意力）；提高算力利用率无效。';
+    } else if (r.bound === 'COMPUTE') {
+      dir = '优化方向：compute bound——提高算力利用率（三级 tiling、Tensor Core、第 23 章），或降精度抬峰值（bf16→fp8）；此时减少访存没有收益。';
+    } else if (r.bound === 'MEM') {
+      dir = '优化方向：memory bound——减少搬运字节：算子融合、量化/KV 压缩、提高片上复用；decode 还可加大 batch 摊薄权重读取。此时提高算力利用率没有收益。';
+    } else {
+      dir = '优化方向：贴着脊点，两侧都紧——需要同时减字节与提效率；换精度可能把它推向某一侧（§7 的比值分析）。';
+    }
+    if (r.fallback) dir = '注意：表 0-1 中 A100 不支持 FP8 Tensor，此组合已回退按 BF16 口径显示。' + dir;
+    txt('c18dm-note', dir);
+
+    /* roofline SVG */
+    g('c18dm-grid').innerHTML = gridHTML();
+    var ridgeX = xa(r.ridge), peakY = yp(r.peak);
+    var slopeStartP = 0.01 * r.bw / 1000;
+    set('c18dm-roof', 'points', '90,' + yp(slopeStartP).toFixed(1) + ' ' + ridgeX.toFixed(1) + ',' + peakY.toFixed(1) + ' 850,' + peakY.toFixed(1));
+    set('c18dm-ridge', 'x1', ridgeX.toFixed(1)); set('c18dm-ridge', 'x2', ridgeX.toFixed(1));
+    txt('c18dm-ridgetxt', '脊点 ' + r.ridge.toFixed(2));
+    set('c18dm-ridgetxt', 'x', Math.min(ridgeX + 5, 780).toFixed(1));
+    var precLabel = prec === 'fp32' ? 'FP32' : (prec === 'bf16' ? 'BF16' : 'FP8');
+    if (r.fallback) precLabel = 'BF16 回退';
+    txt('c18dm-peaklabel', '峰值 ' + r.peak + ' TFLOPS (' + precLabel + ')');
+    txt('c18dm-bandlabel', '斜率 = HBM 带宽 ' + r.bw + ' GB/s');
+
+    var plotAI = Math.max(r.ai, 0.01);
+    var plotP = r.F > 0 ? r.attain : plotAI * r.bw / 1000;
+    plotP = Math.max(plotP, 0.01);
+    var cx = xa(plotAI), cy = yp(plotP);
+    set('c18dm-dot', 'cx', cx.toFixed(1)); set('c18dm-dot', 'cy', cy.toFixed(1));
+    var dotColor = r.bound === 'COMPUTE' ? '#1f7a49' : (r.bound === 'MEM' ? '#b3261e' : '#e8862a');
+    set('c18dm-dot', 'fill', dotColor);
+    var label = op === 'kv' ? 'KV 读：AI≈0（纯访存）' : OPNAME[op] + '：AI=' + fmtAI(r.ai);
+    txt('c18dm-dottxt', label);
+    set('c18dm-dottxt', 'fill', dotColor);
+    set('c18dm-dottxt', 'x', Math.min(cx + 8, 660).toFixed(1));
+    set('c18dm-dottxt', 'y', Math.min(cy + 23, 332).toFixed(1));
+  }
+
+  var PRE = {
+    conv3x3: { op: 'conv', gpu: 'h100', prec: 'bf16', f: { cn: 1, cc: 64, ch: 32, cw: 32, ck: 128, cr: 3, cs: 3 }, sel: { cmode: 'implicit' } },
+    gemm4096: { op: 'gemm', gpu: 'h100', prec: 'bf16', f: { gm: 4096, gn: 4096, gk: 4096 }, sel: {} },
+    gemvdecode: { op: 'gemv', gpu: 'h100', prec: 'bf16', f: { vm: 1, vn: 4096, vk: 4096 }, sel: {} },
+    attn4096: { op: 'attn', gpu: 'h100', prec: 'bf16', f: { ab: 1, ah: 32, as: 4096, ad: 128 }, sel: { amode: 'naive' } },
+    rmsnorm: { op: 'norm', gpu: 'h100', prec: 'bf16', f: { nm: 4096, nd: 4096 }, sel: {} },
+    kvgqa: { op: 'kv', gpu: 'h100', prec: 'bf16', f: { kl: 32, kh: 8, kd: 128, ks: 4096, kb: 1 }, sel: {} }
+  };
+
+  var ids = ['c18s-cn', 'c18s-cc', 'c18s-ch', 'c18s-cw', 'c18s-ck', 'c18s-cr', 'c18s-cs',
+    'c18s-gm', 'c18s-gn', 'c18s-gk', 'c18s-vm', 'c18s-vn', 'c18s-vk',
+    'c18s-ab', 'c18s-ah', 'c18s-as', 'c18s-ad', 'c18s-nm', 'c18s-nd',
+    'c18s-kl', 'c18s-kh', 'c18s-kd', 'c18s-ks', 'c18s-kb'];
+  for (var i = 0; i < ids.length; i++) g(ids[i]).addEventListener('input', render);
+  var sels = ['c18s-op', 'c18s-gpu', 'c18s-prec', 'c18s-cmode', 'c18s-amode'];
+  for (var j = 0; j < sels.length; j++) g(sels[j]).addEventListener('change', render);
+
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var p = PRE[this.getAttribute('data-p')];
+      if (!p) return;
+      g('c18s-op').value = p.op; g('c18s-gpu').value = p.gpu; g('c18s-prec').value = p.prec;
+      for (var f in p.f) if (p.f.hasOwnProperty(f)) g('c18s-' + f).value = p.f[f];
+      for (var s in p.sel) if (p.sel.hasOwnProperty(s)) g('c18s-' + s).value = p.sel[s];
+      render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

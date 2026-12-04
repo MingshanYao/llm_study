@@ -1,0 +1,1683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 9 章：Parallel histogram——一万个线程要改同一个计数器，怎么办</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 9 章：Parallel histogram——一万个线程要改同一个计数器，怎么办</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c08-stencil.html">← 8 模板</a>
+  <a class="here">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a class="here">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 9 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 9 章 Parallel histogram</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 的 \(S_{sm}\)、表 0-2 的显存带宽，本章所有容量与带宽账都从那里取数）；<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的 warp 与 SM 驻留；<a href="pmpp-c05-memory-locality.html">第 5 章</a>的 shared memory；<a href="pmpp-c07-convolution.html">第 7 章</a>与<a href="pmpp-c08-stencil.html">第 8 章</a>作为「输入共享」类模式的对照。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>本系列<b>输出冲突（output-conflict）类模式的开篇章</b>。第 7、8 章的困难在「读端共享」，本章的困难在「写端汇聚」——多个线程要改同一个输出元素。这一类困难在第 10 章归约、第 13 章排序、第 14 章过滤、第 17 章图遍历里反复出现，本章给出的三件武器（atomic、私有化、分区换向）是后面四章的公共地基。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 说清直方图为什么难并行——<b>不是算得慢，是一万个线程抢同一个计数器</b>，并把它与卷积/stencil 的「输入共享」明确分成两类；② 把冲突代价变成<b>可算的账</b>：32 个球扔进 B 个箱子，最热箱子的球数决定一条 warp 的 atomic 阶段有多长，用固定 seed 的蒙特卡洛 + 解析上界给出 \(B=4\ldots1024\) 的完整曲线；③ 掌握 <b>privatization</b> 的完整 kernel 与它的三笔账——global atomic 次数、shared memory 容量、盈亏平衡点，并算出「B 多大时私有化直接失效」的临界值；④ 工程侧栏：片上 atomic 与 global atomic 的路径差异、CUB <code>DeviceHistogram</code> 的真实口径、以及 <b>MoE 专家路由的 token 计数就是一次直方图</b>。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">输出冲突：直方图与卷积/stencil 的分水岭</a></li>
+  <li><a href="#atomic">atomicAdd：把 read-modify-write 变成不可分割的一步</a></li>
+  <li><a href="#cost">冲突代价的定量模型：32 个球扔进 B 个箱子</a></li>
+  <li><a href="#priv">privatization：把冲突从 L2 搬到片上</a></li>
+  <li><a href="#levels">多级私有化：warp → block → grid</a></li>
+  <li><a href="#dist">分布与分区：倾斜时私有化救不了你</a></li>
+  <li><a href="#uses">直方图是别人的构件：13 / 14 / 17 章与 MoE</a></li>
+  <li><a href="#demo">交互 demo：16 个值的直方图步进器</a></li>
+  <li><a href="#eng">工程侧栏：atomic 吞吐、片上路径与真实直方图</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="why">1. 输出冲突：直方图与卷积/stencil 的分水岭</h2>
+
+<p>给定 \(N\) 个输入值与映射 \(\mathrm{bin}(\cdot)\)，统计每个 bin 落了多少个值：</p>
+
+<div class="formula">
+\[ \mathrm{hist}[b] \;=\; \bigl|\{\, i \in [0,N) \;:\; \mathrm{bin}(x_i) = b \,\}\bigr|, \qquad b = 0,\ldots,B-1 \]
+</div>
+
+<p>串行代码只有 <code>hist[bin(x[i])]++</code>，单执行流不存在先后问题。搬到 GPU 上麻烦立刻出现：<b>输入可以任意切分，输出不能</b>——线程 \(i\) 和线程 \(j\) 可能算出同一个 bin，都要对同一地址做「读 → 加 1 → 写」。</p>
+
+<h3>1.1 丢失更新：一次具体的交错</h3>
+
+<p><code>hist[2]</code> 当前是 5，线程 A、B 各加 1，正确答案 7：</p>
+
+<table>
+<tr><th>时刻</th><th>线程 A</th><th>线程 B</th><th>内存里的 hist[2]</th></tr>
+<tr><td>t0</td><td>read → 拿到 5</td><td>—</td><td>5</td></tr>
+<tr><td>t1</td><td>—</td><td>read → 拿到 5</td><td>5</td></tr>
+<tr><td>t2</td><td>write 5+1 = 6</td><td>—</td><td>6</td></tr>
+<tr><td>t3</td><td>—</td><td>write 5+1 = 6</td><td><b>6</b>（应为 7）</td></tr>
+</table>
+
+<p>两次更新只生效了一次。这不是「概率很小的 bug」，在 \(N=2^{20}\)、\(B=256\) 的规模下它必然发生几万次。<b>read-modify-write（RMW）三步必须被当成一步</b>，这就是 atomic 存在的全部理由。</p>
+
+<h3>1.2 两类并行模式：共享发生在读端还是写端</h3>
+
+<p>本系列把第 7–17 章的模式分成两类，这个分类比任何具体 kernel 都更值得记住：</p>
+
+<table>
+<tr><th>维度</th><th>输入共享类：卷积（<a href="pmpp-c07-convolution.html">7</a>）/ stencil（<a href="pmpp-c08-stencil.html">8</a>）</th><th>输出冲突类：直方图（9）</th></tr>
+<tr><td>每线程读</td><td>多个输入（邻域、halo）</td><td>1 个输入</td></tr>
+<tr><td>每线程写</td><td>1 个输出，<b>独占</b></td><td>1 个 bin，<b>多线程共享</b></td></tr>
+<tr><td>数据流向</td><td>gather：多读一写，读端重叠</td><td>scatter：一读多写，<b>写端汇聚</b></td></tr>
+<tr><td>是否有竞争</td><td>无。输出分区天然不重叠</td><td>有。RMW 竞争，必须消解</td></tr>
+<tr><td>需要 atomic 吗</td><td>不需要</td><td>需要，或用私有化/分区把它消掉</td></tr>
+<tr><td>优化主线</td><td>halo 复用、tiling、合并访存（第 5、6 章）</td><td><b>降低冲突度</b>、把 atomic 搬到片上、换分区方向</td></tr>
+<tr><td>瓶颈形态</td><td>带宽 / 冗余读</td><td>串行化 / 原子单元吞吐</td></tr>
+<tr><td>同族后续章</td><td>—</td><td><a href="pmpp-c10-reduction.html">10 归约</a>、<a href="pmpp-c13-sorting.html">13 排序</a>、<a href="pmpp-c14-filtering.html">14 过滤</a>、<a href="pmpp-c17-graph-traversal.html">17 图遍历</a></td></tr>
+</table>
+
+<div class="keypoint"><b>一句话记住本章：</b>卷积的难点是「同一个输入被很多线程读」，直方图的难点是「同一个输出被很多线程写」。<b>读共享可以用缓存和 tiling 解决，写共享只能用 atomic、私有副本或换分区方向解决</b>——因为写有顺序依赖，读没有。</div>
+
+<h3>1.3 两种分解方式：冲突位置完全不同</h3>
+
+<p>拿到一个直方图任务，你有两种切法，它们把冲突放在不同的地方：</p>
+
+<ul>
+  <li><b>输入分区</b>（input partitioning）：线程/block \(i\) 负责输入的第 \(i\) 段。读端完美并行、无冗余；<b>写端所有 block 都指向同一份 global 直方图</b>，冲突全在这里。本章 §2–§5 全部在优化这条路线。</li>
+  <li><b>输出分区</b>（output partitioning）：block \(b\) 只负责 bin 的第 \(b\) 段，<b>扫全部输入</b>，只累加落在自己段里的值。写端每个 bin 只有一个 block 写，<b>冲突彻底消失，连 atomic 都不需要</b>；代价是输入被读了 \(G\) 遍。§6 算这笔账。</li>
+</ul>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="输入分区与输出分区两种分解方式的对照，标出各自的冲突位置">
+  <defs>
+    <marker id="c09f1a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L6,3 L0,6 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">两种分解方式：冲突出现在哪里</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">左：输入分区（每线程一段输入）；右：输出分区（每 block 一段 bin）</text>
+  <line x1="455" y1="60" x2="455" y2="380" stroke="#e3e7ee" stroke-width="1.4"/>
+
+  <text x="40" y="72" font-size="13" font-weight="bold" fill="#163a86">① 输入分区：thread i 处理 data[i]</text>
+  <rect x="40" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="61" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x0</text>
+  <rect x="86" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="107" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x1</text>
+  <rect x="132" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="153" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x2</text>
+  <rect x="178" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="199" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x3</text>
+  <rect x="224" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="245" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x4</text>
+  <rect x="270" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="291" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x5</text>
+  <rect x="316" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="337" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x6</text>
+  <rect x="362" y="84" width="42" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="383" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">x7</text>
+  <line x1="61" y1="110" x2="85" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="107" y1="110" x2="185" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="153" y1="110" x2="285" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="199" y1="110" x2="385" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="245" y1="110" x2="85" y2="166" stroke="#b3261e" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="291" y1="110" x2="185" y2="166" stroke="#b3261e" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="337" y1="110" x2="285" y2="166" stroke="#b3261e" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="383" y1="110" x2="385" y2="166" stroke="#b3261e" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <rect x="40" y="170" width="90" height="40" fill="#fff2f0" stroke="#b3261e" stroke-width="1.4" rx="4"/>
+  <text x="85" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 0</text>
+  <rect x="140" y="170" width="90" height="40" fill="#fff2f0" stroke="#b3261e" stroke-width="1.4" rx="4"/>
+  <text x="185" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 1</text>
+  <rect x="240" y="170" width="90" height="40" fill="#fff2f0" stroke="#b3261e" stroke-width="1.4" rx="4"/>
+  <text x="285" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 2</text>
+  <rect x="340" y="170" width="90" height="40" fill="#fff2f0" stroke="#b3261e" stroke-width="1.4" rx="4"/>
+  <text x="385" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 3</text>
+  <text x="240" y="232" font-size="12" font-weight="bold" fill="#b3261e" text-anchor="middle">多线程写同一 bin → RMW 竞争</text>
+  <text x="240" y="254" font-size="11" fill="#5a6272" text-anchor="middle">解法：atomic / 私有化 / warp 聚合</text>
+  <rect x="40" y="270" width="390" height="60" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="6"/>
+  <text x="60" y="292" font-size="12" fill="#2a3040">读：N 次（每个输入读一次，无冗余）</text>
+  <text x="60" y="312" font-size="12" fill="#2a3040">写：N 次 atomic（热点 bin 上串行）</text>
+  <text x="240" y="352" font-size="11" fill="#5a6272" text-anchor="middle">本章主线：把写端冲突消解掉</text>
+
+  <text x="480" y="72" font-size="13" font-weight="bold" fill="#163a86">② 输出分区：block b 只写 bin 段 b</text>
+  <rect x="480" y="84" width="390" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="675" y="101" font-size="11" fill="#1a1f2e" text-anchor="middle">全部 N 个输入（每个 block 都扫一遍）</text>
+  <line x1="675" y1="110" x2="525" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="675" y1="110" x2="625" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="675" y1="110" x2="725" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <line x1="675" y1="110" x2="825" y2="166" stroke="#5a6272" stroke-width="1.1" marker-end="url(#c09f1a)"/>
+  <rect x="480" y="170" width="90" height="40" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="4"/>
+  <text x="525" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">block 0</text>
+  <rect x="580" y="170" width="90" height="40" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="4"/>
+  <text x="625" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">block 1</text>
+  <rect x="680" y="170" width="90" height="40" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="4"/>
+  <text x="725" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">block 2</text>
+  <rect x="780" y="170" width="90" height="40" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="4"/>
+  <text x="825" y="195" font-size="12" fill="#1a1f2e" text-anchor="middle">block 3</text>
+  <line x1="525" y1="210" x2="525" y2="236" stroke="#2f9e63" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="625" y1="210" x2="625" y2="236" stroke="#2f9e63" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="725" y1="210" x2="725" y2="236" stroke="#2f9e63" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <line x1="825" y1="210" x2="825" y2="236" stroke="#2f9e63" stroke-width="1.4" marker-end="url(#c09f1a)"/>
+  <rect x="480" y="240" width="90" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="4"/>
+  <text x="525" y="262" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 段 0</text>
+  <rect x="580" y="240" width="90" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="4"/>
+  <text x="625" y="262" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 段 1</text>
+  <rect x="680" y="240" width="90" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="4"/>
+  <text x="725" y="262" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 段 2</text>
+  <rect x="780" y="240" width="90" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="4"/>
+  <text x="825" y="262" font-size="12" fill="#1a1f2e" text-anchor="middle">bin 段 3</text>
+  <text x="675" y="296" font-size="12" font-weight="bold" fill="#1f7a49" text-anchor="middle">写端无冲突：每 bin 只有一个 block 写</text>
+  <rect x="480" y="310" width="390" height="60" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="6"/>
+  <text x="500" y="332" font-size="12" fill="#2a3040">读：G×N 次（读放大 G 倍）</text>
+  <text x="500" y="352" font-size="12" fill="#2a3040">写：B 次普通存储，无需 atomic</text>
+</svg>
+</div>
+<p class="cap"><b>图 9-1</b>｜两种分解方式与各自的冲突位置。左侧红色箭头表示「不同线程指向同一个 bin」，这就是 RMW 竞争的来源；右侧每个 block 独占一段 bin，写端连 atomic 都不需要，但输入被重复读 \(G\) 遍。口径限制：图中只画 8 个输入、4 个 bin、4 个 block，是教学缩放；真实规模见 §3 与 §6 的账。输出分区与第 13 章 radix sort 的 bin 划分同源（§6.3）。</p>
+
+<h2 id="atomic">2. atomicAdd：把 read-modify-write 变成不可分割的一步</h2>
+
+<h3>2.1 语义：保证什么，不保证什么</h3>
+
+<p><code>atomicAdd(&amp;hist[bin], 1u)</code> 的语义是：<b>硬件保证「读旧值 → 加 → 写新值」这三步对其他线程不可分割</b>，并返回旧值。两个线程同时对同一地址 atomicAdd，结果一定是两次都生效（5 → 6 → 7），不会丢失更新。</p>
+
+<p>同样重要的是它<b>不</b>保证什么：</p>
+
+<table>
+<tr><th>性质</th><th>atomicAdd 是否保证</th><th>后果 / 你该怎么做</th></tr>
+<tr><td>RMW 不可分割（无丢失更新）</td><td><b>保证</b></td><td>计数正确，这是本章的全部基础</td></tr>
+<tr><td>整数加法结果与顺序无关</td><td><b>保证</b>（整数加法可交换可结合）</td><td>直方图结果<b>逐位可复现</b>，与线程调度顺序无关</td></tr>
+<tr><td>浮点加法结果与顺序无关</td><td><b>不保证</b>（舍入不可结合）</td><td>用 <code>atomicAdd(float*)</code> 累加浮点直方图/权重时，结果依调度顺序抖动，不可复现</td></tr>
+<tr><td>跨线程的先后顺序（happens-before）</td><td><b>不保证</b>（默认 relaxed 顺序、device 作用域）</td><td>atomic 只保护它自己那一个地址；要发布「数据已写好」这类消息，需 <code>__threadfence()</code> 或 libcu++ 的 <code>cuda::atomic_ref</code> 配 acquire/release</td></tr>
+<tr><td>多个地址之间的一致性快照</td><td><b>不保证</b></td><td>读整个 hist 数组时可能看到「半更新」状态；要快照就在 kernel 结束后读</td></tr>
+</table>
+
+<p>上表的语义口径来自 CUDA C++ Programming Guide 的 Atomic Functions 与 Memory Fence Functions 两节（章级引用，见参考文献）。<b>整数计数可复现、浮点计数不可复现</b>这一条在工程里非常实用：直方图用整型计数器，永远是确定的。</p>
+
+<h3>2.2 最朴素的 global atomic kernel</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：本机 darwin/arm64，无 nvcc、无 NVIDIA GPU，未编译未运行。
+// 路线①：输入分区 + global atomic。每个线程处理一个输入，直接打到 global 直方图。
+// 约定：data[i] 已经是 bin 编号，取值范围 [0, B)；越界值丢弃（真实工程可另设 overflow bin）。
+__global__ void hist_naive(const unsigned int* __restrict__ data,
+                           unsigned int* __restrict__ hist,
+                           int n, int B) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;                          // 边界守卫（第 1 章）
+  unsigned int b = data[i];
+  if (b < (unsigned int)B) {
+    atomicAdd(&hist[b], 1u);                   // RMW 不可分割；返回旧值（此处忽略）
+  }
+}
+
+// host 侧启动（教学简化示意）：N = 2^20，每 block 256 线程 → 4096 个 block
+// int G = (n + 255) / 256;
+// hist_naive&lt;&lt;&lt;G, 256&gt;&gt;&gt;(d_data, d_hist, n, B);
+</code></pre>
+
+<p>这个 kernel 正确、简短、而且在 \(B\) 很大时性能不差。它的问题只有一个：<b>每一次累加都要跑一趟 L2</b>，而且同一个 bin 上的更新必须排队。下面把「排队」画出来。</p>
+
+<h3>2.3 串行化时间线：一条 warp 的 atomic 阶段</h3>
+
+<p>一条 warp 的 32 条 lane 是<b>同时发射</b>的（第 4 章）。如果这 32 次 atomicAdd 指向 32 个不同地址，它们可以并行服务；如果其中 \(k\) 次指向同一个地址，这 \(k\) 次必须一个接一个。于是：</p>
+
+<div class="formula">
+\[ \text{一条 warp 的 atomic 阶段长度} \;\approx\; \max_{b}\; k_b, \qquad k_b = \text{该 warp 内命中 bin } b \text{ 的 lane 数} \]
+</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同 bin 的 k 次 atomic 更新在时间线上排成 k 个串行步">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一个 bin 上的 k 次更新必须排队</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">示例：8 条 lane（教学缩放，真实 warp = 32），B = 4，命中序列 [0,1,2,3,0,2,3,0]</text>
+
+  <rect x="60" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="84" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane0</text>
+  <text x="84" y="106" font-size="11" fill="#b3261e" text-anchor="middle">→bin0</text>
+  <rect x="112" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="136" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane1</text>
+  <text x="136" y="106" font-size="11" fill="#5a6272" text-anchor="middle">→bin1</text>
+  <rect x="164" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="188" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane2</text>
+  <text x="188" y="106" font-size="11" fill="#5a6272" text-anchor="middle">→bin2</text>
+  <rect x="216" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="240" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane3</text>
+  <text x="240" y="106" font-size="11" fill="#5a6272" text-anchor="middle">→bin3</text>
+  <rect x="268" y="60" width="48" height="30" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="3"/>
+  <text x="292" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane4</text>
+  <text x="292" y="106" font-size="11" fill="#b3261e" text-anchor="middle">→bin0</text>
+  <rect x="320" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="344" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane5</text>
+  <text x="344" y="106" font-size="11" fill="#5a6272" text-anchor="middle">→bin2</text>
+  <rect x="372" y="60" width="48" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="3"/>
+  <text x="396" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane6</text>
+  <text x="396" y="106" font-size="11" fill="#5a6272" text-anchor="middle">→bin3</text>
+  <rect x="424" y="60" width="48" height="30" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="3"/>
+  <text x="448" y="80" font-size="12" fill="#1a1f2e" text-anchor="middle">lane7</text>
+  <text x="448" y="106" font-size="11" fill="#b3261e" text-anchor="middle">→bin0</text>
+
+  <text x="215" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">串行步 1</text>
+  <text x="375" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">串行步 2</text>
+  <text x="535" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">串行步 3</text>
+
+  <text x="130" y="162" font-size="12" fill="#b3261e" text-anchor="end">bin 0（k=3）</text>
+  <rect x="140" y="140" width="150" height="34" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="215" y="162" font-size="12" fill="#1a1f2e" text-anchor="middle">lane0 +1</text>
+  <rect x="300" y="140" width="150" height="34" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="375" y="162" font-size="12" fill="#1a1f2e" text-anchor="middle">lane4 +1</text>
+  <rect x="460" y="140" width="150" height="34" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="535" y="162" font-size="12" fill="#1a1f2e" text-anchor="middle">lane7 +1</text>
+
+  <text x="130" y="206" font-size="12" fill="#5a6272" text-anchor="end">bin 1（k=1）</text>
+  <rect x="140" y="184" width="150" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="215" y="206" font-size="12" fill="#1a1f2e" text-anchor="middle">lane1 +1</text>
+  <rect x="300" y="184" width="150" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="3"/>
+  <text x="375" y="206" font-size="11" fill="#8a91a0" text-anchor="middle">空闲</text>
+  <rect x="460" y="184" width="150" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="3"/>
+  <text x="535" y="206" font-size="11" fill="#8a91a0" text-anchor="middle">空闲</text>
+
+  <text x="130" y="250" font-size="12" fill="#5a6272" text-anchor="end">bin 2（k=2）</text>
+  <rect x="140" y="228" width="150" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="215" y="250" font-size="12" fill="#1a1f2e" text-anchor="middle">lane2 +1</text>
+  <rect x="300" y="228" width="150" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="375" y="250" font-size="12" fill="#1a1f2e" text-anchor="middle">lane5 +1</text>
+  <rect x="460" y="228" width="150" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="3"/>
+  <text x="535" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">空闲</text>
+
+  <text x="130" y="294" font-size="12" fill="#5a6272" text-anchor="end">bin 3（k=2）</text>
+  <rect x="140" y="272" width="150" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="215" y="294" font-size="12" fill="#1a1f2e" text-anchor="middle">lane3 +1</text>
+  <rect x="300" y="272" width="150" height="34" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="375" y="294" font-size="12" fill="#1a1f2e" text-anchor="middle">lane6 +1</text>
+  <rect x="460" y="272" width="150" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.1" rx="3"/>
+  <text x="535" y="294" font-size="11" fill="#8a91a0" text-anchor="middle">空闲</text>
+
+  <text x="660" y="162" font-size="12" font-weight="bold" fill="#b3261e">热点 bin 决定</text>
+  <text x="660" y="180" font-size="12" font-weight="bold" fill="#b3261e">整条 warp 的</text>
+  <text x="660" y="198" font-size="12" font-weight="bold" fill="#b3261e">atomic 阶段长度</text>
+  <text x="660" y="230" font-size="12" fill="#2a3040">本例 max k = 3</text>
+  <text x="660" y="250" font-size="12" fill="#2a3040">→ 3 个串行步</text>
+  <text x="660" y="280" font-size="11" fill="#5a6272">8 条 lane 的并行度</text>
+  <text x="660" y="296" font-size="11" fill="#5a6272">被压到 3/8</text>
+
+  <text x="450" y="336" font-size="12" fill="#5a6272" text-anchor="middle">不同 bin 的更新可以并行（同一列）；同 bin 的更新只能串行（同一行）</text>
+</svg>
+</div>
+<p class="cap"><b>图 9-2</b>｜global atomic 的串行化时间线。行 = bin，列 = 串行步；同一行里 \(k\) 个格子必须依次服务，同一列里的格子可以并行。数据取自 §2.4 手算例题的第一组（8 条 lane，命中 [0,1,2,3,0,2,3,0]）。口径限制：这是<b>教学模型</b>，把「串行步」直接当成时间单位；真实硬件的原子单元可以流水、跨 warp 可以重叠，见 §3.4 的推断框。</p>
+
+<h3>2.4 手算例题：16 个输入值、4 个 bin</h3>
+
+<p>本章所有 demo 与例题共用这一组固定输入（值域 \([0,16)\)，教学用）：</p>
+
+<div class="box"><span class="bt">数据集 U（均匀）</span><code>[0, 5, 10, 15, 3, 8, 13, 2, 7, 12, 1, 6, 11, 4, 9, 14]</code> —— 16 个互不相同的值，\(B=16\) 时每 bin 恰好 1 个，\(B=4\) 时每 bin 恰好 4 个。</div>
+
+<p>取 \(B=4\)，映射 \(\mathrm{bin}(v) = \lfloor v \cdot B / 16 \rfloor = \lfloor v/4 \rfloor\)。纸上逐步算：</p>
+
+<table>
+<tr><th>i</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th><th>9</th><th>10</th><th>11</th><th>12</th><th>13</th><th>14</th><th>15</th></tr>
+<tr><td>\(x_i\)</td><td>0</td><td>5</td><td>10</td><td>15</td><td>3</td><td>8</td><td>13</td><td>2</td><td>7</td><td>12</td><td>1</td><td>6</td><td>11</td><td>4</td><td>9</td><td>14</td></tr>
+<tr><td>bin</td><td>0</td><td>1</td><td>2</td><td>3</td><td>0</td><td>2</td><td>3</td><td>0</td><td>1</td><td>3</td><td>0</td><td>1</td><td>2</td><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+<p>数一遍：<b>hist = [4, 4, 4, 4]</b>，合计 16 ✓。再把 16 条 lane 按演示 warp 宽度 \(W=8\) 分成两组：</p>
+
+<ul>
+  <li><b>组 0</b>（i=0…7）命中 [0,1,2,3,0,2,3,0] → \(k = [3,1,2,2]\)，<b>max k = 3</b> → 3 个串行步。</li>
+  <li><b>组 1</b>（i=8…15）命中 [1,3,0,1,2,1,2,3] → \(k = [1,3,2,2]\)，<b>max k = 3</b> → 3 个串行步。</li>
+  <li>合计：16 次 global atomic，<b>6 个串行步</b>，最大冲突路数 3。</li>
+  <li>若做 warp 聚合（§5）：组 0 命中 4 个不同 bin、组 1 也是 4 个 → <b>8 次</b> atomic 就够，省一半。</li>
+</ul>
+
+<pre><code class="language-python">import numpy as np
+data = np.array([0, 5, 10, 15, 3, 8, 13, 2, 7, 12, 1, 6, 11, 4, 9, 14])
+B, W = 4, 8                      # W=8 是教学缩放，真实 warp 是 32
+b = data * B // 16               # bin(v) = floor(v*B/16)
+cnt = np.bincount(b, minlength=B)
+groups = [b[i:i+W] for i in range(0, len(b), W)]
+mk = [int(np.bincount(g, minlength=B).max()) for g in groups]
+print("bins        =", b.tolist())
+print("hist        =", cnt.tolist(), " sum =", int(cnt.sum()))
+print("group max k =", mk, " serial steps =", sum(mk))
+print("warp-agg    =", sum(len(set(g.tolist())) for g in groups), "atomics (naive", len(data), ")")
+</code></pre>
+
+<pre><code class="language-plaintext">bins        = [0, 1, 2, 3, 0, 2, 3, 0, 1, 3, 0, 1, 2, 1, 2, 3]
+hist        = [4, 4, 4, 4]  sum = 16
+group max k = [3, 3]  serial steps = 6
+warp-agg    = 8 atomics (naive 16 )
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机 darwin/arm64 实跑，上面 plaintext 块为未改一字的真实输出）：hist = [4,4,4,4]、两组 max k 均为 3、串行步合计 6、warp 聚合后 8 次 atomic。与纸上结果逐项一致。本页所有随机实验固定 <code>seed=20261204</code>；复核用一次性 python3 heredoc 执行，未落盘为脚本。</p>
+
+<h2 id="cost">3. 冲突代价的定量模型：32 个球扔进 B 个箱子</h2>
+
+<h3>3.1 模型与「球入箱」直觉</h3>
+
+<p>把一条 warp 的 \(W=32\) 次 atomicAdd 看成 <b>32 个球</b>，把 \(B\) 个 bin 看成 <b>B 个箱子</b>。均匀分布下每个球独立等概率落进任一箱子。定义</p>
+
+<div class="formula">
+\[ k_b = \text{箱 } b \text{ 里的球数}, \qquad \sum_{b=0}^{B-1} k_b = W, \qquad \mathbb{E}[k_b] = \frac{W}{B} \]
+</div>
+
+<p>本章的核心量不是平均值 \(W/B\)，而是<b>最大值</b> \(\max_b k_b\)：因为同箱的球必须串行，整条 warp 的 atomic 阶段被最热的那个箱子托住。这就是「球入箱最大负载」问题，直觉是：</p>
+
+<ul>
+  <li>\(B=4\)：平均每箱 8 个球，最大箱往往 11 个左右 → <b>32 条 lane 的并行度被压到约 1/3</b>。</li>
+  <li>\(B=32\)：平均每箱 1 个球，但随机波动让最大箱到 3–4 个 → 仍有 3 倍左右的串行化。</li>
+  <li>\(B=1024\)：平均每箱 0.03 个球，绝大多数 warp 里根本没有碰撞 → 接近完全并行。</li>
+</ul>
+
+<div class="trap">atomic 的吞吐<b>不是常数</b>，它取决于<b>冲突度</b>而不是指令数。同样 100 万次 <code>atomicAdd</code>，\(B=4\) 时可能比 \(B=1024\) 时慢近一个数量级（§3.3 的串行步账）。所以「我数了数指令条数，两个 kernel 一样多，性能应该差不多」这个推理在直方图上是<b>错的</b>。本章的中心张力也在这里：<b>bin 数少 → 冲突高 → 慢；bin 数多 → 冲突低，但私有副本放不进 shared memory</b>（§4.3）。</div>
+
+<h3>3.2 蒙特卡洛 + 解析上界：E[max k] 随 B 的完整曲线</h3>
+
+<p>下面这段代码同时给出三个数：① 固定 seed 的蒙特卡洛估计；② 用 union bound 得到的<b>解析上界</b>；③ 用生成函数算出的<b>精确期望</b>。三者互相校验。</p>
+
+<p>解析上界的推导只有两步。第一步，\(\mathbb{E}[\max_b k_b] = \sum_{k\ge1} P(\max_b k_b \ge k)\)。第二步，对「至少有一个箱子装了 \(\ge k\) 个球」用 union bound，并把单个箱子的边缘分布取为二项分布 \(\mathrm{Bin}(W, 1/B)\)：</p>
+
+<div class="formula">
+\[ \mathbb{E}\bigl[\max_b k_b\bigr] \;\le\; \sum_{k=1}^{W} \min\Bigl(1,\; B \cdot P\bigl(\mathrm{Bin}(W, 1/B) \ge k\bigr)\Bigr) \]
+</div>
+
+<p>精确值则用「所有箱子都 \(\le m\)」的概率反推。把 \(W\) 个可区分的球放进 \(B\) 个箱子、每箱不超过 \(m\) 个的方案数，是指数生成函数的系数：</p>
+
+<div class="formula">
+\[ P\bigl(\max_b k_b \le m\bigr) \;=\; \frac{W!}{B^{W}} \; [x^{W}] \left( \sum_{j=0}^{m} \frac{x^{j}}{j!} \right)^{\!B}, \qquad \mathbb{E}[\max] = \sum_{m=0}^{W-1} \bigl(1 - P(\max \le m)\bigr) \]
+</div>
+
+<pre><code class="language-python">import numpy as np, math
+W, T, SEED = 32, 200000, 20261204          # warp 宽度、试验次数、固定 seed
+rng = np.random.default_rng(SEED)
+
+def exact_emax(B):                        # 生成函数精确期望
+    f = [1.0/math.factorial(j) for j in range(W+1)]
+    tot = 0.0
+    for m in range(W):
+        base = np.array(f[:m+1]); poly = np.zeros(W+1); poly[0] = 1.0
+        for _ in range(B):
+            poly = np.convolve(poly, base)[:W+1]
+            poly = np.pad(poly, (0, W+1-len(poly)))
+        tot += 1.0 - min(1.0, poly[W]*math.factorial(W)/float(B)**W)
+    return tot
+
+def union_ub(B):                          # union bound 解析上界
+    p = 1.0/B
+    return sum(min(1.0, B*sum(math.comb(W,j)*p**j*(1-p)**(W-j)
+                              for j in range(k, W+1))) for k in range(1, W+1))
+
+print("    B     exact   unionUB        MC")
+for B in (4, 8, 16, 32, 64, 128, 256, 512, 1024):
+    x = rng.integers(0, B, size=(T, W))
+    oh = np.zeros((T, B), dtype=np.int32)
+    np.add.at(oh, (np.arange(T)[:, None], x), 1)
+    print("%5d %9.4f %9.4f %9.4f" % (B, exact_emax(B), union_ub(B), oh.max(axis=1).mean()))
+</code></pre>
+
+<pre><code class="language-plaintext">    B     exact   unionUB        MC
+    4   10.9937   11.1857   10.9990
+    8    7.0478    7.2480    7.0472
+   16    4.8304    5.0229    4.8295
+   32    3.5329    3.6561    3.5322
+   64    2.7218    2.9694    2.7218
+  128    2.2325    2.2706    2.2321
+  256    1.9374    2.0715    1.9373
+  512    1.6464    1.9501    1.6458
+ 1024    1.3917    1.4797    1.3923
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 本机实跑，plaintext 块为真实输出）：<code>seed=20261204</code>、<code>trials=200000</code>、<code>W=32</code>。蒙特卡洛与精确值在小数点后 3 位一致（最大偏差 0.0053，出现在 B=4），union bound 处处不低于精确值——三条独立路径互相验证通过。</p>
+
+<p>把上面的结果整理成本章的主表。<b>这张表是后面所有决策的依据</b>：</p>
+
+<table>
+<tr><th>bin 数 B</th><th>平均每箱 W/B</th><th>E[max k]（精确）</th><th>解析上界</th><th>MC 估计</th><th>串行化倍数 E[max]/1</th><th>直方图场景举例</th></tr>
+<tr><td>4</td><td>8.000</td><td><b>10.9937</b></td><td>11.1857</td><td>10.9990</td><td>11.0×</td><td>四分类标签计数、2-bit radix pass</td></tr>
+<tr><td>8</td><td>4.000</td><td><b>7.0478</b></td><td>7.2480</td><td>7.0472</td><td>7.0×</td><td>3-bit radix pass、8 专家 MoE</td></tr>
+<tr><td>16</td><td>2.000</td><td><b>4.8304</b></td><td>5.0229</td><td>4.8295</td><td>4.8×</td><td>4-bit radix pass、16 专家 MoE</td></tr>
+<tr><td>32</td><td>1.000</td><td><b>3.5329</b></td><td>3.6561</td><td>3.5322</td><td>3.5×</td><td>5-bit radix pass</td></tr>
+<tr><td>64</td><td>0.500</td><td><b>2.7218</b></td><td>2.9694</td><td>2.7218</td><td>2.7×</td><td>64 专家 MoE、6 位分桶</td></tr>
+<tr><td>128</td><td>0.250</td><td><b>2.2325</b></td><td>2.2706</td><td>2.2321</td><td>2.2×</td><td>128 专家 MoE</td></tr>
+<tr><td>256</td><td>0.125</td><td><b>1.9374</b></td><td>2.0715</td><td>1.9373</td><td>1.9×</td><td>8-bit 字节直方图、256 专家 MoE</td></tr>
+<tr><td>512</td><td>0.0625</td><td><b>1.6464</b></td><td>1.9501</td><td>1.6458</td><td>1.6×</td><td>9 位分桶</td></tr>
+<tr><td>1024</td><td>0.03125</td><td><b>1.3917</b></td><td>1.4797</td><td>1.3923</td><td>1.4×</td><td>10 位分桶、细粒度激活直方图</td></tr>
+</table>
+
+<div class="keypoint"><b>曲线形状比数值更重要：</b>\(B\) 从 4 涨到 64（16 倍），E[max k] 从 11.0 掉到 2.72（<b>4.0 倍收益</b>）；\(B\) 从 64 涨到 1024（又 16 倍），只从 2.72 掉到 1.39（<b>2.0 倍收益</b>）。<b>收益递减极快</b>——把 bin 数从 4 提到 64 是质变，从 256 提到 1024 已经接近鸡肋。这解释了为什么私有化在 \(B \le 256\) 时最划算：再往上，冲突本来就不严重，你却要付出容量代价。</div>
+
+<h3>3.3 放大到真实规模：N = 2²⁰ 的串行步账</h3>
+
+<p>一条 warp 的 atomic 阶段是 \(\mathbb{E}[\max]\) 步，整个 kernel 有 \(N/W\) 条 warp，于是<b>总串行步数</b>的期望是</p>
+
+<div class="formula">
+\[ \text{SerialSteps}(N, B) \;\approx\; \frac{N}{W} \cdot \mathbb{E}\bigl[\max_b k_b\bigr] \]
+</div>
+
+<p>取 \(N = 2^{20} = 1048576\)、\(W=32\) → 32768 条 warp，代入表中的精确期望：</p>
+
+<table>
+<tr><th>B</th><th>E[max k]</th><th>总串行步 ≈ (N/32)·E[max]</th><th>相对 B=1024</th></tr>
+<tr><td>4</td><td>10.9937</td><td><b>360242</b></td><td>7.90×</td></tr>
+<tr><td>16</td><td>4.8304</td><td><b>158283</b></td><td>3.47×</td></tr>
+<tr><td>64</td><td>2.7218</td><td><b>89188</b></td><td>1.96×</td></tr>
+<tr><td>256</td><td>1.9374</td><td><b>63485</b></td><td>1.39×</td></tr>
+<tr><td>1024</td><td>1.3917</td><td><b>45603</b></td><td>1.00×</td></tr>
+</table>
+
+<p>注意分子里的 \(N\) 是固定的：<b>两种方案的 atomic 指令条数完全一样（都是 1048576 条），串行步却差 7.9 倍</b>。这就是 §3.1 那个陷阱的定量版本。</p>
+
+<h3>3.4 这个模型的边界</h3>
+
+<div class="infer">上面的「串行步」是一个<b>教学模型</b>，不是时间。它假设：① 同地址的 \(k\) 次更新严格串行、每次耗时相同；② 不同地址的更新完全并行；③ warp 之间不重叠。真实硬件三条都不严格成立——L2 里有多个原子处理单元、原子操作可以流水、SM 上同时驻留几十条 warp（表 0-1 的 \(W_{sm}=64\)）会互相掩盖延迟，而且跨 warp / 跨 block 打到同一 bin 的冲突<b>没有</b>被这个模型计入。所以 7.90× 是<b>冲突导致的串行化程度之比</b>，不是实测加速比，也不能直接当成端到端 kernel 时间比。要拿真实数字，必须用 Nsight Compute 测（§9 ①给出指标名）。本机无 NVIDIA GPU，本章<b>没有任何实测性能数字</b>。</div>
+
+<h2 id="priv">4. privatization：把冲突从 L2 搬到片上</h2>
+
+<h3>4.1 为什么私有副本有效</h3>
+
+<p>朴素方案里，每个 block 都往<b>同一份</b> global 直方图上打 atomic。私有化（privatization）的想法很直白：<b>既然大家抢的是同一份，那就每人先发一份</b>。</p>
+
+<ol>
+  <li>每个 block 在 shared memory 里开一份<b>私有</b>直方图（\(B\) 个计数器）。</li>
+  <li>block 内的累加全部打在 <code>smem_hist[bin]</code> 上——这是<b>片上 atomic</b>，不出 SM。</li>
+  <li>block 结束时，把这份私有副本<b>归约</b>到 global 直方图：每个 bin 一次 global atomic。</li>
+</ol>
+
+<p>它同时改善了两件事：<b>① 冲突范围缩小</b>——原来全 grid 的线程抢一个地址，现在只有同一个 block 的线程抢；<b>② 路径变短</b>——绝大多数 atomic 不再往返 L2。第二点的路径细节依架构，见 §9 ②。</p>
+
+<div class="trap">私有化的副本数是 <b>block 数 \(G\)</b>，不是线程数。每线程一份私有副本在 \(B=256\) 时就要 \(256\times4\times256 = 256\) KB/block，远超表 0-1 的 \(S_{sm}\)。「私有化」这个词容易被误读成「每个线程私有」，实际粒度是 <b>block</b>（再往上还有 warp 级，§5）。</div>
+
+<h3>4.2 完整 kernel</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc、无 NVIDIA GPU，未编译未运行。
+// 路线①的优化版：block 级私有化（smem 私有副本 + 末尾一次 global 归约）。
+// 容量前提：B * sizeof(unsigned int) <= 每 block 可用 shared memory（表 0-1 的 S_sm）。
+__global__ void hist_priv(const unsigned int* __restrict__ data,
+                          unsigned int* __restrict__ hist,
+                          int n, int B) {
+  extern __shared__ unsigned int sh[];        // 动态 smem：B 个 uint32 计数器
+
+  // ① 初始化私有副本：B 个 bin 由 blockDim.x 个线程分担
+  for (int j = threadIdx.x; j < B; j += blockDim.x) sh[j] = 0u;
+  __syncthreads();                            // 必须：任何线程开始累加前，全部 bin 已清零
+
+  // ② 主循环：grid-stride，每线程处理多个输入；atomic 打在片上
+  int stride = gridDim.x * blockDim.x;
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
+    unsigned int b = data[i];
+    if (b < (unsigned int)B) atomicAdd(&sh[b], 1u);   // shared-memory atomic
+  }
+  __syncthreads();                            // 必须：本 block 全部累加完成后才能写回
+
+  // ③ 归约：把私有副本加到 global。每 bin 一次 global atomic，共 B 次 / block
+  for (int j = threadIdx.x; j < B; j += blockDim.x) {
+    atomicAdd(&hist[j], sh[j]);               // 仍是 global atomic，但次数已从 N 降到 B*G
+  }
+}
+
+// host 侧启动（教学简化示意）：N = 2^20, B = 256, G = 1024, 每 block 256 线程
+// 第三个启动参数是动态 shared memory 字节数 = B * 4 = 1024 B
+// hist_priv&lt;&lt;&lt;1024, 256, 256 * sizeof(unsigned int)&gt;&gt;&gt;(d_data, d_hist, n, 256);
+</code></pre>
+
+<p>三个细节值得单独说：</p>
+
+<ul>
+  <li><b>两次 <code>__syncthreads()</code> 都不能省。</b>第一次保证「清零完成」先于「任何累加」；第二次保证「本 block 全部累加完成」先于「任何写回」。省掉任意一个都会产生 §1.1 那类竞争，只不过这次发生在 smem 上。</li>
+  <li><b>写回循环里 warp 内无冲突。</b><code>j = threadIdx.x; j += blockDim.x</code> 让同一条 warp 的 32 条 lane 拿到 32 个<b>不同</b>的 bin，所以这 \(B\) 次 global atomic 在 warp 内是 1 个串行步。但<b>跨 block 仍然冲突</b>：1024 个 block 都往同一组 256 个地址上打，这部分冲突私有化消不掉（§4.4）。</li>
+  <li><b>零 bin 守卫是可选优化。</b>写成 <code>if (sh[j] != 0u) atomicAdd(...)</code> 可以跳过空 bin。本章的账一律按<b>未加守卫的上界</b> \(B\times G\) 计；均匀分布下几乎每个 bin 都非零，两者近似相等，倾斜分布下守卫能省很多。</li>
+</ul>
+
+<h3>4.3 私有化的三笔账</h3>
+
+<p><b>第一笔：atomic 次数。</b>取 \(N=2^{20}\)、\(B=256\)、\(G=1024\)、每 block 256 线程：</p>
+
+<pre><code class="language-python">N, B, G, Tb = 2**20, 256, 1024, 256
+print("threads =", G*Tb, " inputs/thread =", N//(G*Tb))
+print("naive: global atomic = %d" % N)
+print("priv : global atomic = B*G = %d  (%.2fx fewer)" % (B*G, N/(B*G)))
+print("priv : smem   atomic = N   = %d" % N)
+print("priv : total atomic inst = %d  (+%.1f%% vs naive)" % (N+B*G, (N+B*G)/N*100-100))
+print("--- smem footprint (uint32 counters) ---")
+for b in (256, 1024, 4096, 16384, 41984, 65536):
+    print("B=%6d -> %7d B = %7.2f KB   A100(164KB) fit=%s" % (b, b*4, b*4/1024, b*4 <= 164*1024))
+print("--- max B for k resident blocks/SM, A100 S_sm=164KB ---")
+for k in (1, 2, 4, 8):
+    print("%d block/SM -> B <= %d" % (k, 164*1024//4//k))
+print("--- break-even G_max = N/B ---")
+for b in (256, 1024, 4096):
+    print("B=%5d: G_max=%5d ; at G=1024 -> B*G=%8d = %.2fx of N" % (b, N//b, b*1024, N/(b*1024)))
+</code></pre>
+
+<pre><code class="language-plaintext">threads = 262144  inputs/thread = 4
+naive: global atomic = 1048576
+priv : global atomic = B*G = 262144  (4.00x fewer)
+priv : smem   atomic = N   = 1048576
+priv : total atomic inst = 1310720  (+25.0% vs naive)
+--- smem footprint (uint32 counters) ---
+B=   256 ->    1024 B =    1.00 KB   A100(164KB) fit=True
+B=  1024 ->    4096 B =    4.00 KB   A100(164KB) fit=True
+B=  4096 ->   16384 B =   16.00 KB   A100(164KB) fit=True
+B= 16384 ->   65536 B =   64.00 KB   A100(164KB) fit=True
+B= 41984 ->  167936 B =  164.00 KB   A100(164KB) fit=True
+B= 65536 ->  262144 B =  256.00 KB   A100(164KB) fit=False
+--- max B for k resident blocks/SM, A100 S_sm=164KB ---
+1 block/SM -> B <= 41984
+2 block/SM -> B <= 20992
+4 block/SM -> B <= 10496
+8 block/SM -> B <= 5248
+--- break-even G_max = N/B ---
+B=  256: G_max= 4096 ; at G=1024 -> B*G=  262144 = 4.00x of N
+B= 1024: G_max= 1024 ; at G=1024 -> B*G= 1048576 = 1.00x of N
+B= 4096: G_max=  256 ; at G=1024 -> B*G= 4194304 = 0.25x of N
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 本机实跑，plaintext 块为真实输出）：global atomic 从 <b>1048576</b> 降到 <b>262144</b>（4.00×），代价是新增 1048576 次 smem atomic，<b>总 atomic 指令反而多了 25.0%</b>。容量与临界值全部来自<a href="pmpp-t0-overview.html#hw">表 0-1</a> 的 \(S_{sm}\)：A100 = 164 KB、H100 = 228 KB、RTX 4090 = 100 KB，计数器按 uint32 = 4 B 计。</p>
+
+<div class="trap">「私有化把 atomic 次数从 \(N\) 降到 \(B\times G\)」这句话<b>只说了 global 那一半</b>。完整口径是：<b>global atomic 从 \(N\) 降到 \(B\times G\)，同时新增 \(N\) 次 smem atomic，总指令数从 \(N\) 涨到 \(N + B\times G\)</b>。上例是 +25%。私有化赚的不是「指令更少」，而是「<b>更贵的指令更少、更便宜的指令更多</b>」。把总指令数当成性能指标，会得出「私有化更差」的错误结论。</div>
+
+<p><b>第二笔：shared memory 容量。</b>一份 uint32 私有副本占 \(4B\) 字节。这是硬约束，而且它和 occupancy 耦合：</p>
+
+<table>
+<tr><th>B</th><th>每 block smem</th><th>A100（164 KB）</th><th>H100（228 KB）</th><th>RTX 4090（100 KB）</th><th>备注</th></tr>
+<tr><td>256</td><td>1.00 KB</td><td>放得下</td><td>放得下</td><td>放得下</td><td>字节直方图，私有化的甜区</td></tr>
+<tr><td>1024</td><td>4.00 KB</td><td>放得下</td><td>放得下</td><td>放得下</td><td>仍然宽裕</td></tr>
+<tr><td>4096</td><td>16.00 KB</td><td>放得下</td><td>放得下</td><td>放得下</td><td>但盈亏平衡已开始恶化（见第三笔）</td></tr>
+<tr><td>16384</td><td>64.00 KB</td><td>放得下（仅 2 block/SM）</td><td>放得下</td><td>放得下（仅 1 block/SM）</td><td>occupancy 被 smem 卡死</td></tr>
+<tr><td><b>41984</b></td><td><b>164.00 KB</b></td><td><b>恰好塞满，1 block/SM</b></td><td>放得下</td><td>放不下</td><td>A100 的绝对临界值</td></tr>
+<tr><td>65536</td><td>256.00 KB</td><td><b>放不下</b></td><td><b>放不下</b></td><td><b>放不下</b></td><td>三代全部超限，必须分块或退回 global</td></tr>
+</table>
+
+<p>「放得下」不等于「划算」。要维持 \(k\) 个 block 同时驻留一个 SM，每 block 只能分到 \(S_{sm}/k\)，于是临界 bin 数是</p>
+
+<div class="formula">
+\[ B_{\max}(k) \;=\; \left\lfloor \frac{S_{sm}}{k \cdot \text{sizeof(counter)}} \right\rfloor \]
+</div>
+
+<table>
+<tr><th>目标驻留 block/SM</th><th>A100（164 KB）</th><th>H100（228 KB）</th><th>RTX 4090（100 KB）</th></tr>
+<tr><td>1</td><td>41984</td><td>58368</td><td>25600</td></tr>
+<tr><td>2</td><td>20992</td><td>29184</td><td>12800</td></tr>
+<tr><td>4</td><td><b>10496</b></td><td>14592</td><td>6400</td></tr>
+<tr><td>8</td><td>5248</td><td>7296</td><td>3200</td></tr>
+</table>
+
+<p>三代硬件的 \(S_{sm}\) 全部取自<a href="pmpp-t0-overview.html#hw">表 0-1</a>，此处不重复声明。结论：<b>在 A100 上想保住 4 block/SM，uint32 私有副本的 bin 数不能超过 10496</b>；\(B=65536\)（16-bit 值的完整直方图）连 1 block/SM 都放不下，必须走 §4.5 的分块。</p>
+
+<p><b>第三笔：盈亏平衡。</b>私有化减少 global atomic 的条件是 \(B\times G < N\)，即</p>
+
+<div class="formula">
+\[ G \;<\; G_{\max} = \frac{N}{B} \qquad\text{等价地}\qquad B \;<\; \frac{N}{G} \]
+</div>
+
+<table>
+<tr><th>B</th><th>\(G_{\max}=N/B\)（\(N=2^{20}\)）</th><th>取 G=1024 时的 B×G</th><th>相对朴素方案</th><th>判定</th></tr>
+<tr><td>256</td><td>4096</td><td>262144</td><td>global atomic 少 4.00×</td><td><b>划算</b></td></tr>
+<tr><td>1024</td><td>1024</td><td>1048576</td><td>1.00×，正好打平</td><td>白忙（还多了 N 次 smem atomic）</td></tr>
+<tr><td>4096</td><td>256</td><td>4194304</td><td>global atomic <b>多 4 倍</b></td><td><b>反向优化</b></td></tr>
+</table>
+
+<div class="keypoint"><b>私有化的适用判据（三个条件同时成立）：</b>① \(B\times G \ll N\)（每个 bin 平均被很多输入命中，私有副本才「攒得够本」）；② \(4B \le S_{sm}/k\)（放得下且保住目标 occupancy）；③ 分布不过分倾斜（否则 block 内冲突依旧，见 §6）。<b>\(B=256\) 的字节直方图三条全中，这就是它成为教科书例子的原因。</b></div>
+
+<h3>4.4 私有化消不掉的冲突</h3>
+
+<p>写回阶段那 \(B\times G\) 次 global atomic，虽然 warp 内互不冲突，但<b>跨 block 全打在同一个 256 地址的数组上</b>。\(G=1024\) 时，每个 global bin 平均要接受 1024 次来自不同 block 的更新。这部分冲突在 L2 上排队，私有化对它无能为力。</p>
+
+<div class="infer">因此「global atomic 少 4 倍」<b>不等于</b>「global atomic 阶段快 4 倍」。写回阶段的冲突度取决于同时在写回的 block 数与 L2 原子单元的并行能力，而不是 \(B\times G\) 这个总数。一个常见的工程缓解是<b>让写回错开</b>：不同 block 从不同 bin 偏移开始写回（<code>j = (threadIdx.x + blockIdx.x * stride) % B</code>），把同一时刻的地址分散开。这是本系列的经验性建议，效果依架构与调度，必须实测。</div>
+
+<h3>4.5 B 太大时的两条退路</h3>
+
+<table>
+<tr><th>方案</th><th>做法</th><th>代价</th><th>适用</th></tr>
+<tr><td><b>bin 分块（multi-pass）</b></td><td>把 \(B\) 切成若干段，每段一份 smem 私有副本，扫多遍输入；第 \(p\) 遍只统计落在第 \(p\) 段的值</td><td>输入读放大 = 段数；每段内仍要判「是否属于本段」</td><td>\(B=65536\) 这类大 bin 数，且输入能常驻 L2</td></tr>
+<tr><td><b>退回 global atomic</b></td><td>直接用 §2.2 的朴素 kernel</td><td>每次累加往返 L2</td><td>\(B\) 大到冲突本来就低（表：\(B\ge1024\) 时 E[max]≤1.39），私有化收益本来就小</td></tr>
+<tr><td><b>输出分区</b></td><td>每 block 负责一段 bin，扫全部输入，普通存储写回（§6）</td><td>读放大 \(G\) 倍，但<b>完全不需要 atomic</b></td><td>倾斜分布、或 atomic 单元已成为瓶颈</td></tr>
+</table>
+
+<p>还有一条容易忽略的容量账：<b>计数器宽度</b>。uint32 上限是 \(2^{32}-1 = 4294967295\)。若 \(N\) 可能超过它（例如统计全语料的字节频次），必须换 <code>unsigned long long</code>，容量立刻翻倍——\(B=41984\) 的临界值随之减半到 20992。<b>换宽度之前先算容量，别等溢出。</b></p>
+
+<h2 id="levels">5. 多级私有化：warp → block → grid</h2>
+
+<p>私有化不是只有 block 一级。副本可以放在三种介质上，形成一条层级：<b>寄存器（warp 级）→ shared memory（block 级）→ global（grid 级）</b>。越靠上，副本越多、容量越紧、能消解的冲突范围越小，但每次 atomic 越便宜。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三级私有化的层级结构与 atomic 次数账">
+  <defs>
+    <marker id="c09f3a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L6,3 L0,6 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三级私有化：把 atomic 逐层往片上搬</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">示例账：N = 2²⁰ 个输入，B = 256 个 bin，G = 1024 个 block，W = 32</text>
+
+  <rect x="40" y="64" width="820" height="76" fill="#eef3fc" stroke="#2456c4" stroke-width="1.3" rx="8"/>
+  <text x="60" y="88" font-size="13" font-weight="bold" fill="#163a86">① warp 级聚合（寄存器 + shuffle / match）</text>
+  <text x="60" y="110" font-size="12" fill="#2a3040">同 bin 的 lane 先合并成一次 atomicAdd(&amp;hist[bin], k)</text>
+  <text x="60" y="130" font-size="11" fill="#5a6272">副本数 = 每 warp 几个寄存器；容量几乎免费；只削 warp 内冲突</text>
+  <text x="840" y="110" font-size="12" fill="#2456c4" text-anchor="end">均匀 B=256：30.14/32 → 省 1.06×</text>
+  <text x="840" y="130" font-size="12" fill="#b3261e" text-anchor="end">倾斜 90%：4.19/32 → 省 7.65×</text>
+  <line x1="450" y1="140" x2="450" y2="148" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c09f3a)"/>
+
+  <rect x="40" y="152" width="820" height="76" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.3" rx="8"/>
+  <text x="60" y="176" font-size="13" font-weight="bold" fill="#1f7a49">② block 级私有化（shared memory）</text>
+  <text x="60" y="198" font-size="12" fill="#2a3040">每 block 一份 smem 直方图，block 内 atomicAdd 走片上</text>
+  <text x="60" y="218" font-size="11" fill="#5a6272">副本数 = G = 1024；每份 B×4 = 1 KB；受 S_sm = 164 KB 限制</text>
+  <text x="840" y="198" font-size="12" fill="#1f7a49" text-anchor="end">smem atomic：N = 1048576 次</text>
+  <text x="840" y="218" font-size="12" fill="#1f7a49" text-anchor="end">global atomic：B×G = 262144 次</text>
+  <line x1="450" y1="228" x2="450" y2="236" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c09f3a)"/>
+
+  <rect x="40" y="240" width="820" height="76" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3" rx="8"/>
+  <text x="60" y="264" font-size="13" font-weight="bold" fill="#9a5b12">③ grid 级归约（global / L2）</text>
+  <text x="60" y="286" font-size="12" fill="#2a3040">把 G 份私有副本加到唯一的全局直方图</text>
+  <text x="60" y="306" font-size="11" fill="#5a6272">这一步仍是 global atomic，但次数已从 N 降到 B×G</text>
+  <text x="840" y="286" font-size="12" fill="#9a5b12" text-anchor="end">朴素方案：N = 1048576 次</text>
+  <text x="840" y="306" font-size="12" fill="#9a5b12" text-anchor="end">减少 4.00×（代价：总指令 +25%）</text>
+
+  <text x="450" y="344" font-size="12" fill="#5a6272" text-anchor="middle">层级越靠上，副本越多、容量越紧、能消解的冲突范围越小</text>
+  <text x="450" y="364" font-size="11" fill="#5a6272" text-anchor="middle">三级可以叠加：warp 聚合 → smem 私有副本 → 一次 global 归约</text>
+</svg>
+</div>
+<p class="cap"><b>图 9-3</b>｜三级私有化的层级与 atomic 次数账。左侧是机制，右侧是 \(N=2^{20}, B=256, G=1024\) 的具体次数（§4.3 已用 python3 复核）。warp 级的两个「省 X×」来自 §5.2 的 E[distinct] 表：均匀分布下聚合几乎不省，倾斜分布下省 7.65×。口径限制：图中箭头表示数据流向，不表示时间先后；三级叠加时次数账要逐级重算，不能简单相加。</p>
+
+<h3>5.1 warp 级聚合：先合并，再发射</h3>
+
+<p>block 级私有化把冲突范围缩到 block，warp 级聚合更进一步：<b>同一条 warp 里命中同一个 bin 的 lane，先在寄存器里把计数加起来，只由一条 lane 发一次 atomic</b>。原本 \(k\) 次串行更新变成 1 次携带 \(k\) 的更新。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc、无 NVIDIA GPU，未编译未运行。
+// warp 级聚合：__match_any_sync 找出同 bin 的 lane，leader 一次性 atomicAdd(&hist[b], k)。
+// 注意：所有 lane 必须活到 ballot/match 之后才能 return，否则同步语义未定义。
+__global__ void hist_warp_agg(const unsigned int* __restrict__ data,
+                              unsigned int* __restrict__ hist, int n, int B) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  unsigned int b = (i < n) ? data[i] : 0u;
+  bool active = (i < n) && (b < (unsigned int)B);
+
+  unsigned mask  = __ballot_sync(0xffffffffu, active);  // 本 warp 中参与的 lane
+  if (!active) return;                                  //  inactive lane 到此为止
+  unsigned peers = __match_any_sync(mask, b);           // 与 b 同值的 lane 掩码
+  int k        = __popc(peers);                         // 该 bin 在本 warp 内的命中数
+  int leader   = __ffs(peers) - 1;                      // 最低位 lane 当代表
+  if ((threadIdx.x & 31) == leader) {
+    atomicAdd(&hist[b], (unsigned int)k);               // 一次携带 k 个计数
+  }
+}
+</code></pre>
+
+<div class="infer"><code>__match_any_sync</code> 属于 Warp Match Functions，<b>需要 sm_70（Volta）及以上</b>；更老的架构上只能用 <code>__ballot_sync</code> 逐 bin 循环模拟（对每个候选 bin 投一次票），代价是 \(O(B)\) 次 vote，bin 数多时反而更慢。具体 intrinsic 的可用性与语义请以 CUDA C++ Programming Guide 的 Warp Vote / Warp Match Functions 两节为准，并按目标架构条件编译。本系列无法在本机验证任何 intrinsic 行为（无 CUDA 工具链），上面这段代码的正确性只经过<b>数值行为的 python 镜像</b>校验（§8 demo 的 warp 模式），未经编译。</div>
+
+<h3>5.2 聚合能省多少：E[distinct bins per warp]</h3>
+
+<p>聚合后一条 warp 发出的 atomic 次数 = 它命中的<b>不同</b> bin 数。均匀分布下这个量有干净的解析式：</p>
+
+<div class="formula">
+\[ \mathbb{E}[\text{distinct}] \;=\; B\left(1 - \left(1 - \tfrac{1}{B}\right)^{W}\right) \]
+</div>
+
+<pre><code class="language-python">for B in (4, 16, 64, 256, 1024):
+    d = B*(1-(1-1.0/B)**32)
+    print("B=%5d  E[distinct]=%7.4f  atomics saved vs 32 = %.2fx" % (B, d, 32/d))
+</code></pre>
+
+<pre><code class="language-plaintext">B=    4  E[distinct]= 3.9996  atomics saved vs 32 = 8.00x
+B=   16  E[distinct]=13.9714  atomics saved vs 32 = 2.29x
+B=   64  E[distinct]=25.3350  atomics saved vs 32 = 1.26x
+B=  256  E[distinct]=30.1361  atomics saved vs 32 = 1.06x
+B= 1024  E[distinct]=31.5203  atomics saved vs 32 = 1.02x
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 本机实跑）：聚合的收益与冲突度<b>同向</b>——\(B=4\) 省 8.00×，\(B=256\) 只省 1.06×。所以 warp 聚合和私有化不是互斥的两条路，而是<b>互补</b>：私有化对付「bin 少、冲突高」，聚合在同样场景下再削一层；bin 多时两者都收益有限，但那时朴素方案本来就不慢。</p>
+
+<h3>5.3 三级对照表</h3>
+
+<table>
+<tr><th>层级</th><th>副本介质</th><th>副本数</th><th>容量约束</th><th>能消解的冲突范围</th><th>剩余 atomic 次数</th><th>适用</th></tr>
+<tr><td>warp 聚合</td><td>寄存器 + vote/match</td><td>每 warp 几个</td><td>几乎无（寄存器压力略增）</td><td>仅 warp 内（32 lane）</td><td>N → N·E[distinct]/W</td><td>冲突高、\(B\) 小、倾斜分布</td></tr>
+<tr><td>block 私有化</td><td>shared memory</td><td>\(G\)（block 数）</td><td>\(4B \le S_{sm}/k\)，硬约束</td><td>block 内（≤1024 线程）</td><td>global：N → B×G</td><td>\(B \le\) 几千、\(N \gg B\times G\)</td></tr>
+<tr><td>grid 归约</td><td>global / L2</td><td>1（唯一副本）</td><td>显存容量，几乎无约束</td><td>—（这是最终汇聚点）</td><td>B×G 次 global atomic</td><td>所有方案的最后一步</td></tr>
+<tr><td>输出分区</td><td>无副本</td><td>0</td><td>无</td><td><b>全部</b>（写端根本不共享）</td><td>0 次 atomic，B 次普通存储</td><td>倾斜分布、atomic 单元瓶颈</td></tr>
+</table>
+
+<h2 id="dist">6. 分布与分区：倾斜时私有化救不了你</h2>
+
+<h3>6.1 均匀 vs 倾斜：同一套公式，两个世界</h3>
+
+<p>§3 的全部结论都建立在「均匀分布」上。真实数据经常不是这样：字节直方图里文本的 ASCII 空格与字母占比极高；MoE 路由里热门专家吃掉大部分 token；量化校准里激活值挤在 0 附近。把 90% 的概率质量压到一个 bin 上重跑蒙特卡洛：</p>
+
+<pre><code class="language-python">import numpy as np
+W, T, SEED, B = 32, 200000, 20261204, 256
+rng = np.random.default_rng(SEED)
+u = rng.random((T, W))
+x = np.where(u < 0.9, 0, rng.integers(1, B, size=(T, W)))   # 90% 落 bin 0
+oh = np.zeros((T, B), dtype=np.int32)
+np.add.at(oh, (np.arange(T)[:, None], x), 1)
+print("skew 90%% -> bin0, B=%d, W=%d, trials=%d" % (B, W, T))
+print("E[max k]          = %.4f" % oh.max(axis=1).mean())
+print("E[distinct bins]  = %.4f  (= atomics per warp after aggregation)" % (oh > 0).sum(axis=1).mean())
+print("aggregation saves = %.2fx" % (W/(oh > 0).sum(axis=1).mean()))
+print("P(max k >= 28)    = %.4f" % (oh.max(axis=1) >= 28).mean())
+</code></pre>
+
+<pre><code class="language-plaintext">skew 90% -> bin0, B=256, W=32, trials=200000
+E[max k]          = 28.7951
+E[distinct bins]  = 4.1856  (= atomics per warp after aggregation)
+aggregation saves = 7.65x
+P(max k >= 28)    = 0.7864
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 本机实跑，<code>seed=20261204</code>、200000 次试验）：\(B=256\) 在均匀分布下 E[max k] 只有 1.9374，倾斜后飙到 <b>28.7951</b>——32 条 lane 里近 29 条挤在同一个 bin，<b>几乎完全串行</b>。而聚合后每 warp 只需 4.1856 次 atomic，省 <b>7.65×</b>。</p>
+
+<table>
+<tr><th>分布</th><th>B</th><th>E[max k]（W=32）</th><th>聚合后 atomic/warp</th><th>私有化有用吗</th><th>聚合有用吗</th></tr>
+<tr><td>均匀</td><td>256</td><td>1.9374</td><td>30.1361</td><td>有用（global 次数少 4×）</td><td>几乎没用（1.06×）</td></tr>
+<tr><td>均匀</td><td>4</td><td>10.9937</td><td>3.9996</td><td>非常有用</td><td>非常有用（8.00×）</td></tr>
+<tr><td>90% 落一个 bin</td><td>256</td><td><b>28.7951</b></td><td><b>4.1856</b></td><td><b>有限</b>：block 内照样串行</td><td><b>非常有用（7.65×）</b></td></tr>
+</table>
+
+<div class="keypoint"><b>倾斜分布下的正确处方：</b>私有化把 atomic 搬到片上，但<b>没有减少串行步</b>——smem 上同一个地址的 29 次更新照样排队，只是每步便宜些。真正砍掉串行步的是 <b>warp 聚合</b>（29 次 → 1 次携带 29）与<b>输出分区</b>（写端根本不共享）。<b>先测分布，再选方案</b>，别一上来就套私有化。</div>
+
+<h3>6.2 输出分区：用读放大换零冲突</h3>
+
+<p>输出分区（图 9-1 右）让每个 block 独占一段 bin，扫全部输入，只累加属于自己的值。写回是<b>普通存储</b>，连 atomic 都不需要。代价是输入被读 \(G\) 遍。取 \(N=2^{20}\) 个 uint32 输入（4.19 MB）、\(B=256\)，带宽用<a href="pmpp-t0-overview.html#hw">表 0-2</a> 的 A100 SXM4 2039 GB/s：</p>
+
+<pre><code class="language-python">N, BW = 2**20, 2039e9   # A100 SXM4 HBM2e，取自表 0-2
+print("input = %d uint32 = %.2f MB ; A100 bandwidth = %.0f GB/s" % (N, N*4/1e6, BW/1e9))
+print("   G   bins/block   inputs read      bytes(MB)   DRAM-time(us)")
+for G in (1, 8, 32, 64):
+    by = G*N*4
+    print("%4d %11d %13d %11.2f %14.2f" % (G, 256//G, G*N, by/1e6, by/BW*1e6))
+</code></pre>
+
+<pre><code class="language-plaintext">input = 1048576 uint32 = 4.19 MB ; A100 bandwidth = 2039 GB/s
+   G   bins/block   inputs read      bytes(MB)   DRAM-time(us)
+   1         256       1048576        4.19           2.06
+   8          32       8388608       33.55          16.46
+  32           8      33554432      134.22          65.83
+  64           4      67108864      268.44         131.65
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 本机实跑）：读放大是<b>线性</b>的——\(G=8\) 时 33.55 MB / 16.46 µs，\(G=64\) 时 268.44 MB / 131.65 µs。这是<b>纯 DRAM 口径的下界估算</b>（假设每次都从显存读），不是实测时间，也未计入 atomic 方案自身的耗时。</p>
+
+<div class="infer">上表的 DRAM 账很可能<b>高估</b>了输出分区的真实代价：输入只有 4.19 MB，远小于表 0-1 里 A100 的 40 MB L2，所以第 2 遍以后的扫描大概率<b>全部命中 L2</b>，实际带宽是 L2 带宽而不是 HBM 带宽。换句话说，「读放大 \(G\) 倍」在字节数上成立，在<b>时间</b>上未必成立。这也是为什么输出分区在真实工程里常常比纸面账更好用。要确认，必须测 L2 命中率（§9 ①）。本系列不给出任何未经测量的时间数字。</div>
+
+<h3>6.3 两种分区方式的对照与选择</h3>
+
+<table>
+<tr><th>维度</th><th>输入分区（§2–§5）</th><th>输出分区（§6.2）</th></tr>
+<tr><td>谁负责什么</td><td>block \(i\) 负责输入第 \(i\) 段，写全部 bin</td><td>block \(b\) 负责 bin 第 \(b\) 段，读全部输入</td></tr>
+<tr><td>写端冲突</td><td>有，需 atomic / 私有化 / 聚合</td><td><b>无</b>，普通存储即可</td></tr>
+<tr><td>读端冗余</td><td>无（每输入读一次）</td><td>\(G\) 倍读放大</td></tr>
+<tr><td>负载是否均衡</td><td>均衡（每段输入一样长）</td><td><b>不均衡</b>：倾斜时热门 bin 段那个 block 累加次数远多于其他</td></tr>
+<tr><td>容量约束</td><td>私有副本受 \(S_{sm}\) 限制</td><td>无 smem 约束（每 block 只存自己那段）</td></tr>
+<tr><td>结果确定性</td><td>整数 atomic，逐位确定</td><td>普通存储，逐位确定</td></tr>
+<tr><td>适用条件</td><td>\(N\) 大、\(B\) 中小、分布不太倾斜、输入远大于 L2</td><td>\(B\) 小或倾斜严重、输入能常驻 L2、atomic 单元已成瓶颈</td></tr>
+<tr><td>同源技术</td><td>第 10 章归约的 block 级部分和</td><td><b>第 13 章 radix sort 的 bin 划分</b>、第 14 章按桶 compaction</td></tr>
+</table>
+
+<p>最后一行值得展开：radix sort 的每一 pass 都要先统计「每个 digit 值有多少个元素」——<b>那就是一次直方图</b>，而且 \(B = 2^{\text{radix bits}}\) 通常是 16 或 256，正好落在私有化甜区。第 13 章会把本章的 kernel 直接搬过去用。同样，第 14 章 stream compaction 若按类别分桶，桶计数也是直方图；第 17 章 BFS 统计下一层前沿的节点数，本质是「按 frontier id 计数的直方图」。<b>这就是把直方图放在模式章而不是应用章的原因：它是构件，不是终点。</b></p>
+
+<h2 id="uses">7. 直方图是别人的构件：13 / 14 / 17 章与 MoE</h2>
+
+<table>
+<tr><th>场景</th><th>bin 是什么</th><th>典型 B</th><th>典型 N</th><th>推荐方案</th><th>接续阅读</th></tr>
+<tr><td>radix sort 的 count 阶段</td><td>digit 值（\(2^r\)）</td><td>16 / 256</td><td>待排序元素数</td><td>block 私有化 + warp 聚合</td><td><a href="pmpp-c13-sorting.html">第 13 章</a></td></tr>
+<tr><td>stream compaction 的桶计数</td><td>类别 / predicate 结果</td><td>2 – 256</td><td>元素数</td><td>\(B=2\) 时直接 warp 聚合</td><td><a href="pmpp-c14-filtering.html">第 14 章</a></td></tr>
+<tr><td>BFS 前沿计数</td><td>frontier / 层级 id</td><td>几十 – 几千</td><td>边数</td><td>倾斜严重 → 输出分区</td><td><a href="pmpp-c17-graph-traversal.html">第 17 章</a></td></tr>
+<tr><td><b>MoE 专家路由 token 计数</b></td><td><b>专家 id</b></td><td><b>8 – 256</b></td><td>token 数 × top-k</td><td><b>block 私有化（甜区）</b></td><td><a href="pmpp-c14-filtering.html">第 14 章</a> · <a href="../misc/multi-gpu-attention-moe.html">多卡 MoE 指南</a></td></tr>
+<tr><td>量化校准的激活直方图</td><td>激活值分桶</td><td>128 – 2048</td><td>校准集元素数</td><td>私有化；bin 多时退回 global</td><td><a href="../quantization/quant-t1-basics.html">量化第 1 讲 §5</a></td></tr>
+<tr><td>图像 / 音频特征统计</td><td>像素强度、频点</td><td>256 / 65536</td><td>像素数</td><td>\(B=256\) 私有化；\(B=65536\) 分块</td><td>本章 §4.5</td></tr>
+</table>
+
+<h3>7.1 MoE 路由：一次教科书式的直方图</h3>
+
+<p>MoE 的 top-k 路由要为每个专家统计「这一批有多少 token 选了我」，才能算出 capacity、决定丢弃与填充。<b>这就是一次 bin 数 = 专家数的直方图</b>，输入是路由结果（token × k 个专家 id）。取一个具体配置：4096 个 token、64 个专家、top-k=2：</p>
+
+<ul>
+  <li>atomic 次数 = \(N \times k = 4096\times2 = 8192\)。</li>
+  <li>\(B = 64\) → 一份 uint32 私有副本只要 <b>256 B = 0.25 KB</b>，smem 约束形同不存在。</li>
+  <li>取 \(G=32\) 个 block → \(B\times G = 2048\)，global atomic 少 <b>4.00×</b>，且 \(G_{\max}=N/B=8192/64=128\)，32 远小于 128，安全。</li>
+  <li>但路由分布<b>天然倾斜</b>（热门专家吃更多 token），所以 §6.1 的处方适用：<b>再叠一层 warp 聚合</b>，把同一 warp 里选同一专家的 lane 合并。</li>
+</ul>
+
+<p>专家数通常 8–256，<b>正好整段落在私有化最划算的区间</b>：冲突够高（表：\(B=8\) 时 E[max]=7.05）、副本够小（≤1 KB）、\(N\) 够大。这是本章技术在 LLM 推理里最直接的落点，后续的 capacity 计算与 token 重排属于第 14 章的 compaction。</p>
+
+<h3>7.2 量化校准：先打直方图，再找截断点</h3>
+
+<p>PTQ 的熵 / KL 校准需要知道激活值的分布形状，做法是先把校准集的激活值打成直方图，再在 bin 上搜索「压成 \(2^b\) 桶后 KL 散度最小」的切法——<a href="../quantization/quant-t1-basics.html">量化第 1 讲 §5</a> 的表里正是这么描述的（TensorRT 经典方案）。那一步的 GPU 实现就是本章的 kernel，\(B\) 通常取 128–2048。激活分布<b>极度倾斜</b>（大量值挤在 0 附近，少数离群通道拉出长尾，见<a href="../quantization/quant-t3-activation.html">量化第 3 讲</a>），所以 §6 的倾斜处方在这里同样适用。</p>
+
+<h2 id="demo">8. 交互 demo：16 个值的直方图步进器</h2>
+
+<p>下面这个步进器把 §2–§5 的三种方案放在同一组数据上对比。用<b>下一步</b>逐条揭示输入，观察它命中哪个 bin、该 bin 上排了多少更新、以及这些更新如何被压成串行步。切换<b>模式</b>可以看到 global atomic、block 私有化、warp 聚合三条路线的账目差异。</p>
+
+<div class="box"><span class="bt">口径声明</span>① 演示 warp 宽度取 <b>4 / 8 / 16</b>，默认 8，这是<b>教学缩放</b>——真实 warp 恒为 32（表 0-1）。② 输入值域 \([0,16)\)，映射 \(\mathrm{bin}(v)=\lfloor vB/16\rfloor\)，与 §2.4 手算例题完全一致。③ 演示只有<b>一个 block</b>，所以私有化的写回次数是 \(B\times1\)；真实收益要看 \(N \gg B\times G\)（§4.3）。④ 所有「串行步」都是 §3 的教学模型，<b>不是时间，更不是实测</b>。⑤ 数据集 S 的倾斜比例是 <b>14/16 = 87.5%</b>（不是精确的 90%），预置按钮名里的「~90%」是约数。</div>
+
+<table>
+<tr><th>数据集</th><th>16 个值</th><th>B=4 时的 hist</th><th>特征</th></tr>
+<tr><td><b>U</b>（均匀）</td><td><code>0, 5, 10, 15, 3, 8, 13, 2, 7, 12, 1, 6, 11, 4, 9, 14</code></td><td>[4, 4, 4, 4]</td><td>16 个互不相同的值，任意 B 下都完全均匀</td></tr>
+<tr><td><b>S</b>（倾斜）</td><td><code>1, 0, 2, 3, 1, 0, 2, 1, 3, 0, 1, 2, 0, 3, 9, 14</code></td><td>[14, 0, 1, 1]</td><td>14/16 = 87.5% 落 bin 0，两个离群值</td></tr>
+</table>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c09p-pre1" data-p="pre1">均匀 B=16</button>
+    <button type="button" id="c09p-pre2" data-p="pre2">倾斜 ~90% 同 bin</button>
+    <button type="button" id="c09p-pre3" data-p="pre3">B=4 高冲突（W=16）</button>
+    <button type="button" id="c09p-pre4" data-p="pre4">私有化 + 归约</button>
+    <button type="button" id="c09p-pre5" data-p="pre5">warp 聚合救倾斜</button>
+  </div>
+  <div class="ctl">
+    <label>bin 数 B
+      <select id="c09s-bins">
+        <option value="4">4</option>
+        <option value="8">8</option>
+        <option value="16" selected>16</option>
+      </select><span class="val" id="c09v-bins">16 bin</span>
+    </label>
+    <label>模式
+      <select id="c09s-mode">
+        <option value="global" selected>global atomic</option>
+        <option value="priv">block 私有化</option>
+        <option value="warp">warp 聚合</option>
+      </select>
+    </label>
+    <label>数据集
+      <select id="c09s-dist">
+        <option value="U" selected>U 均匀</option>
+        <option value="S">S 倾斜</option>
+      </select>
+    </label>
+    <label>warp 宽度 W <input id="c09s-warp" type="range" min="0" max="2" step="1" value="1"><span class="val" id="c09v-warp">8</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c09p-prev">← 上一步</button>
+    <button type="button" id="c09p-next" class="pri">下一步 →</button>
+    <button type="button" id="c09p-play">播放</button>
+    <button type="button" id="c09p-reset">重置</button>
+    <span class="hint" id="c09dm-hint">支持键盘 ← / →；共 17 帧</span>
+  </div>
+  <div class="out-grid" id="c09dm-out"></div>
+  <p class="dnote" id="c09dm-note">初始状态：直方图全 0。</p>
+</div>
+
+<div class="fig">
+<svg id="c09dm-svg" viewBox="0 0 900 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="16 个输入值的直方图构建步进图，含输入序列、bin 计数、串行时间线与发射序列">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">直方图构建步进器：输入 → bin → 串行步</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">教学缩放：warp 宽度 4/8/16（真实为 32）；单 block；串行步是模型不是时间</text>
+
+  <text id="c09dm-lbl1" x="40" y="68" font-size="12" font-weight="bold" fill="#163a86">① 输入 data[16]（高亮 = 本帧处理的值）</text>
+  <rect id="c09dm-in0" x="50" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv0" x="73" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">0</text><text id="c09dm-inb0" x="73" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b0</text>
+  <rect id="c09dm-in1" x="100" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv1" x="123" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">5</text><text id="c09dm-inb1" x="123" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b5</text>
+  <rect id="c09dm-in2" x="150" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv2" x="173" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">10</text><text id="c09dm-inb2" x="173" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b10</text>
+  <rect id="c09dm-in3" x="200" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv3" x="223" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">15</text><text id="c09dm-inb3" x="223" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b15</text>
+  <rect id="c09dm-in4" x="250" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv4" x="273" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">3</text><text id="c09dm-inb4" x="273" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b3</text>
+  <rect id="c09dm-in5" x="300" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv5" x="323" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">8</text><text id="c09dm-inb5" x="323" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b8</text>
+  <rect id="c09dm-in6" x="350" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv6" x="373" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">13</text><text id="c09dm-inb6" x="373" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b13</text>
+  <rect id="c09dm-in7" x="400" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv7" x="423" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">2</text><text id="c09dm-inb7" x="423" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b2</text>
+  <rect id="c09dm-in8" x="450" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv8" x="473" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">7</text><text id="c09dm-inb8" x="473" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b7</text>
+  <rect id="c09dm-in9" x="500" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv9" x="523" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">12</text><text id="c09dm-inb9" x="523" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b12</text>
+  <rect id="c09dm-in10" x="550" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv10" x="573" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">1</text><text id="c09dm-inb10" x="573" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b1</text>
+  <rect id="c09dm-in11" x="600" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv11" x="623" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">6</text><text id="c09dm-inb11" x="623" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b6</text>
+  <rect id="c09dm-in12" x="650" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv12" x="673" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">11</text><text id="c09dm-inb12" x="673" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b11</text>
+  <rect id="c09dm-in13" x="700" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv13" x="723" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">4</text><text id="c09dm-inb13" x="723" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b4</text>
+  <rect id="c09dm-in14" x="750" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv14" x="773" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">9</text><text id="c09dm-inb14" x="773" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b9</text>
+  <rect id="c09dm-in15" x="800" y="78" width="46" height="42" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-inv15" x="823" y="96" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">14</text><text id="c09dm-inb15" x="823" y="113" font-size="11" fill="#5a6272" text-anchor="middle">b14</text>
+  <rect id="c09dm-grp0" x="48" y="76" width="400" height="46" fill="none" stroke="#2456c4" stroke-width="1.3" stroke-dasharray="4 3" rx="5"/>
+  <rect id="c09dm-grp1" x="448" y="76" width="400" height="46" fill="none" stroke="#2456c4" stroke-width="1.3" stroke-dasharray="4 3" rx="5"/>
+  <rect id="c09dm-grp2" x="48" y="76" width="200" height="46" fill="none" stroke="#2456c4" stroke-width="1.3" stroke-dasharray="4 3" rx="5" visibility="hidden"/>
+  <rect id="c09dm-grp3" x="248" y="76" width="200" height="46" fill="none" stroke="#2456c4" stroke-width="1.3" stroke-dasharray="4 3" rx="5" visibility="hidden"/>
+  <text id="c09dm-grpt0" x="248" y="136" font-size="11" fill="#5a6272" text-anchor="middle">组 0 · lane 0–7</text>
+  <text id="c09dm-grpt1" x="648" y="136" font-size="11" fill="#5a6272" text-anchor="middle">组 1 · lane 8–15</text>
+  <text id="c09dm-grpt2" x="148" y="136" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">组 2 · lane 8–11</text>
+  <text id="c09dm-grpt3" x="348" y="136" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">组 3 · lane 12–15</text>
+
+  <text id="c09dm-lbl2" x="40" y="166" font-size="12" font-weight="bold" fill="#163a86">② global 直方图（数字 = 已累计计数）</text>
+  <text id="c09dm-q0" x="73" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin0" x="50" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint0" x="73" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b0</text><text id="c09dm-cnt0" x="73" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar0" x="58" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q1" x="123" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin1" x="100" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint1" x="123" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b1</text><text id="c09dm-cnt1" x="123" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar1" x="108" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q2" x="173" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin2" x="150" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint2" x="173" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b2</text><text id="c09dm-cnt2" x="173" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar2" x="158" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q3" x="223" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin3" x="200" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint3" x="223" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b3</text><text id="c09dm-cnt3" x="223" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar3" x="208" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q4" x="273" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin4" x="250" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint4" x="273" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b4</text><text id="c09dm-cnt4" x="273" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar4" x="258" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q5" x="323" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin5" x="300" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint5" x="323" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b5</text><text id="c09dm-cnt5" x="323" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar5" x="308" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q6" x="373" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin6" x="350" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint6" x="373" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b6</text><text id="c09dm-cnt6" x="373" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar6" x="358" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q7" x="423" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin7" x="400" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint7" x="423" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b7</text><text id="c09dm-cnt7" x="423" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar7" x="408" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q8" x="473" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin8" x="450" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint8" x="473" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b8</text><text id="c09dm-cnt8" x="473" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar8" x="458" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q9" x="523" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin9" x="500" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint9" x="523" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b9</text><text id="c09dm-cnt9" x="523" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar9" x="508" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q10" x="573" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin10" x="550" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint10" x="573" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b10</text><text id="c09dm-cnt10" x="573" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar10" x="558" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q11" x="623" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin11" x="600" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint11" x="623" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b11</text><text id="c09dm-cnt11" x="623" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar11" x="608" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q12" x="673" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin12" x="650" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint12" x="673" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b12</text><text id="c09dm-cnt12" x="673" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar12" x="658" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q13" x="723" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin13" x="700" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint13" x="723" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b13</text><text id="c09dm-cnt13" x="723" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar13" x="708" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q14" x="773" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin14" x="750" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint14" x="773" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b14</text><text id="c09dm-cnt14" x="773" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar14" x="758" y="284" width="30" height="0" fill="#2456c4"/>
+  <text id="c09dm-q15" x="823" y="186" font-size="11" fill="#5a6272" text-anchor="middle">排队 0</text><rect id="c09dm-bin15" x="800" y="194" width="46" height="96" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/><text id="c09dm-bint15" x="823" y="212" font-size="12" fill="#1a1f2e" text-anchor="middle">b15</text><text id="c09dm-cnt15" x="823" y="246" font-size="20" font-weight="bold" fill="#163a86" text-anchor="middle">0</text><rect id="c09dm-bar15" x="808" y="284" width="30" height="0" fill="#2456c4"/>
+
+  <text id="c09dm-lbl3" x="40" y="314" font-size="12" font-weight="bold" fill="#163a86">③ 当前 warp 组的 atomic 服务时间线（同 bin 排队）</text>
+  <text id="c09dm-tst0" x="73" y="330" font-size="11" fill="#5a6272" text-anchor="middle">步 1</text><rect id="c09dm-ts0" x="50" y="336" width="46" height="36" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/><text id="c09dm-tsv0" x="73" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">4</text>
+  <text id="c09dm-tst1" x="123" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 2</text><rect id="c09dm-ts1" x="100" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv1" x="123" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">3</text>
+  <text id="c09dm-tst2" x="173" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 3</text><rect id="c09dm-ts2" x="150" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv2" x="173" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst3" x="223" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 4</text><rect id="c09dm-ts3" x="200" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv3" x="223" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst4" x="273" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 5</text><rect id="c09dm-ts4" x="250" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv4" x="273" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst5" x="323" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 6</text><rect id="c09dm-ts5" x="300" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv5" x="323" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst6" x="373" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 7</text><rect id="c09dm-ts6" x="350" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv6" x="373" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst7" x="423" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 8</text><rect id="c09dm-ts7" x="400" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv7" x="423" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst8" x="473" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 9</text><rect id="c09dm-ts8" x="450" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv8" x="473" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst9" x="523" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 10</text><rect id="c09dm-ts9" x="500" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv9" x="523" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst10" x="573" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 11</text><rect id="c09dm-ts10" x="550" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv10" x="573" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst11" x="623" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 12</text><rect id="c09dm-ts11" x="600" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv11" x="623" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst12" x="673" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 13</text><rect id="c09dm-ts12" x="650" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv12" x="673" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst13" x="723" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 14</text><rect id="c09dm-ts13" x="700" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv13" x="723" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst14" x="773" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 15</text><rect id="c09dm-ts14" x="750" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv14" x="773" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tst15" x="823" y="330" font-size="11" fill="#5a6272" text-anchor="middle" visibility="hidden">步 16</text><rect id="c09dm-ts15" x="800" y="336" width="46" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4" visibility="hidden"/><text id="c09dm-tsv15" x="823" y="360" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle" visibility="hidden">1</text>
+  <text id="c09dm-tl3" x="50" y="396" font-size="12" fill="#2a3040">本组：8 次 atomic 被压成 3 个串行步</text>
+
+  <text id="c09dm-lbl4" x="40" y="428" font-size="12" font-weight="bold" fill="#163a86">④ global atomic 发射序列（按输入顺序，每格一次）</text>
+  <rect id="c09dm-ch0" x="50" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv0" x="73" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b0</text>
+  <rect id="c09dm-ch1" x="100" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv1" x="123" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b5</text>
+  <rect id="c09dm-ch2" x="150" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv2" x="173" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b10</text>
+  <rect id="c09dm-ch3" x="200" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv3" x="223" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b15</text>
+  <rect id="c09dm-ch4" x="250" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv4" x="273" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b3</text>
+  <rect id="c09dm-ch5" x="300" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv5" x="323" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b8</text>
+  <rect id="c09dm-ch6" x="350" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv6" x="373" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b13</text>
+  <rect id="c09dm-ch7" x="400" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv7" x="423" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b2</text>
+  <rect id="c09dm-ch8" x="450" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv8" x="473" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b7</text>
+  <rect id="c09dm-ch9" x="500" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv9" x="523" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b12</text>
+  <rect id="c09dm-ch10" x="550" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv10" x="573" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b1</text>
+  <rect id="c09dm-ch11" x="600" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv11" x="623" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b6</text>
+  <rect id="c09dm-ch12" x="650" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv12" x="673" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b11</text>
+  <rect id="c09dm-ch13" x="700" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv13" x="723" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b4</text>
+  <rect id="c09dm-ch14" x="750" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv14" x="773" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b9</text>
+  <rect id="c09dm-ch15" x="800" y="440" width="46" height="34" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2" rx="4"/><text id="c09dm-chv15" x="823" y="462" font-size="12" fill="#1a1f2e" text-anchor="middle">b14</text>
+  <text id="c09dm-note4" x="50" y="496" font-size="12" fill="#5a6272">已发射 0 次 global atomic</text>
+</svg>
+</div>
+<p class="cap"><b>图 9-4</b>｜动态步进图。①输入序列（绿=已处理，橙=本帧）；②bin 计数与「排队 k」（红字 k&gt;1 表示该 bin 上有多个更新必须串行）；③当前 warp 组的服务时间线，格子里的数字是该串行步同时服务的 bin 数——第 1 步最多，最后一步只剩最热 bin；④发射序列（私有化模式下变成 smem→global 的归约进度）。私有化模式下 ② 在输入阶段显示 smem 副本、在归约阶段显示 global 结果，bin 上方的红字换成 <code>smem 值</code> 标明来源。所有节点均在 markup 中预声明，JS 只改属性与文本。</p>
+
+<h3>8.1 从 demo 里该看出什么</h3>
+
+<p>下面每一条都可以在 demo 里复现，数字与 §2.4 的 python 镜像一致（末帧读数）：</p>
+
+<table>
+<tr><th>预置</th><th>数据集 / B / W / 模式</th><th>global atomic</th><th>smem atomic</th><th>最大冲突路数</th><th>串行步</th><th>smem 字节</th></tr>
+<tr><td>均匀 B=16</td><td>U / 16 / 8 / global</td><td>16</td><td>0</td><td>1</td><td><b>2</b></td><td>0</td></tr>
+<tr><td>B=4 高冲突（W=16）</td><td>S / 4 / 16 / global</td><td>16</td><td>0</td><td><b>14</b></td><td><b>14</b></td><td>0</td></tr>
+<tr><td>倾斜 ~90% 同 bin</td><td>S / 4 / 8 / global</td><td>16</td><td>0</td><td>8</td><td><b>14</b></td><td>0</td></tr>
+<tr><td>私有化 + 归约</td><td>U / 4 / 8 / priv</td><td><b>4</b></td><td>16</td><td>3</td><td>7</td><td>16</td></tr>
+<tr><td>warp 聚合救倾斜</td><td>S / 4 / 8 / warp</td><td><b>4</b></td><td>0</td><td>8（聚合前）</td><td><b>2</b></td><td>0</td></tr>
+</table>
+
+<ol>
+  <li><b>把 B 从 16 调到 4（数据集 U、global 模式）</b>：串行步从 2 涨到 6，最大冲突从 1 涨到 3。指令数一条没变，代价全在冲突上——这就是 §3.1 的陷阱。</li>
+  <li><b>切到数据集 S</b>：B=4 时最大冲突路数 8（W=8）或 14（W=16），串行步 14。倾斜让「bin 数少」的代价被放大到接近完全串行。</li>
+  <li><b>在 S 上切「warp 聚合」</b>：global atomic 从 16 掉到 <b>4</b>，串行步从 14 掉到 <b>2</b>。聚合把「同 bin 的 8 次更新」变成「1 次携带 8」，这是倾斜分布下最有效的一招。</li>
+  <li><b>在 U 上切「私有化」</b>：global atomic 从 16 掉到 4（=B×1），但多了 16 次 smem atomic，串行步 6→7（多的 1 步是归约）。<b>注意这里几乎没有赚</b>：单 block、N=16、B=4，\(B\times G\) 已经接近 \(N\)。把 §4.3 的 \(N=2^{20}, G=1024\) 代入才有 4× 收益——demo 的规模太小，正好用来理解「私有化为什么需要 \(N \gg B\times G\)」。</li>
+  <li><b>把 W 从 8 拖到 16</b>：更多 lane 同时发射，最大冲突路数上升（S 数据集从 8 到 14）。这直观说明为什么真实 warp=32 时冲突更严重，也说明 §3 的表为什么必须按 W=32 算。</li>
+</ol>
+
+<h2 id="eng">9. 工程侧栏：atomic 吞吐、片上路径与真实直方图</h2>
+
+<div class="eng">
+
+<h3>9.1 atomic 吞吐与 bin 数：一个简化模型，以及怎么测真值</h3>
+
+<p>把 §3 的串行步模型翻译成吞吐语言：若原子单元在零冲突时能达到的峰值吞吐是 \(A_{\text{peak}}\)（次/秒），那么冲突把它折损为</p>
+
+<div class="formula">
+\[ A_{\text{eff}} \;\approx\; \frac{A_{\text{peak}}}{\overline{k}}, \qquad \overline{k} = \mathbb{E}\bigl[\max_b k_b\bigr] \]
+</div>
+
+<div class="infer">这个「峰值 / 平均冲突度」是<b>本系列提出的简化模型</b>，不是厂商公式，也没有实测支撑。它忽略了：原子单元本身的流水与并行度、跨 warp 的延迟掩盖、L2 分区（不同地址落在不同 L2 slice 上可并行）、以及 atomic 与 ordinary load/store 共享 LSU 带宽的事实。它的用途只有一个：<b>给出「B 增大 → 吞吐上升，但收益递减」的正确方向与量级感</b>。任何具体倍数都必须实测。</div>
+
+<p>实测该看什么（Nsight Compute，指标名随版本变化，用 <code>--query-metrics</code> 核对）：</p>
+
+<table>
+<tr><th>想知道什么</th><th>指标 / 做法</th><th>怎么读</th></tr>
+<tr><td>global atomic 的访存量</td><td><code>l1tex__t_sectors_pipe_lsu_mem_global_op_atom.sum</code></td><td>atomic 请求折算成 32 B sector 的总数；与输入字节数对比看放大</td></tr>
+<tr><td>atomic 请求条数</td><td><code>l1tex__t_requests_pipe_lsu_mem_global_op_atom.sum</code></td><td>与 sector 数一起看，可推出每请求的 sector 数（地址分散度）</td></tr>
+<tr><td>L2 侧的原子操作量</td><td><code>lts__t_sectors_op_atom.sum</code> / <code>lts__t_requests_op_atom.sum</code></td><td>确认 atomic 确实在 L2 执行，以及跨 block 冲突的规模</td></tr>
+<tr><td>是否被 atomic 拖住</td><td>warp stall 采样里的 <code>long_scoreboard</code> / <code>lg_throttle</code> / <code>membar</code> 占比</td><td> stalls 集中在访存等待 → atomic 路径是瓶颈；集中在 <code>not_selected</code> → 只是并行度不够</td></tr>
+<tr><td>smem atomic 的代价</td><td>shared memory 的 bank conflict 相关指标 + <code>l1tex__data_pipe_lsu_wavefronts_mem_shared.sum</code></td><td>同地址 atomic 在 smem 上同样要串行，别以为片上就免费</td></tr>
+<tr><td>输出分区是否命中 L2</td><td><code>lts__t_sector_hit_rate.pct</code> + dram 读字节数</td><td>验证 §6.2 的推断：读放大 G 倍是否真的变成 DRAM 流量</td></tr>
+</table>
+
+<p>方法论：<b>固定 N，扫 B</b>（4 → 16 → 64 → 256 → 1024 → 4096），画「atomic 吞吐 vs B」曲线，再与 §3.2 的 E[max k] 曲线叠在一起。两条曲线形状应当反向相似——若不像，说明瓶颈不在冲突，而在别处（容量、occupancy、输入带宽）。这是把本章模型证伪或证实的最直接实验。</p>
+
+<h3>9.2 片上 atomic 与 global atomic 的路径差异</h3>
+
+<p>「global atomic 慢」这句话需要拆开。在现代 NVIDIA 架构上，<b>global atomic 的 read-modify-write 在 L2 里执行</b>，而不是把数据取回 SM 改完再写回 DRAM。所以它的代价主要是：</p>
+
+<ol>
+  <li><b>往返 L2 的延迟</b>：SM → L2 → SM，比片上 smem 长得多；</li>
+  <li><b>同地址串行化</b>：L2 里同一个地址的原子操作必须排队（§3 的模型）；</li>
+  <li><b>占用 LSU / L2 原子单元吞吐</b>：与 ordinary 访存竞争资源。</li>
+</ol>
+
+<p>而 shared memory atomic 走的是 SM 内部的原子路径，不出 SM，因此延迟低、不占 L2 带宽。<b>「global atomic 慢」的主因是往返 L2 的延迟 + 冲突，而不是 DRAM 带宽</b>——事实上 atomic 通常根本不触发 DRAM 往返（命中 L2 时就地改）。</p>
+
+<div class="infer">这段路径描述<b>依架构而定</b>：L2 原子单元数量、native float atomic 支持、smem atomic 的 bank 行为都随代际变化，早期架构实现与今天不同。本机无 GPU、无 CUDA 工具链，无法验证任何一条；请以 Programming Guide 的 Atomic Functions 节、Best Practices Guide 的 shared memory 章节与目标架构白皮书为准。这里只给<b>方向性判断</b>（片上比片外便宜、冲突比指令数更决定吞吐），<b>不给任何 atomic 延迟周期数</b>——那必须实测或引用官方文档。</div>
+
+<h3>9.3 真实工程里的直方图：CUB DeviceHistogram</h3>
+
+<p>生产代码不该手写本章的 kernel，而该用 CUB 的 <code>cub::DeviceHistogram</code>（CCCL 的一部分，随 CUDA Toolkit 发布）。它提供四个入口：</p>
+
+<table>
+<tr><th>API</th><th>用途</th><th>关键参数</th></tr>
+<tr><td><code>HistogramEven</code></td><td>等宽 bin 的单通道直方图</td><td><code>num_levels</code>, <code>lower_level</code>, <code>upper_level</code>, <code>num_samples</code></td></tr>
+<tr><td><code>HistogramRange</code></td><td>自定义（不等宽）bin 边界</td><td><code>num_levels</code>, <code>d_levels</code>（边界数组）</td></tr>
+<tr><td><code>MultiHistogramEven</code></td><td>多通道同时统计（如 RGB 三通道）</td><td>通道数 + 每通道边界</td></tr>
+<tr><td><code>MultiHistogramRange</code></td><td>多通道 + 不等宽</td><td>同上</td></tr>
+</table>
+
+<div class="trap">CUB 的 <code>num_levels</code> 是<b>边界（level）数，不是 bin 数</b>：官方文档明确写「The number of histogram bins is (num_levels - 1)」，输出数组长度也是 <code>num_levels - 1</code>。想要 256 个 bin 就传 <code>num_levels = 257</code>。等宽 bin 的宽度是 <code>(upper_level - lower_level) / (num_levels - 1)</code>，整数样本的 bin 号按 <code>(sample - lower_level) * (num_levels - 1) / (upper_level - lower_level)</code> 向下取整；<code>lower_level</code> 含、<code>upper_level</code> 不含，越界样本被丢弃。把 <code>num_levels</code> 当 bin 数传，是这套 API 最常见的 off-by-one。</div>
+
+<p>本章 demo 的映射 \(\mathrm{bin}(v)=\lfloor vB/16\rfloor\) 正好是 CUB 口径在 <code>lower_level=0, upper_level=16, num_levels=B+1</code> 时的特例。下面用 python 镜像 CUB 文档里的两个例子，验证口径一致：</p>
+
+<pre><code class="language-python">import numpy as np
+# CUB DeviceHistogram::HistogramEven 文档口径：
+#   bins = num_levels-1；bin = floor((sample-lower)*(num_levels-1)/(upper-lower))
+#   lower 含、upper 不含，越界样本丢弃
+def cub_even(samples, num_levels, lower, upper):
+    B = num_levels - 1
+    h = np.zeros(B, dtype=np.int64)
+    for s in samples:
+        if s < lower or s >= upper: continue
+        b = int((s - lower) * B // (upper - lower))
+        h[min(b, B-1)] += 1
+    return h
+
+s1 = [0, 2, 1, 0, 3, 4, 2, 1]
+print("int  samples:", s1, "num_levels=6 lower=0 upper=5 ->", cub_even(s1, 6, 0, 5).tolist())
+s2 = [2.2, 6.1, 7.1, 2.9, 3.5, 0.3, 2.9, 2.1, 6.1, 999.5]
+print("float samples:", s2)
+print("num_levels=7 lower=0.0 upper=12.0 ->", cub_even(s2, 7, 0.0, 12.0).tolist())
+d = [0, 5, 10, 15, 3, 8, 13, 2, 7, 12, 1, 6, 11, 4, 9, 14]
+print("本篇 demo data, num_levels=5 lower=0 upper=16 ->", cub_even(d, 5, 0, 16).tolist())
+</code></pre>
+
+<pre><code class="language-plaintext">int  samples: [0, 2, 1, 0, 3, 4, 2, 1] num_levels=6 lower=0 upper=5 -> [2, 2, 2, 1, 1]
+float samples: [2.2, 6.1, 7.1, 2.9, 3.5, 0.3, 2.9, 2.1, 6.1, 999.5]
+num_levels=7 lower=0.0 upper=12.0 -> [1, 5, 0, 3, 0, 0]
+本篇 demo data, num_levels=5 lower=0 upper=16 -> [4, 4, 4, 4]
+</code></pre>
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 本机实跑）：float 那一行得到 <code>[1, 5, 0, 3, 0, 0]</code>，与 CUB 官方文档该示例给出的结果<b>逐项一致</b>（999.5 越界被丢弃）；最后一行 <code>[4,4,4,4]</code> 与 §2.4 手算例题一致，证明 demo 的 bin 映射就是 CUB 的等宽口径。CUB 内部用临时存储两遍调用（先查 <code>temp_storage_bytes</code> 再分配），其私有化/聚合策略由 policy 按架构自动选择——这正是「不要手写」的理由。</p>
+
+<h3>9.4 LLM 推理里的直方图：MoE 路由与量化校准</h3>
+
+<p><b>MoE 专家路由的 token 计数就是一次直方图</b>（§7.1）：bin 数 = 专家数，通常 8–256，正好落在私有化最划算的区间——冲突够高（§3.2 表：\(B=8\) 时 E[max]=7.05）、副本够小（≤1 KB）、\(N\) 够大。统计出的计数接着决定 capacity、token 丢弃与重排，那一步属于<a href="pmpp-c14-filtering.html">第 14 章 filtering</a> 的 compaction；多卡场景下还要把各卡的计数 all-reduce 起来，见<a href="../misc/multi-gpu-attention-moe.html">多卡部署 Attention 与 MoE 指南</a>与<a href="pmpp-c19-multi-gpu.html">第 19 章</a>。</p>
+
+<p><b>量化校准里的 activation histogram</b>：熵 / KL 校准要先知道激活分布，再在 bin 上搜截断点（<a href="../quantization/quant-t1-basics.html">量化第 1 讲 §5 校准</a>）。这一步的 GPU 实现就是本章 kernel，\(B\) 常取 128–2048。激活分布极度倾斜（<a href="../quantization/quant-t3-activation.html">量化第 3 讲</a>讲的离群通道），所以 §6 的处方适用：私有化 + warp 聚合，或直接输出分区。</p>
+
+<div class="infer">「MoE 路由计数与量化校准都用私有化直方图」是<b>本系列基于算法结构的判断</b>，不是对某个具体框架实现的断言。不同框架（vLLM / TensorRT-LLM / Megatron / DeepSpeed）的 MoE 计数可能用 <code>torch.bincount</code>、<code>scatter_add</code>、CUB 或自定义 kernel，实现细节与是否私有化各不相同，本系列未审阅其源码。要确认某框架的做法，请直接读它的 routing / calibration 代码路径。</div>
+
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>直方图与卷积/stencil 在「共享方向」上的根本区别是什么？为什么这个区别决定了要不要 atomic？<span class="ans">→ 卷积/stencil 是<b>输入共享</b>（多读一写，输出独占，无竞争）；直方图是<b>输出冲突</b>（一读多写，多线程改同一 bin，RMW 竞争）。读共享可以用缓存/tiling 解决，写共享有顺序依赖，只能靠 atomic、私有副本或换分区方向（§1.2，图 9-1）。</span></li>
+  <li><code>hist[bin]++</code> 为什么会丢更新？<code>atomicAdd</code> 保证了什么、没保证什么？<span class="ans">→ 因为 read-modify-write 三步可被交错，两个线程都读到 5 都写 6，正确值 7 变成 6（§1.1 表）。atomicAdd 保证 RMW 不可分割、整数结果与顺序无关；<b>不</b>保证跨线程顺序（默认 relaxed/device 作用域）、不保证浮点结果可复现、不保证多地址快照一致（§2.1 表）。</span></li>
+  <li>W=32、均匀分布，B 从 4 增到 1024，E[max k] 怎么变？收益是线性的吗？<span class="ans">→ 10.9937 → 7.0478（B=8）→ 4.8304（16）→ 2.7218（64）→ 1.9374（256）→ 1.3917（1024）。<b>强递减</b>：B 从 4 到 64 拿到 4.0× 收益，从 64 到 1024 只有 2.0×（§3.2 表，seed=20261204、200000 次试验，与精确值和 union bound 三方校验）。</span></li>
+  <li>为什么说「atomic 吞吐不是常数」？同样 100 万条 atomicAdd，B=4 与 B=1024 差多少？<span class="ans">→ 吞吐取决于<b>冲突度</b>而非指令数。N=2²⁰ 时总串行步 360242（B=4）vs 45603（B=1024），差 <b>7.90×</b>，而指令条数完全相同（§3.3）。这是教学模型的串行化程度之比，不是实测加速比。</span></li>
+  <li>私有化把 global atomic 从 N 降到多少？总 atomic 指令数呢？为什么后者反而增加？<span class="ans">→ 降到 <b>B×G</b>；N=2²⁰、B=256、G=1024 时是 262144，少 4.00×。但同时新增 N=1048576 次 smem atomic，总指令从 1048576 涨到 1310720（<b>+25.0%</b>）。私有化赚的是「贵指令变少、便宜指令变多」，不是指令总数（§4.3）。</span></li>
+  <li>A100 上 uint32 私有副本、要求 4 个 block/SM 驻留，B 的上限是多少？B=65536 呢？<span class="ans">→ \(B_{\max}=\lfloor S_{sm}/(k\cdot4)\rfloor=\lfloor164\times1024/16\rfloor=\mathbf{10496}\)。B=65536 需要 256 KB &gt; 164 KB，<b>连 1 block/SM 都放不下</b>（A100 绝对临界值是 41984），必须 bin 分块、退回 global 或输出分区（§4.3、§4.5，容量取自表 0-1）。</span></li>
+  <li>什么时候私有化反而是反向优化？给出判据与一个具体反例。<span class="ans">→ 当 \(B\times G \ge N\)，即 \(G \ge N/B\)。反例：N=2²⁰、B=4096、G=1024 → B×G=4194304，是 N 的 <b>4 倍</b>，global atomic 不减反增（§4.3 第三笔账）。B=1024、G=1024 时正好打平，白忙。</span></li>
+  <li>倾斜分布（90% 落一个 bin）下，为什么私有化收益有限而 warp 聚合收益大？<span class="ans">→ 私有化只把 atomic 搬到片上，<b>串行步没减少</b>：E[max k] 仍是 28.7951（32 条 lane 近 29 条挤同一 bin）。warp 聚合把同 bin 的 k 次合并成 1 次携带 k，每 warp 只需 4.1856 次 atomic，省 <b>7.65×</b>（§6.1，seed=20261204）。</span></li>
+  <li>输入分区与输出分区各自的代价是什么？输出分区与哪一章同源？<span class="ans">→ 输入分区：写端冲突，需 atomic/私有化；读端无冗余。输出分区：写端零冲突（普通存储），但<b>读放大 G 倍</b>，且倾斜时负载不均。与<b>第 13 章 radix sort 的 bin 划分</b>同源（§6.3）。注意读放大在字节数上成立，在时间上未必——输入 4.19 MB 可能全部命中 A100 的 40 MB L2（§6.2 推断框）。</span></li>
+  <li>CUB <code>DeviceHistogram::HistogramEven</code> 里 <code>num_levels</code> 与 bin 数是什么关系？<span class="ans">→ <b>bins = num_levels − 1</b>（num_levels 是边界数），输出数组长度也是 num_levels−1；bin 宽 = (upper−lower)/(num_levels−1)，lower 含、upper 不含，越界丢弃。要 256 个 bin 传 257（§9.3，已用 python 镜像复现官方 float 示例 [1,5,0,3,0,0]）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题与参考答案</h2>
+
+<ol>
+  <li><b>手算冲突。</b>给定 8 个输入值 <code>[2, 7, 2, 9, 13, 7, 2, 11]</code>，值域 \([0,16)\)，\(B=4\)，映射 \(\mathrm{bin}(v)=\lfloor v/4\rfloor\)，演示 warp 宽度 \(W=4\)。(a) 写出 bin 序列与 hist。(b) 按 \(W=4\) 分组，求每组的 \(k_b\) 与 max k，以及总串行步。(c) 若改用 warp 聚合，global atomic 次数变成多少？(d) 若把 \(W\) 改成 8（一组），max k 与串行步变成多少？说明了什么？</li>
+  <li><b>私有化盈亏与容量。</b>\(N=2^{22}\)、\(B=1024\)、计数器 uint32。(a) 求私有化不亏的 \(G_{\max}\)。(b) 取 \(G=2048\)、每 block 256 线程，算 global atomic、smem atomic、总指令数相对朴素方案的增幅、每线程处理几个输入。(c) 每 block 的 smem 占用是多少？在 A100 上能否维持 2 block/SM？4 block/SM 呢？(d) 若把 \(G\) 提到 8192，结论怎么变？</li>
+  <li><b>倾斜分布的处方。</b>\(B=256\)、\(W=32\)，90% 的概率质量落在 bin 0（§6.1 的蒙特卡洛设定，seed=20261204、200000 次试验）。(a) E[max k] 是多少？相对均匀分布恶化了几倍？(b) 私有化后这个数字会变吗？为什么？(c) warp 聚合后每 warp 平均发几次 atomic？省几倍？(d) 若改用输出分区、\(G=8\)，写端冲突还剩多少？读放大多少倍？</li>
+  <li><b>临界 bin 数与计数器宽度。</b>目标：A100 上维持 4 block/SM 驻留。(a) uint32 计数器时 \(B\) 的上限？(b) 若确信每个 bin 的计数不超过 65535，改用 uint16 计数器，上限变多少？(c) 这样做有什么风险？(d) 若 \(N\) 可能超过 \(2^{32}-1\)，必须换 uint64，(a) 的答案怎么变？</li>
+  <li><b>口径与诚实性。</b>有人说：「私有化把 atomic 次数减少了 4 倍，所以 kernel 快 4 倍。」请指出这句话里<b>至少三处</b>口径错误，并说明要把「4 倍」变成可信的性能结论，需要补什么。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) bin 序列 = <code>[0, 1, 0, 2, 3, 1, 0, 2]</code>；数一遍：bin0 有 i=0,2,6 共 3 个，bin1 有 i=1,5 共 2 个，bin2 有 i=3,7 共 2 个，bin3 有 i=4 共 1 个 → <b>hist = [3, 2, 2, 1]</b>，合计 8 ✓。(b) 组 0 = [0,1,0,2] → \(k=[2,1,1,0]\)，<b>max k = 2</b>；组 1 = [3,1,0,2] → \(k=[1,1,1,1]\)，<b>max k = 1</b>。总串行步 = 2+1 = <b>3</b>。(c) 组 0 命中 3 个不同 bin（0,1,2），组 1 命中 4 个（3,1,0,2）→ 聚合后 <b>7 次</b> global atomic（朴素 8 次）。(d) \(W=8\) 时只有一组，\(k=[3,2,2,1]\)，<b>max k = 3</b>，串行步 = <b>3</b>。说明：<b>warp 越宽，同时发射的 lane 越多，最大冲突路数越大</b>；本例总串行步恰好都是 3，但 max k 从 2 涨到 3，意味着单条 warp 的 atomic 阶段更长、并行度更差。真实 warp=32 时这个效应更强（§3 的表就是按 W=32 算的）。以上全部经 python3/numpy 复核。</li>
+  <li>(a) \(G_{\max} = N/B = 2^{22}/1024 = 4194304/1024 = \mathbf{4096}\)。(b) \(G=2048 < 4096\)，划算。global atomic = \(B\times G = 1024\times2048 = \mathbf{2097152}\)，正好是 \(N\) 的一半（少 2.00×）；smem atomic = \(N = \mathbf{4194304}\)；总指令 = \(4194304+2097152 = \mathbf{6291456}\)，相对朴素方案 <b>+50.0%</b>；线程数 = \(2048\times256 = 524288\)，每线程处理 \(4194304/524288 = \mathbf{8}\) 个输入。(c) 每 block smem = \(1024\times4 = 4096\) B = <b>4.00 KB</b>。A100 \(S_{sm}=164\) KB（表 0-1）：2 block/SM 需 8 KB ≤ 164 KB，<b>能</b>；4 block/SM 需 16 KB ≤ 164 KB，<b>也能</b>。按临界值表，2 block/SM 允许 \(B\le20992\)、4 block/SM 允许 \(B\le10496\)，1024 远小于两者，smem 完全不是约束（此时 occupancy 由寄存器/线程数决定，见第 4 章）。(d) \(G=8192 > G_{\max}=4096\) → \(B\times G = 8388608 = 2N\)，global atomic <b>翻倍</b>，私有化变成反向优化。正确做法是把 \(G\) 压到 4096 以下（每线程处理更多输入），或干脆退回朴素 global atomic——\(B=1024\) 时 E[max k] 只有 1.3917，冲突本来就轻。</li>
+  <li>(a) <b>E[max k] = 28.7951</b>；均匀分布下 \(B=256\) 是 1.9374 → 恶化 \(28.7951/1.9374 = \mathbf{14.86}\) 倍。32 条 lane 里近 29 条挤在同一个 bin，几乎完全串行（\(P(\max k\ge28)=0.7864\)）。(b) <b>不会变</b>。私有化只是把同样的冲突从 global 搬到 smem：block 内一条 warp 的 32 条 lane 仍然有约 29 条指向同一个 smem 地址，同地址 RMW 照样串行。它改善的是<b>每步的代价</b>（片上路径短）与<b>跨 block 冲突</b>，不是 warp 内的串行步数。(c) 聚合后每 warp 的 atomic 次数 = 命中的不同 bin 数 = <b>4.1856</b>，相对 32 省 <b>7.65×</b>。(d) 输出分区下每个 bin 只有一个 block 写 → 写端冲突 <b>0</b>，连 atomic 都不需要；读放大 <b>8 倍</b>（\(G=8\)，每 block 扫全部 N）。按 §6.2 的 DRAM 口径是 33.55 MB / 16.46 µs，但输入只有 4.19 MB，很可能全部命中 A100 的 40 MB L2，实际时间远低于此（该判断已挂推断标注）。</li>
+  <li>(a) \(B_{\max} = \lfloor S_{sm}/(k\cdot\text{sizeof})\rfloor = \lfloor 164\times1024/(4\times4)\rfloor = \lfloor167936/16\rfloor = \mathbf{10496}\)。(b) uint16 = 2 B → \(\lfloor167936/8\rfloor = \mathbf{20992}\)，上限翻倍。(c) 风险有三：① <b>溢出</b>——uint16 上限 65535，任何一个 bin 的计数超过它就回绕，结果静默错误（倾斜分布下极容易发生，§6.1 的 bin 0 就吃掉 90% 的 N）；② <b>类型支持</b>——不是所有整数类型都有原生 <code>atomicAdd</code> 重载，若目标类型没有，就得用 <code>atomicCAS</code> 循环模拟，代价可能远高于省下的容量（具体支持表须查 Programming Guide 的 Atomic Functions 节，本系列未在本机验证）；③ 需要额外保证「计数不超 65535」这个前提在<b>所有</b>输入分布下成立，而分布往往是数据依赖的。(d) uint64 = 8 B → \(\lfloor167936/32\rfloor = \mathbf{5248}\)，上限减半。\(N>2^{32}-1=4294967295\) 时必须换 uint64，否则计数器溢出；容量与正确性之间要重新权衡，可能得走 bin 分块（§4.5）。</li>
+  <li>至少三处错误：① <b>「atomic 次数」口径不全</b>——减少 4 倍的只是 <b>global</b> atomic（N → B×G），同时新增了 N 次 smem atomic，<b>总指令数反而 +25%</b>（§4.3）。② <b>「次数少 4 倍 ⇒ 快 4 倍」不成立</b>——写回阶段那 B×G 次 global atomic 跨 block 仍打在同一组地址上，冲突度取决于同时在写回的 block 数与 L2 原子单元并行能力，不是总数（§4.4）；而且 kernel 时间里还有输入读取、smem 初始化、两次 <code>__syncthreads()</code>、occupancy 变化等项，atomic 只是其中一部分（Amdahl，第 1 章）。③ <b>「4 倍」是模型的串行化程度之比，不是实测</b>——本章的串行步模型忽略了原子单元流水、跨 warp 延迟掩盖、L2 分区并行（§3.4 推断框），本机无 GPU，没有任何实测数字。要变成可信结论需要：(i) 在<b>具体架构</b>上用 Nsight Compute 测端到端 kernel 时间，给出朴素与私有化两版的对照；(ii) 同时报 <code>l1tex__t_sectors_pipe_lsu_mem_global_op_atom.sum</code>、L2 原子指标与 warp stall 分布，证明瓶颈真的在 atomic；(iii) 明确 N、B、G、blockDim、分布形状与计数器宽度，因为换个分布结论可能反转（§6）；(iv) 报告 occupancy 是否因 smem 占用而下降。在拿到这些之前，正确表述是「<b>global atomic 次数减少 4 倍，预期 atomic 阶段压力下降，端到端收益待测</b>」。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 9 章 Parallel histogram</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，不标页码、不摘逐字引文、不编小节号）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Atomic Functions（atomicAdd 语义、支持类型、作用域与顺序）、Memory Fence Functions、Warp Vote Functions（<code>__ballot_sync</code>）、Warp Match Functions（<code>__match_any_sync</code>，sm_70+）、Shared Memory。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — shared memory 与 atomic 的性能建议、 occupancy 与资源权衡。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a>。</li>
+  <li>NVIDIA CCCL / CUB. <i>cub::DeviceHistogram</i> — <code>HistogramEven</code> / <code>HistogramRange</code> / <code>MultiHistogramEven</code> / <code>MultiHistogramRange</code>；<code>num_levels</code> 与 bin 数的关系、bin 号计算公式、越界样本处理、临时存储两遍调用。<a href="https://nvidia.github.io/cccl/unstable/cub/api/structcub_1_1DeviceHistogram.html">nvidia.github.io/cccl/unstable/cub/api/structcub_1_1DeviceHistogram.html</a>（§9.3 的 float 示例结果 [1,5,0,3,0,0] 取自该页并已用 python 镜像复现）。</li>
+  <li>NVIDIA. <i>Nsight Compute Profiling Guide</i> — 指标命名与口径（<code>l1tex__*</code>、<code>lts__*</code>、warp stall 采样）。<a href="https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html">docs.nvidia.com/nsight-compute/ProfilingGuide</a>。指标名随版本变化，以 <code>--query-metrics</code> 输出为准。</li>
+  <li>NVIDIA. <i>TensorRT Developer Guide</i> — 熵 / KL 校准（基于激活直方图搜索截断点）的工程背景，§7.2 与 §9.4 引用。<a href="https://docs.nvidia.com/deeplearning/tensorrt/developer-guide/index.html">docs.nvidia.com/deeplearning/tensorrt/developer-guide</a>。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a> — 表 0-1（\(S_{sm}\)：A100 164 KB / H100 228 KB / RTX 4090 100 KB；\(W_{sm}\)、\(B_{sm}\)、L2 容量）与表 0-2（A100 2039 GB/s）。<b>本章所有容量与带宽数字均取自该表，不在此重复声明。</b></li>
+  <li>本仓库 <a href="../misc/multi-gpu-attention-moe.html">多卡部署 Attention 与 MoE 零基础指南</a>、<a href="../quantization/quant-t1-basics.html">量化第 1 讲（§5 校准）</a>、<a href="../quantization/quant-t3-activation.html">量化第 3 讲（激活离群通道）</a> — §7 与 §9.4 的接续阅读。</li>
+  <li>数值复核方式：本页所有算术与随机实验均由一次性 <code>python3</code> heredoc 在本机（darwin/arm64，numpy 2.0.2）执行复核，<b>未落盘为脚本</b>；蒙特卡洛固定 <code>seed=20261204</code>、<code>trials=200000</code>，正文与表中的数字即实跑输出。demo 的计数逻辑另用 node 与 python 模型做过逐配置对拍。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c10-reduction.html">第 10 章 Reduction</a>——把「多个值合成一个」做到无分歧、无冲突。归约是输出冲突的<b>极端特例</b>：所有线程都写同一个输出。本章的私有化在那里变成「block 级部分和」，warp 聚合变成 shuffle 归约树，而树形结构把串行步从 \(O(N)\) 压到 \(O(\log N)\)。配一个 divergent vs non-divergent 归约对照的步进 demo。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 9 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var DATA_U = [0, 5, 10, 15, 3, 8, 13, 2, 7, 12, 1, 6, 11, 4, 9, 14];
+  var DATA_S = [1, 0, 2, 3, 1, 0, 2, 1, 3, 0, 1, 2, 0, 3, 9, 14];
+  var WS = [4, 8, 16];
+
+  /*MODEL-BEGIN*/
+  function c09model(data, B, W, mode, step) {
+    var n = data.length, i, j, g, s;
+    var nwb = (mode === 'priv') ? B : 0, total = n + nwb;
+    if (step < 0) { step = 0; }
+    if (step > total) { step = total; }
+    var rev = Math.min(step, n);
+    var wb = (mode === 'priv') ? Math.max(0, step - n) : 0;
+    var bins = [], hist = [], queue = [], ghist = [];
+    for (j = 0; j < B; j++) { hist.push(0); queue.push(0); ghist.push(0); }
+    for (i = 0; i < n; i++) { bins.push(Math.floor(data[i] * B / 16)); }
+    for (i = 0; i < rev; i++) { hist[bins[i]]++; }
+    var ng = Math.ceil(n / W);
+    var curg = (rev > 0 && step <= n) ? Math.floor((rev - 1) / W) : -1;
+    if (curg >= 0) { for (i = curg * W; i < rev; i++) { queue[bins[i]]++; } }
+    var mq = [], started = 0, gaWarp = 0, agg = [];
+    for (g = 0; g < ng; g++) {
+      var lo = g * W, hi = Math.min(lo + W, rev);
+      if (hi <= lo) { continue; }
+      started++;
+      var c = [], seen = {}, order = [];
+      for (j = 0; j < B; j++) { c.push(0); }
+      for (i = lo; i < hi; i++) {
+        var b = bins[i]; c[b]++;
+        if (!seen[b]) { seen[b] = 1; order.push(b); }
+      }
+      var m = 0;
+      for (j = 0; j < B; j++) { if (c[j] > m) { m = c[j]; } }
+      mq.push(m);
+      if (hi === lo + W || hi === n) {
+        gaWarp += order.length;
+        for (i = 0; i < order.length; i++) { agg.push({ b: order[i], k: c[order[i]], g: g }); }
+      }
+    }
+    var summq = 0, maxk = 0;
+    for (i = 0; i < mq.length; i++) { summq += mq[i]; if (mq[i] > maxk) { maxk = mq[i]; } }
+    var wbSteps = (mode === 'priv') ? Math.ceil(wb / W) : 0;
+    var steps = (mode === 'warp') ? started : summq + wbSteps;
+    var ga = (mode === 'global') ? rev : ((mode === 'priv') ? wb : gaWarp);
+    var sa = (mode === 'priv') ? rev : 0;
+    var tl = [];
+    if (step <= n) {
+      if (mode === 'warp') {
+        var d = 0;
+        for (j = 0; j < B; j++) { if (queue[j] > 0) { d++; } }
+        if (d > 0) { tl.push(d); }
+      } else {
+        var mk = 0;
+        for (j = 0; j < B; j++) { if (queue[j] > mk) { mk = queue[j]; } }
+        for (s = 1; s <= mk; s++) {
+          var cnt = 0;
+          for (j = 0; j < B; j++) { if (queue[j] >= s) { cnt++; } }
+          tl.push(cnt);
+        }
+      }
+    } else {
+      for (s = 1; s <= wbSteps; s++) { tl.push(Math.min(W, wb - (s - 1) * W)); }
+    }
+    for (j = 0; j < B; j++) { ghist[j] = (mode !== 'priv' || j < wb) ? hist[j] : 0; }
+    return { total: total, rev: rev, wb: wb, ga: ga, sa: sa, steps: steps, maxk: maxk,
+             smem: (mode === 'priv') ? B * 4 : 0, hist: hist, ghist: ghist, queue: queue,
+             tl: tl, curg: curg, started: started, bins: bins, agg: agg, ng: ng, mq: mq };
+  }
+  /*MODEL-END*/
+
+  var step = 0, timer = null;
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) { e.setAttribute(a, v); } }
+  function txt(id, v) { var e = g(id); if (e) { e.textContent = v; } }
+  function vis(id, on) { set(id, 'visibility', on ? 'visible' : 'hidden'); }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function params() {
+    var B = parseInt(g('c09s-bins').value, 10);
+    var W = WS[parseInt(g('c09s-warp').value, 10)];
+    var mode = g('c09s-mode').value;
+    var data = (g('c09s-dist').value === 'S') ? DATA_S : DATA_U;
+    return { B: B, W: W, mode: mode, data: data };
+  }
+
+  function render() {
+    var p = params(), B = p.B, W = p.W, mode = p.mode, data = p.data;
+    var st = c09model(data, B, W, mode, step);
+    var i, j, s;
+    txt('c09v-bins', B + ' bin');
+    txt('c09v-warp', String(W));
+    txt('c09dm-hint', '支持键盘 ← / →；共 ' + (st.total + 1) + ' 帧（W=' + W + ' 为教学缩放，真实 warp=32）');
+
+    var inInput = (step <= 16);
+    var cur = inInput ? st.rev - 1 : -1;
+
+    // ① 输入序列
+    for (i = 0; i < 16; i++) {
+      var fill = '#ffffff', stroke = '#e3e7ee', sw = '1.2';
+      if (i < st.rev) { fill = '#d9f0e2'; stroke = '#2f9e63'; }
+      if (i === cur) { fill = '#fbe3cc'; stroke = '#e8862a'; sw = '2.2'; }
+      set('c09dm-in' + i, 'fill', fill);
+      set('c09dm-in' + i, 'stroke', stroke);
+      set('c09dm-in' + i, 'stroke-width', sw);
+      txt('c09dm-inv' + i, String(data[i]));
+      txt('c09dm-inb' + i, 'b' + st.bins[i]);
+    }
+    // warp 组框
+    for (j = 0; j < 4; j++) {
+      var on = (j < st.ng);
+      vis('c09dm-grp' + j, on); vis('c09dm-grpt' + j, on);
+      if (on) {
+        var gx = 48 + j * W * 50;
+        set('c09dm-grp' + j, 'x', gx);
+        set('c09dm-grp' + j, 'width', W * 50);
+        set('c09dm-grp' + j, 'stroke', (j === st.curg) ? '#e8862a' : '#2456c4');
+        set('c09dm-grpt' + j, 'x', gx + W * 25);
+        txt('c09dm-grpt' + j, '组 ' + j + ' · lane ' + (j * W) + '–' + (j * W + W - 1));
+      }
+    }
+
+    // ② bin 面板
+    var pitch = 800 / B, bw = pitch - 4;
+    var showG = (mode === 'priv' && !inInput);
+    txt('c09dm-lbl2', mode === 'priv'
+      ? (showG ? '② global 直方图（由 smem 副本归约而来）' : '② smem 私有直方图（片上副本，本 block 一份）')
+      : '② global 直方图（数字 = 已累计计数）');
+    var counts = showG ? st.ghist : st.hist;
+    var maxc = 1;
+    for (j = 0; j < B; j++) { if (counts[j] > maxc) { maxc = counts[j]; } }
+    var hotBin = -1;
+    if (inInput && cur >= 0) { hotBin = st.bins[cur]; }
+    if (!inInput && st.wb > 0) { hotBin = st.wb - 1; }
+    for (j = 0; j < 16; j++) {
+      var bon = (j < B);
+      vis('c09dm-q' + j, bon); vis('c09dm-bin' + j, bon);
+      vis('c09dm-bint' + j, bon); vis('c09dm-cnt' + j, bon); vis('c09dm-bar' + j, bon);
+      if (!bon) { continue; }
+      var bx = 50 + j * pitch, cx = bx + pitch / 2;
+      var q = st.queue[j];
+      var isHot = (q > 1);
+      set('c09dm-bin' + j, 'x', bx); set('c09dm-bin' + j, 'width', bw);
+      set('c09dm-bin' + j, 'fill', isHot ? '#fff2f0' : '#eef3fc');
+      set('c09dm-bin' + j, 'stroke', (j === hotBin) ? '#e8862a' : (isHot ? '#b3261e' : '#2456c4'));
+      set('c09dm-bin' + j, 'stroke-width', (j === hotBin) ? '2.4' : '1.2');
+      set('c09dm-bint' + j, 'x', cx); set('c09dm-cnt' + j, 'x', cx); set('c09dm-q' + j, 'x', cx);
+      var lo = j * 16 / B, hi = (j + 1) * 16 / B - 1;
+      txt('c09dm-bint' + j, B === 16 ? ('b' + j) : ('bin ' + j + ' [' + lo + '–' + hi + ']'));
+      txt('c09dm-cnt' + j, String(counts[j]));
+      if (inInput) {
+        txt('c09dm-q' + j, '排队 ' + q);
+        set('c09dm-q' + j, 'fill', isHot ? '#b3261e' : '#5a6272');
+      } else {
+        txt('c09dm-q' + j, 'smem ' + st.hist[j]);
+        set('c09dm-q' + j, 'fill', '#5a6272');
+      }
+      var bh = Math.round(24 * counts[j] / maxc);
+      set('c09dm-bar' + j, 'x', bx + 8); set('c09dm-bar' + j, 'width', bw - 16);
+      set('c09dm-bar' + j, 'y', 284 - bh); set('c09dm-bar' + j, 'height', bh);
+      set('c09dm-bar' + j, 'fill', isHot ? '#b3261e' : '#2456c4');
+    }
+
+    // ③ 串行时间线
+    txt('c09dm-lbl3', !inInput
+      ? '③ 归约阶段的时间线（每 warp 步写回 W 个不同 bin）'
+      : (mode === 'warp'
+        ? '③ warp 聚合后：本组只发 1 步（各 bin 地址不同）'
+        : '③ 当前 warp 组的 atomic 服务时间线（同 bin 排队）'));
+    var tlmax = 0;
+    for (s = 0; s < st.tl.length; s++) { if (st.tl[s] > tlmax) { tlmax = st.tl[s]; } }
+    for (s = 0; s < 16; s++) {
+      var ton = (s < st.tl.length);
+      vis('c09dm-tst' + s, ton); vis('c09dm-ts' + s, ton); vis('c09dm-tsv' + s, ton);
+      if (!ton) { continue; }
+      txt('c09dm-tst' + s, '步 ' + (s + 1));
+      txt('c09dm-tsv' + s, String(st.tl[s]));
+      var hot = (st.tl[s] === tlmax && tlmax > 0);
+      set('c09dm-ts' + s, 'fill', hot ? '#fbe3cc' : '#d9f0e2');
+      set('c09dm-ts' + s, 'stroke', hot ? '#e8862a' : '#2f9e63');
+    }
+    var tl3;
+    if (!inInput) {
+      tl3 = '归约：已写回 ' + st.wb + '/' + B + ' 个 bin，占 ' + Math.ceil(st.wb / W) + ' 个 warp 步（同 warp 内地址互不相同）';
+    } else if (mode === 'warp') {
+      tl3 = '本组已揭示 ' + (st.rev - st.curg * W) + '/' + W + ' 条 lane，聚合前最热 bin 排队 ' + st.maxk + '；聚合后本组只需 1 步';
+    } else {
+      var hotj = 0;
+      for (j = 1; j < B; j++) { if (st.queue[j] > st.queue[hotj]) { hotj = j; } }
+      tl3 = '本组已揭示 ' + (st.curg >= 0 ? (st.rev - st.curg * W) : 0) + '/' + W + ' 条 lane；最热 bin b' + hotj +
+            ' 排队 k=' + (st.curg >= 0 ? st.queue[hotj] : 0) + ' → 本组当前需 ' + st.tl.length + ' 个串行步';
+    }
+    txt('c09dm-tl3', tl3);
+
+    // ④ 发射序列 / 归约进度
+    var chips = [], lbl4, note4;
+    if (mode === 'global') {
+      lbl4 = '④ global atomic 发射序列（按输入顺序，每格一次）';
+      for (i = 0; i < 16; i++) { chips.push({ t: 'b' + st.bins[i], on: true, done: (i < st.rev), cur: (i === cur) }); }
+      note4 = '已发射 ' + st.ga + ' / 16 次 global atomic（每个输入一次，全部打到 L2）';
+    } else if (mode === 'warp') {
+      lbl4 = '④ 聚合后的 global atomic 序列（同 bin 合并，携带 +k）';
+      for (i = 0; i < 16; i++) {
+        var a = st.agg[i];
+        chips.push({ t: a ? ('b' + a.b + '+' + a.k) : 'b0', on: !!a, done: (i < st.ga), cur: (i === st.ga - 1) });
+      }
+      note4 = '聚合后已发射 ' + st.ga + ' 次 global atomic（朴素需 16 次）；每次携带 k 个计数，warp 内地址互不相同';
+    } else {
+      lbl4 = '④ 归约阶段：smem 私有副本 → global（每 bin 一次）';
+      for (i = 0; i < 16; i++) {
+        chips.push({ t: 'b' + i, on: (i < B), done: (i < st.wb), cur: (i === st.wb - 1) });
+      }
+      note4 = inInput
+        ? ('输入阶段：' + st.sa + ' 次 smem atomic，global atomic 仍为 0；私有副本占 ' + st.smem + ' B')
+        : ('归约进度 ' + st.wb + '/' + B + '；global atomic 累计 ' + st.ga + ' 次；smem 副本 ' + st.smem + ' B');
+    }
+    txt('c09dm-lbl4', lbl4);
+    for (i = 0; i < 16; i++) {
+      var ch = chips[i];
+      vis('c09dm-ch' + i, ch.on); vis('c09dm-chv' + i, ch.on);
+      if (!ch.on) { continue; }
+      txt('c09dm-chv' + i, ch.t);
+      set('c09dm-ch' + i, 'fill', ch.cur ? '#fbe3cc' : (ch.done ? '#d9f0e2' : '#f6f8fa'));
+      set('c09dm-ch' + i, 'stroke', ch.cur ? '#e8862a' : (ch.done ? '#2f9e63' : '#e3e7ee'));
+    }
+    txt('c09dm-note4', note4);
+
+    // 输出卡片
+    var html = '';
+    html += card('global atomic 次数', String(st.ga), mode === 'priv' ? '写回阶段 B×G（此处 G=1）' : (mode === 'warp' ? '聚合后，朴素需 16' : '每个输入一次'), st.ga > 8 ? 'warnv' : 'okv');
+    html += card('smem atomic 次数', String(st.sa), mode === 'priv' ? '片上，不出 SM' : '本模式无 smem 副本');
+    html += card('最大冲突路数 max k', String(st.maxk), mode === 'warp' ? '聚合前的 warp 内最大命中数' : '同一 bin 上必须串行的更新数', st.maxk >= 4 ? 'warnv' : 'okv');
+    html += card('串行步数（模型）', String(st.steps), mode === 'warp' ? '每组聚合后 1 步' : '各组 max k 之和 + 归约步', st.steps >= 8 ? 'warnv' : 'okv');
+    html += card('smem 字节数', String(st.smem), mode === 'priv' ? ('B×4 = ' + B + '×4') : '0（未私有化）');
+    html += card('当前帧', step + ' / ' + st.total, !inInput ? ('归约 bin ' + (st.wb - 1)) : (cur >= 0 ? ('输入 data[' + cur + '] = ' + data[cur]) : '初始状态'));
+    g('c09dm-out').innerHTML = html;
+
+    // 不变量说明
+    var note;
+    if (step === 0) {
+      note = '初始状态：直方图全 0，尚未发射任何 atomic。按「下一步」逐条揭示输入；同组 lane 在真实硬件里是同时发射的，步进器只是为了让你看清排队过程。';
+    } else if (inInput) {
+      var bcur = st.bins[cur], qq = st.queue[bcur];
+      note = '帧 ' + step + '/' + st.total + '：处理 data[' + cur + '] = ' + data[cur] + ' → bin ' + bcur + '。' +
+             '组 ' + st.curg + ' 已揭示 ' + (st.rev - st.curg * W) + '/' + W + ' 条 lane，bin ' + bcur + ' 上排队 k=' + qq +
+             (qq > 1 ? '（这 ' + qq + ' 次更新必须串行）' : '（无冲突）') + '。';
+      if (mode === 'priv') { note += ' 本次是 smem atomic，global 计数不动。'; }
+      if (mode === 'warp') { note += ' 聚合在本组最后一条 lane 揭示时才发射，携带 k。'; }
+      if (step === 16 && mode === 'priv') { note += ' 输入阶段结束，接下来是归约阶段。'; }
+    } else {
+      note = '归约帧 ' + st.wb + '/' + B + '：把 smem_hist[' + (st.wb - 1) + '] = ' + st.hist[st.wb - 1] +
+             ' 加到 global hist[' + (st.wb - 1) + ']，一次 global atomicAdd。各 bin 地址不同 → warp 内无冲突；但真实多 block 时跨 block 仍会冲突（§4.4）。';
+    }
+    if (step === st.total && st.total > 0) {
+      note += ' 完成：global ' + st.ga + ' 次 / smem ' + st.sa + ' 次 / 串行步 ' + st.steps + ' / max k ' + st.maxk + '。';
+    }
+    txt('c09dm-note', note);
+  }
+
+  function go(d) {
+    var p = params();
+    var total = c09model(p.data, p.B, p.W, p.mode, 0).total;
+    step = Math.max(0, Math.min(total, step + d));
+    render();
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c09p-play').textContent = '播放'; } }
+  function clamp() {
+    var p = params();
+    var total = c09model(p.data, p.B, p.W, p.mode, 0).total;
+    if (step > total) { step = total; }
+  }
+  function changed() { stop(); clamp(); render(); }
+
+  g('c09p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c09p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c09p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c09p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    var p = params();
+    var total = c09model(p.data, p.B, p.W, p.mode, 0).total;
+    if (step >= total) { step = 0; }
+    g('c09p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= total) { stop(); } else { go(1); } }, 260);
+  });
+  g('c09s-warp').addEventListener('input', changed);
+  g('c09s-bins').addEventListener('change', changed);
+  g('c09s-mode').addEventListener('change', changed);
+  g('c09s-dist').addEventListener('change', changed);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = {
+    pre1: { d: 'U', B: 16, m: 'global', w: 1 },
+    pre2: { d: 'S', B: 4, m: 'global', w: 1 },
+    pre3: { d: 'S', B: 4, m: 'global', w: 2 },
+    pre4: { d: 'U', B: 4, m: 'priv', w: 1 },
+    pre5: { d: 'S', B: 4, m: 'warp', w: 1 }
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (!v) { return; }
+      g('c09s-dist').value = v.d; g('c09s-bins').value = String(v.B);
+      g('c09s-mode').value = v.m; g('c09s-warp').value = String(v.w);
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

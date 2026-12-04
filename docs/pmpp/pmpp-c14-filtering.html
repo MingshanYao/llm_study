@@ -1,0 +1,1205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 14 章：Filtering——谓词选出谁，scan 决定它站哪，选择率决定值不值</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 14 章：Filtering——谓词选出谁，scan 决定它站哪，选择率决定值不值</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c13-sorting.html">← 13 排序</a>
+  <a class="here">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a class="here">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 14 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 14 章 Filtering</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本篇小节划分与展开均为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表（表 0-1 / 表 0-2）；<a href="pmpp-c06-performance.html">第 6 章</a>的合并访存与 32B sector 口径；<a href="pmpp-c09-histogram.html">第 9 章</a>的原子操作冲突；<a href="pmpp-c11-scan.html">第 11 章</a>的 exclusive scan。本章是 scan 的第一个「杀手级应用」。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「<b>输出长度事先未知的并行问题怎么写</b>」。stream compaction（流紧凑化）是稀疏负载的入口：MoE 路由、稀疏注意力、BFS 前沿、图形剔除，底下全是同一个 predicate → scan → scatter 三段式。本章同时给出一个反直觉的定量结论：<b>紧凑化单看一次下游几乎永远不划算</b>，它的价值在复用与访存形态。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 把「过滤」定义成一个精确的并行问题：稳定地把满足谓词的元素紧凑到输出前部，难点是 <b>M 事先未知</b>；② 看懂反面教材——<code>atomicAdd</code> 抢位置为什么不稳定、什么时候其实够用；③ 掌握三段式骨架 <b>predicate → exclusive scan → scatter</b>，并能对 N=8 逐行手算；④ 建立<b>选择率收益账</b>：推出盈亏平衡选择率 \(s^*\)，理解「c_comp=3 遍、c_down=1 遍、k=1 时永远亏」这个反直觉结论；⑤ 看清两端陷阱（低 s 的写放大、高 s 的白忙）与分块/融合实现；⑥ demo 计算器 + 工程侧栏：MoE token 丢弃与专家路由、稀疏注意力 KV block 选择、CUB <code>DeviceSelect</code>。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#problem">问题定义：输出长度未知的「紧凑化」</a></li>
+  <li><a href="#atomic">反面教材：atomicAdd 抢位置，简单但不稳定</a></li>
+  <li><a href="#pipeline">三段式骨架：predicate → scan → scatter</a></li>
+  <li><a href="#hand">手算 N=8：两个谓词逐行推演</a></li>
+  <li><a href="#cost">访存量与收益账：选择率如何决定盈亏</a></li>
+  <li><a href="#traps">两端陷阱：低选择率的写放大，高选择率的白忙</a></li>
+  <li><a href="#blocked">分块紧凑化与融合：把三段式压进一个 kernel</a></li>
+  <li><a href="#kernel">完整教学 kernel 与数值等价性验证</a></li>
+  <li><a href="#general">谓词的泛化：分桶、加权、多路 compaction</a></li>
+  <li><a href="#demo">交互 demo：选择率 → 紧凑化盈亏计算器</a></li>
+  <li><a href="#eng">工程侧栏：MoE 路由、稀疏注意力、CUB 与图形剔除</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<div class="infer">本章是《Programming Massively Parallel Processors》第 5 版的<b>新增章</b>。我们只有出版社公布的章节标题「Filtering」与要点说明，<b>没有原书正文</b>：本章主题依据出版社章节标题与要点说明，具体展开（小节划分、例题、成本模型、图、demo、习题）为作者自有组织，<b>未与原书正文核对</b>。引用只到章级，不标页码、不摘逐字引文、不编小节号。本章所有 CUDA 代码为教学简化示意，本机（darwin/arm64）无 nvcc、无 NVIDIA GPU，未编译未运行；数值行为由 python3/numpy 镜像独立复核，性能数字只来自<a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a> 的官方规格推算。</div>
+
+<h2 id="problem">1. 问题定义：输出长度未知的「紧凑化」</h2>
+
+<p>先把问题说精确。给定输入数组 \(x[0..N)\) 和一个<b>谓词</b> \(p(x)\)（返回 true/false 的纯函数），stream compaction（流紧凑化）要求：</p>
+
+<div class="box"><span class="bt">定义</span>把满足 \(p\) 的元素<b>紧凑地</b>放进输出数组 <code>out</code> 的前部，<b>保持它们在输入中的相对顺序</b>（稳定），并报告输出长度 \(M = \sum_i p(x_i)\)。不满足谓词的元素不出现在输出里，输出中不留空洞。</div>
+
+<p>三个词各有分量。<b>紧凑</b>：输出是密集的 \(M\) 个元素，而不是「原地打标记」——后者下游还得带着 mask 遍历全部 \(N\) 个位置，稀疏负载的访存一点没省。<b>稳定</b>：相等元素（以及所有被选中元素）保持输入顺序，这让结果可复现、可测试，也让下游可以依赖顺序（例如 MoE 算完要按原顺序 unpermute 回去）。<b>M 未知</b>：这是并行化的真正难点——</p>
+
+<div class="keypoint"><b>难点不在「判断谁被选中」</b>（每个线程独立算谓词，天然并行），<b>而在「每个被选中的元素该写到哪个下标」</b>：输出下标取决于它前面有多少个被选中，这是一个跨元素的全局依赖。第 11 章的 exclusive scan 恰好就是算这个的。</div>
+
+<p>为什么值得专门一章？因为一大类真实负载都是「先筛掉大多数，再对少数做重活」：MoE 里被丢弃/被路由的 token、稀疏注意力里被选中的 KV block、BFS 每一层的前沿节点、图形里通过视锥剔除的图元。它们的共同结构是：<b>筛选便宜、后续处理贵、且后续处理只想碰被选中的那些</b>。compaction 就是把「只想碰」变成「真的只碰」的那一步。它值不值，取决于选择率 \(s = M/N\)——这是本章的定量主线（§5）。</p>
+
+<div class="trap">「过滤」不等于「删除」。原地把不满足谓词的位置清零/置 NaN 不是 compaction：数组长度还是 \(N\)，下游访存还是 \(N\)。compaction 的交付物是<b>一个更短的密集数组 + 它的长度 M</b>，两者缺一不可——只写数据不回报 M，下游根本不知道读到哪里停。</div>
+
+<h2 id="atomic">2. 反面教材：atomicAdd 抢位置，简单但不稳定</h2>
+
+<p>最直觉的并行写法：全局放一个计数器，谁被选中谁就 <code>atomicAdd(&amp;count, 1)</code> 抢一个槽位，拿到几就写几：</p>
+
+<pre><code class="language-cpp">// 教学简化示意（未编译未运行）：atomic 抢位版 compaction
+// 简单、单 kernel、不需要 scan —— 但输出顺序不稳定
+__global__ void compact_atomic(const float* x, float* out, int n, int* count) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n &amp;&amp; x[i] &gt; 3.0f) {
+        int slot = atomicAdd(count, 1);   // 抢一个槽位：返回值 = 抢到的下标
+        out[slot] = x[i];                 // 立刻写出去
+    }
+}
+// 调用前 count 必须清零；调用后 *count 就是 M</code></pre>
+
+<p>这个 kernel 完全正确——<b>作为集合</b>它输出了所有被选中的元素，M 也对。问题出在顺序：<code>slot</code> 的分配顺序 = 各线程的 atomicAdd <b>到达计数器的先后</b>，而这取决于 warp 调度、SM 占用、甚至缓存状态。同一个输入跑两次，可能得到 <code>[7,4,6]</code>，也可能得到 <code>[4,7,6]</code>。图 14-2 把两种机制画在一起。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同一输入下 atomic 抢位与 scan 定位的输出顺序对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c14f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一输入，两种输出顺序：稳定性由定位机制决定</text>
+
+  <text x="198" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=0</text>
+  <text x="262" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=1</text>
+  <text x="326" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=2</text>
+  <text x="390" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=3</text>
+  <text x="454" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=4</text>
+  <text x="518" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=5</text>
+  <text x="582" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=6</text>
+  <text x="646" y="46" font-size="11" fill="#5a6272" text-anchor="middle">i=7</text>
+  <text x="150" y="78" font-size="12" fill="#1a1f2e" text-anchor="end">输入 x</text>
+  <rect x="170" y="54" width="56" height="36" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="234" y="54" width="56" height="36" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="298" y="54" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="362" y="54" width="56" height="36" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="426" y="54" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="490" y="54" width="56" height="36" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="554" y="54" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="618" y="54" width="56" height="36" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <text x="198" y="78" font-size="13" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="262" y="78" font-size="13" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="326" y="78" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">7</text>
+  <text x="390" y="78" font-size="13" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="454" y="78" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">4</text>
+  <text x="518" y="78" font-size="13" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="582" y="78" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">6</text>
+  <text x="646" y="78" font-size="13" fill="#1a1f2e" text-anchor="middle">3</text>
+
+  <line x1="160" y1="96" x2="160" y2="250" stroke="#5a6272" stroke-width="1.3"/>
+  <line x1="160" y1="152" x2="167" y2="152" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f2a)"/>
+  <line x1="160" y1="252" x2="167" y2="252" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f2a)"/>
+
+  <text x="150" y="156" font-size="12" font-weight="bold" fill="#e8862a" text-anchor="end">atomic 抢位</text>
+  <rect x="170" y="134" width="56" height="36" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <rect x="234" y="134" width="56" height="36" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <rect x="298" y="134" width="56" height="36" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <text x="198" y="158" font-size="13" fill="#1a1f2e" text-anchor="middle">4</text>
+  <text x="262" y="158" font-size="13" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="326" y="158" font-size="13" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="198" y="186" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=4</text>
+  <text x="262" y="186" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=2</text>
+  <text x="326" y="186" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=6</text>
+  <text x="420" y="150" font-size="11" fill="#b3261e">顺序由 atomicAdd 返回先后决定，warp 调度一变就变 → 不稳定</text>
+  <text x="420" y="170" font-size="11" fill="#b3261e">高选择率时所有线程抢同一个计数器 → 串行化（第 9 章）</text>
+
+  <text x="150" y="256" font-size="12" font-weight="bold" fill="#2f9e63" text-anchor="end">scan 定位</text>
+  <rect x="170" y="234" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="234" y="234" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="298" y="234" width="56" height="36" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <text x="198" y="258" font-size="13" fill="#1a1f2e" text-anchor="middle">7</text>
+  <text x="262" y="258" font-size="13" fill="#1a1f2e" text-anchor="middle">4</text>
+  <text x="326" y="258" font-size="13" fill="#1a1f2e" text-anchor="middle">6</text>
+  <text x="198" y="286" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=2</text>
+  <text x="262" y="286" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=4</text>
+  <text x="326" y="286" font-size="11" fill="#5a6272" text-anchor="middle">来自 i=6</text>
+  <text x="420" y="250" font-size="11" fill="#1f7a49">pos[i] 由数据位置唯一决定，与调度无关 → 稳定</text>
+  <text x="420" y="270" font-size="11" fill="#1f7a49">同一输入永远得到同一输出：可复现、可测试、下游可依赖顺序</text>
+
+  <text x="450" y="322" font-size="11" fill="#5a6272" text-anchor="middle">稳定性 = 被选中元素保持输入中的相对顺序；它是算法性质，不是运气</text>
+</svg>
+</div>
+<p class="cap"><b>图 14-2</b>｜输入 x = [3,1,7,0,4,1,6,3]，谓词 x &gt; 3 选中 i=2,4,6 三个元素。atomic 抢位的输出顺序是「某次调度下」的 [4,7,6]，换一次运行可能不同；scan 定位的输出永远是 [7,4,6]，因为下标由 pos[i] = 前缀选中数唯一决定。图中 atomic 一行的顺序为教学构造的可能结果之一。</p>
+
+<p>除了不稳定，还有第二笔账：<b>冲突</b>。所有被选中的线程抢的是<b>同一个</b>计数器地址。第 9 章讲过，同地址 atomic 会被串行化——选择率 s 越高，参与抢位的线程越多，冲突越重。s=100% 时它退化成「N 个线程排队过一个独木桥」。</p>
+
+<div class="infer">那它什么时候<b>够用</b>？当顺序无关紧要时：比如选出来只是为了求和/求最大值（下游是归约，第 10 章）、或者选出来之后反正要排序（第 13 章）、或者写入的是集合语义的桶。此时 atomic 版单 kernel、零中间数组、代码三行，是合理的工程选择。<b>「不稳定」是性质不是 bug</b>——先问下游要不要顺序，再决定用哪套骨架。另外在极低选择率（s ≪ 1%）时抢位线程本来就少，冲突也可忽略。</div>
+
+<h2 id="pipeline">3. 三段式骨架：predicate → scan → scatter</h2>
+
+<p>要稳定，输出下标就必须由<b>数据位置</b>而不是<b>到达顺序</b>决定。元素 i 的输出下标应该是什么？——「在 i 之前有多少个被选中的元素」。把这个量记作 pos[i]：</p>
+
+<div class="formula">
+\[ \mathrm{flag}[i] = p(x_i)\ ?\ 1 : 0,\qquad \mathrm{pos}[i] = \sum_{j&lt;i} \mathrm{flag}[j],\qquad \mathrm{out}[\mathrm{pos}[i]] = x_i \ \ \text{if}\ \ \mathrm{flag}[i]=1 \]
+</div>
+
+<p>pos 恰好是 flag 的 <b>exclusive prefix sum</b>（第 11 章）：不含自身的前缀和。于是整个算法拆成三段，每段都是已学过的模式：</p>
+
+<table>
+<tr><th>段</th><th>做什么</th><th>并行形态</th><th>来自哪章</th></tr>
+<tr><td>① predicate / map</td><td>每线程独立算 <code>flag[i] = p(x[i])</code></td><td>纯 map，无依赖，完美合并读写</td><td>第 1–3 章的基本功</td></tr>
+<tr><td>② exclusive scan</td><td><code>pos[i] = Σ_{j&lt;i} flag[j]</code>，即「我前面有几个被选中」</td><td>scan，\(O(N)\) work、\(O(\log N)\) step</td><td><a href="pmpp-c11-scan.html">第 11 章</a></td></tr>
+<tr><td>③ scatter</td><td><code>if (flag[i]) out[pos[i]] = x[i]</code></td><td>每线程至多写一次，写地址互不冲突</td><td>本章</td></tr>
+</table>
+
+<p>输出长度也有了闭式：\(M = \mathrm{pos}[N-1] + \mathrm{flag}[N-1]\)（最后一个元素的 exclusive 前缀和加上它自己），或者直接用 inclusive scan 的最后一个元素。<b>不需要任何 atomic</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三段式数据流：x 到 flag 到 pos 到 out，N=8 格子对齐">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c14f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#2456c4"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三段式数据流：N=8，p(x) = (x &gt; 3)</text>
+
+  <text x="140" y="48" font-size="11" fill="#5a6272" text-anchor="end">i =</text>
+  <text x="185" y="48" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="263" y="48" font-size="11" fill="#5a6272" text-anchor="middle">1</text>
+  <text x="341" y="48" font-size="11" fill="#5a6272" text-anchor="middle">2</text>
+  <text x="419" y="48" font-size="11" fill="#5a6272" text-anchor="middle">3</text>
+  <text x="497" y="48" font-size="11" fill="#5a6272" text-anchor="middle">4</text>
+  <text x="575" y="48" font-size="11" fill="#5a6272" text-anchor="middle">5</text>
+  <text x="653" y="48" font-size="11" fill="#5a6272" text-anchor="middle">6</text>
+  <text x="731" y="48" font-size="11" fill="#5a6272" text-anchor="middle">7</text>
+
+  <text x="140" y="86" font-size="12" fill="#1a1f2e" text-anchor="end">x[i]</text>
+  <rect x="150" y="60" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="228" y="60" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="306" y="60" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="384" y="60" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="462" y="60" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="540" y="60" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="618" y="60" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="696" y="60" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <text x="185" y="86" font-size="14" fill="#1a1f2e" text-anchor="middle">3</text>
+  <text x="263" y="86" font-size="14" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="341" y="86" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">7</text>
+  <text x="419" y="86" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="497" y="86" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">4</text>
+  <text x="575" y="86" font-size="14" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="653" y="86" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">6</text>
+  <text x="731" y="86" font-size="14" fill="#1a1f2e" text-anchor="middle">3</text>
+
+  <text x="150" y="126" font-size="11" fill="#5a6272">① predicate：flag[i] = (x[i] &gt; 3) ? 1 : 0</text>
+  <text x="140" y="166" font-size="12" fill="#1a1f2e" text-anchor="end">flag[i]</text>
+  <rect x="150" y="140" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="228" y="140" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="306" y="140" width="70" height="40" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <rect x="384" y="140" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="462" y="140" width="70" height="40" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <rect x="540" y="140" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="618" y="140" width="70" height="40" fill="#fbe3cc" stroke="#e8862a" rx="4"/>
+  <rect x="696" y="140" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <text x="185" y="166" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="263" y="166" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="341" y="166" font-size="14" font-weight="bold" fill="#e8862a" text-anchor="middle">1</text>
+  <text x="419" y="166" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="497" y="166" font-size="14" font-weight="bold" fill="#e8862a" text-anchor="middle">1</text>
+  <text x="575" y="166" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="653" y="166" font-size="14" font-weight="bold" fill="#e8862a" text-anchor="middle">1</text>
+  <text x="731" y="166" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+
+  <text x="150" y="206" font-size="11" fill="#5a6272">② exclusive scan：pos[i] = 我前面有几个被选中</text>
+  <text x="140" y="246" font-size="12" fill="#1a1f2e" text-anchor="end">pos[i]</text>
+  <rect x="150" y="220" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="228" y="220" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="306" y="220" width="70" height="40" fill="#eef3fc" stroke="#2456c4" rx="4"/>
+  <rect x="384" y="220" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="462" y="220" width="70" height="40" fill="#eef3fc" stroke="#2456c4" rx="4"/>
+  <rect x="540" y="220" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <rect x="618" y="220" width="70" height="40" fill="#eef3fc" stroke="#2456c4" rx="4"/>
+  <rect x="696" y="220" width="70" height="40" fill="#f6f8fa" stroke="#c9d2e0" rx="4"/>
+  <text x="185" y="246" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="263" y="246" font-size="14" fill="#1a1f2e" text-anchor="middle">0</text>
+  <text x="341" y="246" font-size="14" font-weight="bold" fill="#2456c4" text-anchor="middle">0</text>
+  <text x="419" y="246" font-size="14" fill="#1a1f2e" text-anchor="middle">1</text>
+  <text x="497" y="246" font-size="14" font-weight="bold" fill="#2456c4" text-anchor="middle">1</text>
+  <text x="575" y="246" font-size="14" fill="#1a1f2e" text-anchor="middle">2</text>
+  <text x="653" y="246" font-size="14" font-weight="bold" fill="#2456c4" text-anchor="middle">2</text>
+  <text x="731" y="246" font-size="14" fill="#1a1f2e" text-anchor="middle">3</text>
+
+  <line x1="341" y1="262" x2="187" y2="306" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c14f1a)"/>
+  <line x1="497" y1="262" x2="265" y2="306" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c14f1a)"/>
+  <line x1="653" y1="262" x2="343" y2="306" stroke="#2456c4" stroke-width="1.6" marker-end="url(#c14f1a)"/>
+  <text x="520" y="290" font-size="11" fill="#5a6272">③ scatter：flag[i]=1 时 out[pos[i]] = x[i]</text>
+
+  <text x="140" y="336" font-size="12" fill="#1a1f2e" text-anchor="end">out[j]</text>
+  <rect x="150" y="310" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="228" y="310" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <rect x="306" y="310" width="70" height="40" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <text x="185" y="336" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">7</text>
+  <text x="263" y="336" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">4</text>
+  <text x="341" y="336" font-size="14" font-weight="bold" fill="#1f7a49" text-anchor="middle">6</text>
+  <text x="420" y="336" font-size="13" fill="#1a1f2e">M = pos[7] + flag[7] = 3 + 0 = 3</text>
+  <text x="185" y="366" font-size="11" fill="#5a6272" text-anchor="middle">j=0</text>
+  <text x="263" y="366" font-size="11" fill="#5a6272" text-anchor="middle">j=1</text>
+  <text x="341" y="366" font-size="11" fill="#5a6272" text-anchor="middle">j=2</text>
+  <text x="450" y="388" font-size="11" fill="#5a6272" text-anchor="middle">pos 单调 ⇒ 写地址在输出空间连续：这是紧凑化保住合并访存的关键</text>
+</svg>
+</div>
+<p class="cap"><b>图 14-1</b>｜四行格子按 i 对齐。绿色 = 被选中，橙色 = flag=1，蓝色 = 参与 scatter 的 pos。注意 pos 行：被选中元素的 pos 恰好是 0,1,2——它们在输出里肩并肩。三条蓝箭头就是 scatter：i=2→out[0]，i=4→out[1]，i=6→out[2]。</p>
+
+<p>三段式还有两个容易被忽略的好性质：</p>
+
+<ul>
+  <li><b>写无冲突</b>：pos 在选中元素上严格递增，所以任意两个线程的写地址不同——不需要 atomic，不需要锁，结果与调度无关。</li>
+  <li><b>写在输出空间是连续的</b>：一个 warp 里被选中的线程写的是 <code>out</code> 中一段连续区间。低选择率时这段区间很短（§6 会算这笔账），但它<b>不是随机散射</b>——「scatter」这个名字容易让人误以为写是随机的，其实随机的是「哪些线程参与写」，不是「写到哪」。</li>
+</ul>
+
+<h2 id="hand">4. 手算 N=8：两个谓词逐行推演</h2>
+
+<p>取 \(x = [3,1,7,0,4,1,6,3]\)（与图 14-1 相同），谓词 \(p_1(x) = (x &gt; 3)\)。逐行推演：</p>
+
+<table>
+<tr><th>i</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr>
+<tr><td>x[i]</td><td>3</td><td>1</td><td><b>7</b></td><td>0</td><td><b>4</b></td><td>1</td><td><b>6</b></td><td>3</td></tr>
+<tr><td>① flag[i]</td><td>0</td><td>0</td><td>1</td><td>0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr><td>② pos[i]（exclusive）</td><td>0</td><td>0</td><td>0</td><td>1</td><td>1</td><td>2</td><td>2</td><td>3</td></tr>
+<tr><td>③ scatter 目标</td><td>—</td><td>—</td><td>out[0]=7</td><td>—</td><td>out[1]=4</td><td>—</td><td>out[2]=6</td><td>—</td></tr>
+</table>
+
+<p>读法：pos[4]=1 是因为 i=4 之前只有 i=2 一个被选中；pos[6]=2 是因为前面有 i=2,4 两个。最后 \(M = \mathrm{pos}[7]+\mathrm{flag}[7] = 3+0 = 3\)，<b>out = [7,4,6]</b>，顺序与输入一致（7 在 4 前、4 在 6 前）。</p>
+
+<p>换第二个谓词 \(p_2(x) = (x \bmod 2 = 1)\)（选奇数），同一输入：</p>
+
+<table>
+<tr><th>i</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr>
+<tr><td>x[i]</td><td><b>3</b></td><td><b>1</b></td><td><b>7</b></td><td>0</td><td>4</td><td><b>1</b></td><td>6</td><td><b>3</b></td></tr>
+<tr><td>① flag[i]</td><td>1</td><td>1</td><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td><td>1</td></tr>
+<tr><td>② pos[i]</td><td>0</td><td>1</td><td>2</td><td>3</td><td>3</td><td>3</td><td>4</td><td>4</td></tr>
+<tr><td>③ scatter 目标</td><td>out[0]=3</td><td>out[1]=1</td><td>out[2]=7</td><td>—</td><td>—</td><td>out[3]=1</td><td>—</td><td>out[4]=3</td></tr>
+</table>
+
+<p>\(M = \mathrm{pos}[7]+\mathrm{flag}[7] = 4+1 = 5\)，<b>out = [3,1,7,1,3]</b>。注意 i=5 和 i=7 的两个相同值 1、3 都按原序保留——稳定性对重复值同样成立。下面用 numpy 把两段手算镜像复核（exclusive scan 用「inclusive 前缀和错一位」构造，与第 11 章定义一致）：</p>
+
+<pre><code class="language-python">import numpy as np
+x = np.array([3,1,7,0,4,1,6,3])
+for name, flag in [("x&gt;3", (x&gt;3).astype(int)), ("x%2==1", (x%2==1).astype(int))]:
+    pos = np.concatenate([[0], np.cumsum(flag)[:-1]])   # exclusive scan
+    M = int(pos[-1] + flag[-1])
+    out = np.zeros(M, dtype=x.dtype)
+    for i in range(len(x)):
+        if flag[i]: out[pos[i]] = x[i]                  # scatter
+    print(name, "flag=", flag.tolist(), "pos=", pos.tolist(), "M=", M, "out=", out.tolist())</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<br>
+<code>x&gt;3 flag= [0, 0, 1, 0, 1, 0, 1, 0] pos= [0, 0, 0, 1, 1, 2, 2, 3] M= 3 out= [7, 4, 6]</code><br>
+<code>x%2==1 flag= [1, 1, 1, 0, 0, 1, 0, 1] pos= [0, 1, 2, 3, 3, 3, 4, 4] M= 5 out= [3, 1, 7, 1, 3]</code><br>
+与两张手算表逐格一致。</p>
+
+<h2 id="cost">5. 访存量与收益账：选择率如何决定盈亏</h2>
+
+<p>三段式写出来了，但<b>该不该用</b>是另一回事。紧凑化自己要多搬好几遍数据，它省的是下游。这一节把两边的账都摊开。所有硬件数字取自<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>（A100 2039 GB/s、H100 3350 GB/s、RTX 4090 1008 GB/s），不另行复述。</p>
+
+<h3>5.1 先算抽象账：盈亏平衡选择率</h3>
+
+<p>把成本统一折算成「<b>遍访存</b>」：1 遍 = 把 \(N\) 个元素各读/写一次，即 \(N \cdot w\) 字节（\(w\) 为元素宽度）。设：</p>
+
+<table>
+<tr><th>记号</th><th>含义</th><th>口径</th></tr>
+<tr><td>\(s = M/N\)</td><td>选择率</td><td>0 ≤ s ≤ 1</td></tr>
+<tr><td>\(c_{\text{comp}}\)</td><td>紧凑化本身的成本</td><td>每输入元素折算几遍访存</td></tr>
+<tr><td>\(c_{\text{down}}\)</td><td>下游 kernel 每处理一个元素的成本</td><td>同上；纯搬运 kernel ≈ 1，重计算 kernel ≫ 1</td></tr>
+<tr><td>\(k\)</td><td>紧凑化结果被下游复用的次数</td><td>紧凑化做一次，下游跑 k 遍</td></tr>
+</table>
+
+<p>不做紧凑化：下游每遍都处理 \(N\) 个元素，k 遍共 \(k \cdot c_{\text{down}} \cdot N\)。做紧凑化：付 \(c_{\text{comp}} \cdot N\)，之后每遍只处理 \(M = sN\) 个。净收益（以遍访存为单位，除以 N）：</p>
+
+<div class="formula">
+\[ \frac{\text{净收益}}{N} = k \cdot c_{\text{down}} \cdot (1-s) - c_{\text{comp}} \quad\Longrightarrow\quad \boxed{\,s^* = 1 - \frac{c_{\text{comp}}}{k \cdot c_{\text{down}}}\,} \]
+</div>
+
+<p>当 \(s &lt; s^*\) 时划算。现在代入一组最朴素的数字：紧凑化 3 遍访存（\(c_{\text{comp}}=3\)），下游是纯搬运（\(c_{\text{down}}=1\)）：</p>
+
+<table>
+<tr><th>k（下游复用次数）</th><th>1</th><th>4</th><th>8</th><th>下游换成重计算 \(c_{\text{down}}=10\)，k=1</th></tr>
+<tr><td>\(s^* = 1 - 3/(k \cdot c_{\text{down}})\)</td><td><b>−2（无解）</b></td><td>0.25</td><td>0.625</td><td>0.70</td></tr>
+<tr><td>解读</td><td>任何选择率都亏</td><td>s&lt;25% 才赚</td><td>s&lt;62.5% 才赚</td><td>下游够贵，一次就赚</td></tr>
+</table>
+
+<div class="keypoint"><b>本章最反直觉的结论：</b>若紧凑化花 3 遍访存、下游只是 1 遍访存、且只跑一次，那么 <b>s* = 1 − 3 = −2 &lt; 0：无论选择率多低都不划算</b>——你为了省 0.95 遍（s=5% 时下游省下的），先付了 3 遍。紧凑化要赚钱，只有两条路：<b>① 下游被复用多次（k 大）；② 下游每元素成本远高于一次搬运（c_down 大，比如重计算或多次 gather）</b>。这就是为什么真实系统里 compaction 几乎总是出现在「筛一次、算很多遍」或「筛完做重活」的位置。</div>
+
+<div class="infer">上面的成本模型是<b>高度简化的教学模型</b>：它把一切成本折成「遍访存」，忽略了 kernel 启动开销、L2 命中（中间数组可能根本不落 DRAM，见 §5.2）、计算与访存的重叠、以及下游因为数据变密集而获得的合并访存改善（这部分收益没被计入，所以模型<b>低估</b>紧凑化的价值）。它给出的 s* 是数量级判断，不是精确阈值。真实决策请 profiling。</div>
+
+<h3>5.2 再算具体账：三段式到底搬多少字节</h3>
+
+<p>抽象账里的 \(c_{\text{comp}}=3\) 是理想化的。现在给一个<b>明确口径</b>的具体模型，也是本章 demo 用的模型。假设：</p>
+
+<ul>
+  <li>元素宽度 \(w\) 字节（fp16=2 / fp32=4 / fp64=8）；<code>flag</code> 与 <code>pos</code> 都用 <b>int32（4 B）</b>存——scan 需要整数加法，这是 CUB 等实现的常见选择；</li>
+  <li>实现为<b>三个 kernel</b>：predicate、exclusive scan、scatter；scan 用 decoupled-lookback 单遍实现（第 11 章），读 flag 一遍、写 pos 一遍，共 <b>2 遍索引数组</b>；若用「reduce-then-scan」两遍实现则是 3 遍，账略差；</li>
+  <li>scatter 读 x、读 flag、读 pos，写 out；</li>
+  <li>所有读写都按 DRAM 流量记（保守上界，忽略 L2）；block 级小数组（blockSums 等）忽略，要求 \(N \gg \text{blockDim}\)。</li>
+</ul>
+
+<table>
+<tr><th>阶段</th><th>读</th><th>写</th><th>字节数</th></tr>
+<tr><td>① predicate</td><td>x：N·w</td><td>flag：4N</td><td>N·w + 4N</td></tr>
+<tr><td>② scan</td><td>flag：4N</td><td>pos：4N</td><td>8N</td></tr>
+<tr><td>③ scatter</td><td>x：N·w；flag：4N；pos：4N</td><td>out：M·w</td><td>N·w + 8N + M·w</td></tr>
+<tr><td><b>合计</b></td><td colspan="2">\(B_{\text{comp}} = (2+s)\,N w + 20N\)</td><td>折算 \(c_{\text{comp}} = 2 + s + 20/w\) 遍</td></tr>
+</table>
+
+<div class="formula">
+\[ B_{\text{comp}} = \underbrace{2Nw}_{\text{x 读两遍}} + \underbrace{20N}_{\text{flag/pos 共 5 遍 int32}} + \underbrace{Mw}_{\text{out 写一遍}},\qquad B_{\text{saved}} = k \cdot c_{\text{down}} \cdot (N-M)\, w \]
+</div>
+
+<p>注意 \(c_{\text{comp}}\) 里的 \(20/w\) 项：<b>元素越窄，索引开销占比越大</b>。fp32 时 \(c_{\text{comp}} = 7+s\)；fp16 时 \(12+s\)；fp64 时 \(4.5+s\)。对 fp16 数据，光 flag/pos 就要搬 10 遍元素宽度——这是「用 int32 存索引」的代价，也是工业实现要把索引压缩、把中间数组留在片上的原因（§7）。令净收益为零解出具体口径的盈亏平衡点：</p>
+
+<div class="formula">
+\[ s^* = \frac{k \cdot c_{\text{down}} - 2 - 20/w}{k \cdot c_{\text{down}} + 1} \]
+</div>
+
+<p>三个案例（python3 复核，完整预置账见 §10 demo）：\(N=2^{20}\)、fp32、A100：</p>
+
+<table>
+<tr><th>场景</th><th>s</th><th>c_down</th><th>k</th><th>\(c_{\text{comp}}\)（遍）</th><th>下游节省（遍）</th><th>净收益（遍/元素）</th><th>\(s^*\)</th></tr>
+<tr><td>稀疏注意力，下游复用 8 次</td><td>5%</td><td>1</td><td>8</td><td>7.05</td><td>7.60</td><td><b>+0.55</b></td><td>11.11%</td></tr>
+<tr><td>高选择率，下游只跑一次</td><td>90%</td><td>1</td><td>1</td><td>7.90</td><td>0.10</td><td><b>−7.80</b></td><td>无解（−3）</td></tr>
+<tr><td>边界案例：下游稍贵、复用 4 次</td><td>50%</td><td>4</td><td>4</td><td>7.50</td><td>8.00</td><td><b>+0.50</b></td><td>52.94%</td></tr>
+</table>
+
+<pre><code class="language-python">import math
+def model(N, s_pct, w, c_down, k, bw_gbs):
+    s = s_pct / 100.0
+    M = math.floor(N * s + 0.5)
+    B_comp = 2*N*w + 20*N + M*w          # 三段式（教学口径）
+    saved  = k * c_down * (N - M) * w    # 下游节省
+    s_star = (k*c_down - 2 - 20.0/w) / (k*c_down + 1)
+    return M, B_comp, saved, saved - B_comp, s_star
+print(model(1048576, 5, 4, 1, 8, 2039))
+print(model(1048576, 90, 4, 1, 1, 3350))
+print(model(1048576, 50, 4, 4, 4, 1008))</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑；元组 = M, B_comp, saved, net, s*）：<br>
+<code>(52429, 29569844, 31876704, 2306860, 0.1111111111111111)</code><br>
+<code>(943718, 33135000, 419432, -32715568, -3.0)</code><br>
+<code>(524288, 31457280, 33554432, 2097152, 0.5294117647058824)</code><br>
+第一行：紧凑化 29.57 MB、节省 31.88 MB、净赚 2.31 MB；第二行：净亏 32.72 MB；第三行：净赚 2.10 MB，s=50% 恰好压在 s*=52.94% 之下。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="净收益随选择率变化的直线族，k 为下游复用次数，含盈亏平衡竖线">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c14f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">净收益 vs 选择率：下游复用 k 的曲线族（fp32，c_down=1，教学口径）</text>
+  <text x="90" y="50" font-size="11" fill="#5a6272">净收益（等效遍访存 / 元素）</text>
+
+  <line x1="90" y1="67.7" x2="850" y2="67.7" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="106.3" x2="850" y2="106.3" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="144.9" x2="850" y2="144.9" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="183.4" x2="850" y2="183.4" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="222.0" x2="850" y2="222.0" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="299.1" x2="850" y2="299.1" stroke="#e3e7ee" stroke-width="1"/>
+  <line x1="90" y1="260.6" x2="850" y2="260.6" stroke="#5a6272" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="82" y="71.7" font-size="11" fill="#5a6272" text-anchor="end">25</text>
+  <text x="82" y="110.3" font-size="11" fill="#5a6272" text-anchor="end">20</text>
+  <text x="82" y="148.9" font-size="11" fill="#5a6272" text-anchor="end">15</text>
+  <text x="82" y="187.4" font-size="11" fill="#5a6272" text-anchor="end">10</text>
+  <text x="82" y="226.0" font-size="11" fill="#5a6272" text-anchor="end">5</text>
+  <text x="82" y="264.6" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <text x="82" y="303.1" font-size="11" fill="#5a6272" text-anchor="end">−5</text>
+
+  <line x1="174.4" y1="60" x2="174.4" y2="330" stroke="#e8862a" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <line x1="492.4" y1="60" x2="492.4" y2="330" stroke="#2f9e63" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <line x1="665.8" y1="60" x2="665.8" y2="330" stroke="#2456c4" stroke-width="1.3" stroke-dasharray="5 4"/>
+
+  <line x1="90" y1="306.9" x2="850" y2="322.3" stroke="#5a6272" stroke-width="1.6"/>
+  <line x1="90" y1="252.9" x2="850" y2="322.3" stroke="#e8862a" stroke-width="2"/>
+  <line x1="90" y1="191.1" x2="850" y2="322.3" stroke="#2f9e63" stroke-width="2"/>
+  <line x1="90" y1="67.7" x2="850" y2="322.3" stroke="#2456c4" stroke-width="2.2"/>
+  <text x="356" y="304" font-size="11" fill="#5a6272">k=1</text>
+  <text x="430" y="275.6" font-size="11" fill="#e8862a">k=8</text>
+  <text x="356" y="229" font-size="11" fill="#2f9e63">k=16</text>
+  <text x="356" y="149" font-size="11" fill="#2456c4">k=32</text>
+
+  <line x1="90" y1="330" x2="862" y2="330" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f3a)"/>
+  <line x1="90" y1="330" x2="90" y2="52" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f3a)"/>
+  <text x="90" y="350" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="242" y="350" font-size="11" fill="#5a6272" text-anchor="middle">0.2</text>
+  <text x="394" y="350" font-size="11" fill="#5a6272" text-anchor="middle">0.4</text>
+  <text x="546" y="350" font-size="11" fill="#5a6272" text-anchor="middle">0.6</text>
+  <text x="698" y="350" font-size="11" fill="#5a6272" text-anchor="middle">0.8</text>
+  <text x="850" y="350" font-size="11" fill="#5a6272" text-anchor="middle">1.0</text>
+  <text x="174.4" y="368" font-size="11" fill="#e8862a" text-anchor="middle">s*=11.1%</text>
+  <text x="492.4" y="368" font-size="11" fill="#2f9e63" text-anchor="middle">s*=52.9%</text>
+  <text x="665.8" y="368" font-size="11" fill="#2456c4" text-anchor="middle">s*=75.8%</text>
+  <text x="450" y="390" font-size="11" fill="#5a6272" text-anchor="middle">横轴：选择率 s；零线以上为赚。g(s) = k(1−s) − (7+s)，每条线都是直线，虚线竖线为对应 k 的盈亏平衡点</text>
+</svg>
+</div>
+<p class="cap"><b>图 14-3</b>｜具体口径（fp32，c_down=1）下净收益是 s 的<b>直线</b>：g(s) = k(1−s) − (7+s)。k=1、k=4 的线整条在零线以下（图中只画 k=1）——单次纯搬运下游永远亏；k=8 要在 s&lt;11.1% 才赚；k=32 可以把盈亏平衡推到 75.8%。所有线在 s=1 处交于 −8：全选时紧凑化纯亏 8 遍。坐标按 g∈[−9,26] 线性映射。</p>
+
+<div class="trap">\(c_{\text{down}}\) 的单位是「遍访存」，不是 FLOPs。把一个计算密集 kernel 折成等效遍访存时，要用它的<b>实际耗时 ÷ 一遍访存的时间</b>来折，而不是拿 FLOPs 直接除带宽——否则会把算力瓶颈的下游误判成带宽瓶颈，s* 算出来偏小。demo 里 c_down 是输入参数，怎么折算是使用者的责任，§10 的 MoE 预置给了一个折算示例并挂了推断标注。</div>
+
+<h2 id="traps">6. 两端陷阱：低选择率的写放大，高选择率的白忙</h2>
+
+<h3>6.1 s 极小：每条 warp 只有零点几个线程在写</h3>
+
+<p>scatter 阶段，一条 warp（32 线程）里平均只有 \(32s\) 个线程参与写。s=1% 时是 <b>0.32 个</b>——绝大多数 warp 一个写线程都没有，偶尔有一条 warp 里恰好有一个。虽然写地址在输出空间连续（§3），但<b>每条「有写的 warp」仍要发起完整的 32B sector 事务</b>（第 6 章口径），哪怕只写进去 4 B：</p>
+
+<pre><code class="language-python">for s in [0.01, 0.02, 0.05]:
+    p = 1 - (1 - s)**32          # 一条 warp 至少有一个写线程的概率
+    print("s=%.0f%%  writers/warp=%.2f  P(warp has write)=%.4f  write-amp lower bound=%.2fx"
+          % (s*100, 32*s, p, p/(4*s)))</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>s=1%  writers/warp=0.32  P(warp has write)=0.2750  write-amp lower bound=6.88x</code><br>
+<code>s=2%  writers/warp=0.64  P(warp has write)=0.4761  write-amp lower bound=5.95x</code><br>
+<code>s=5%  writers/warp=1.60  P(warp has write)=0.8063  write-amp lower bound=4.03x</code></p>
+
+<p>账是这么算的（fp32，w=4）：每输入元素理想写流量 = \(4s\) B；实际每条有写的 warp 至少搬 1 个 32B sector，摊到每输入元素 = \(P(\ge 1) \times 32/32 = P\) B。s=1% 时 \(0.275 / 0.04 = \mathbf{6.88\times}\)——这是<b>下界</b>，假设每条写 warp 恰好只碰一个 sector。</p>
+
+<div class="infer">「每条写 warp 至少 1 个 sector、恰好 1 个 sector」是简化假设：s=1% 时一条 warp 里出现两个及以上写线程的概率约 \(1-0.99^{32}-32\times0.01\times0.99^{31}\approx 4.1\%\)，它们大概率落在相邻输出位置、共享 sector，所以单 sector 近似很好；但输出缓冲区若未对齐、或写跨 sector 边界，事务数还会更多。6.88× 应读作「量级正确、偏乐观」的估计。</div>
+
+<p><b>救法：聚合写</b>。warp 级先用 <code>__ballot_sync</code> 拿到本 warp 的选中掩码、<code>__popc</code> 数出个数，把选中元素在 warp 内压缩成连续段；再进一步做 <b>block 级聚合</b>——整个 block 的选中元素先攒进 shared memory，然后由全 block 线程<b>密集地</b>协作写出。这样写事务数从「写 warp 数」降回「M·w/32」量级，sector 利用率回到接近 100%。CUB 的实现正是这么做的（§11）。代价是多一次 smem 往返与同步，但 smem 带宽不消耗 DRAM 带宽（第 5 章），划算。</p>
+
+<h3>6.2 s→1：紧凑化几乎不省下游，却白付三段式</h3>
+
+<p>s=90% 时下游只省 10% 的元素，而紧凑化照付 \(7+s \approx 7.9\) 遍（fp32 教学口径）。§5 的表已经算过：净亏 7.8 遍/元素。此时正确做法是<b>跳过紧凑化</b>，让下游直接带着谓词分支跑——分支分歧的代价（第 6 章）远小于白搬 8 遍数据。把两端合起来，得到决策表：</p>
+
+<table>
+<tr><th>选择率 s</th><th>建议</th><th>理由 / 条件（fp32 教学口径，\(c_{\text{comp}}\approx 7+s\)）</th></tr>
+<tr><td>&lt; 10%</td><td><b>强烈建议</b>（仍需 \(k\cdot c_{\text{down}} \gtrsim 7.1\text{–}7.9\)）</td><td>下游省 90%+；注意 §6.1 写放大，用聚合写实现</td></tr>
+<tr><td>10% – 50%</td><td>看下游复用次数 k 与 c_down</td><td>s=10% 需 \(k c_{\text{down}} &gt; 7.89\)；s=50% 需 &gt; 15</td></tr>
+<tr><td>50% – 80%</td><td>通常需要 \(k c_{\text{down}} \gg c_{\text{comp}}\)</td><td>只有下游很贵或复用很多才赚；融合实现（§7）可把门槛拉低</td></tr>
+<tr><td>&gt; 80%</td><td><b>通常不做</b></td><td>s=90% 需 \(k c_{\text{down}} &gt; 79\) 才回本；直接带 mask 跑下游</td></tr>
+</table>
+
+<p>表中门槛由 \(k\cdot c_{\text{down}} &gt; (7+s)/(1-s)\) 解出（python3 复核：s=0.01→7.08，0.05→7.42，0.10→7.89，0.50→15.0，0.90→79.0）。<b>决策表是教学口径的产物</b>：换成融合实现（\(c_{\text{comp}}\approx 1+s\)）或 fp64 元素，门槛整体下移，但「低 s 赚、高 s 亏、中间看复用」的形状不变。</p>
+
+<h2 id="blocked">7. 分块紧凑化与融合：把三段式压进一个 kernel</h2>
+
+<p>§5 的三 kernel 口径有个显眼浪费：flag 和 pos 两个 int32 中间数组在 DRAM 里走了 5 遍（20N 字节）。分块紧凑化（blocked compaction）的思路与第 11 章的分段 scan 完全同构：<b>block 内部的事在片上解决，只有 block 级的小计需要全局协调</b>。</p>
+
+<ol>
+  <li><b>block 内</b>：载入本 block 的元素 → 算 flag（寄存器）→ shared memory 里做 block scan（第 11 章）→ 得到每个元素的 block 内 pos；</li>
+  <li><b>block 间</b>：每 block 的选中总数 blockSums[b] 写到全局（只有 G = N/T_b 个 int），再对 blockSums 做一次 exclusive scan 得到每 block 的全局偏移 blockOffsets[b]；</li>
+  <li><b>scatter</b>：全局下标 = block 内 pos + blockOffsets[b]。</li>
+</ol>
+
+<p>第 2 步的协调有两种做法。<b>教学版</b>：单独一个小 kernel 扫 blockSums（G ≤ 1024 时单 block 就够），共 4 次 launch——§8 的完整 kernel 就是这个版本，方便逐段对拍。<b>工业版</b>：decoupled lookback（第 11 章）——每个 block 把小计发布到全局后，边等边回看前驱 block 的前缀，<b>一个 kernel 内完成全部协调</b>，flag/pos 全程不落 DRAM。CUB <code>DeviceSelect</code> 属于后者。</p>
+
+<p>访存账对比（\(N=2^{20}\)、fp32、s=10%、H100，python3 复核）：</p>
+
+<table>
+<tr><th>口径</th><th>DRAM 流量</th><th>kernel launch</th><th>理论时间（3350 GB/s）</th></tr>
+<tr><td>教学三/四段式：\((2+s)Nw + 20N\)</td><td>29.78 MB</td><td>3–4 次</td><td>8.89 µs</td></tr>
+<tr><td>融合单 kernel 理想：\(Nw + Mw\)（x 读一遍、out 写一遍，索引走 smem/L2）</td><td>4.61 MB</td><td>1 次</td><td>1.38 µs</td></tr>
+<tr><td>比值</td><td><b>6.45×</b></td><td>—</td><td>—</td></tr>
+</table>
+
+<pre><code class="language-python">import math
+N, w, s = 2**20, 4, 0.1
+M = math.floor(N*s + 0.5)
+B_teach = 2*N*w + 20*N + M*w
+B_fused = N*w + M*w
+print("M=%d  B_teach=%d B (%.2f MB)  B_fused=%d B (%.2f MB)  ratio=%.2fx"
+      % (M, B_teach, B_teach/1e6, B_fused, B_fused/1e6, B_teach/B_fused))
+print("t_teach(H100)=%.2f us  t_fused(H100)=%.2f us" % (B_teach/3350e3, B_fused/3350e3))</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>M=104858  B_teach=29779560 B (29.78 MB)  B_fused=4613736 B (4.61 MB)  ratio=6.45x</code><br>
+<code>t_teach(H100)=8.89 us  t_fused(H100)=1.38 us</code></p>
+
+<div class="infer">融合版的 \(Nw + Mw\) 是<b>理想下界</b>：它假设 x 只读一遍（predicate 与 scatter 融合，元素留在寄存器/smem）、blockSums 的 lookback 流量走 L2 不计 DRAM、且没有 §6.1 的写放大（聚合写已做）。真实 CUB 流量略高于此。另外 launch 次数本身有开销（每次约几 µs 量级，取决于驱动与参数），对 N 小的负载，4 次 launch 的固定开销可能比访存账更致命——这是「小数组别上 GPU 三段式」的另一个理由。具体 launch 开销数字本机无法测量，不给出。</div>
+
+<p>融合还把 §5 的盈亏平衡整体拉低：\(c_{\text{comp}} \approx 1+s\) 时 \(s^* = (k c_{\text{down}} - 1)/(k c_{\text{down}} + 1)\)，k=1、c_down=1 时 s*=0（仍是不赚，但只亏一点点），k=2 时 s*=33.3%，k=8 时 s*=77.8%。<b>实现质量直接改变「该不该做」的答案</b>——这就是为什么决策表要注明口径。</p>
+
+<h2 id="kernel">8. 完整教学 kernel 与数值等价性验证</h2>
+
+<p>下面是教学版四段式的全部代码：predicate、block 内 Hillis-Steele scan（第 11 章）、block 偏移 scan、scatter。<b>教学简化示意，本机未编译未运行</b>；它假设 <code>blockDim.x = BLOCK = 256</code>、<code>gridDim.x ≤ 1024</code>（偏移 scan 用单 block 1024 线程），谓词写死为 <code>x &gt; 3</code> 便于与 §4 手算对拍。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：四段式 stream compaction（未编译未运行）
+#define BLOCK 256
+
+// ① predicate：每元素一个 flag
+__global__ void k_flag(const float* x, int* flag, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) flag[i] = (x[i] &gt; 3.0f) ? 1 : 0;
+}
+
+// ② block 内 inclusive scan（Hillis-Steele），顺带产出 exclusive pos 与 block 小计
+__global__ void k_scan_blocks(const int* flag, int* pos, int* blockSums, int n) {
+    __shared__ int s[BLOCK];
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int f = (i &lt; n) ? flag[i] : 0;          // 越界线程补 0，不影响小计
+    s[threadIdx.x] = f;
+    __syncthreads();
+    for (int off = 1; off &lt; BLOCK; off &lt;&lt;= 1) {
+        int v = (threadIdx.x &gt;= off) ? s[threadIdx.x - off] : 0;
+        __syncthreads();                     // 读旧值与写新值之间必须隔一次同步
+        s[threadIdx.x] += v;
+        __syncthreads();
+    }
+    if (i &lt; n) pos[i] = s[threadIdx.x] - f;  // exclusive = inclusive − 自身
+    if (threadIdx.x == BLOCK - 1) blockSums[blockIdx.x] = s[BLOCK - 1];
+}
+
+// ③ 单 block 对 blockSums 做 exclusive scan（要求 G &lt;= 1024，blockDim = 1024）
+__global__ void k_scan_offsets(const int* blockSums, int* blockOffsets, int G) {
+    __shared__ int s[1024];
+    int t = threadIdx.x;
+    s[t] = (t &lt; G) ? blockSums[t] : 0;
+    __syncthreads();
+    for (int off = 1; off &lt; 1024; off &lt;&lt;= 1) {
+        int v = (t &gt;= off) ? s[t - off] : 0;
+        __syncthreads();
+        s[t] += v;
+        __syncthreads();
+    }
+    if (t &lt; G) blockOffsets[t] = s[t] - blockSums[t];
+}
+
+// ④ scatter：全局下标 = block 内 pos + block 偏移；写地址互不冲突
+__global__ void k_scatter(const float* x, const int* flag, const int* pos,
+                          const int* blockOffsets, float* out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n &amp;&amp; flag[i])
+        out[pos[i] + blockOffsets[blockIdx.x]] = x[i];
+}
+
+// host 侧：4 次 launch（教学口径；CUB DeviceSelect::If 只需 1 次）
+// int G = (n + BLOCK - 1) / BLOCK;
+// k_flag&lt;&lt;&lt;G, BLOCK&gt;&gt;&gt;(d_x, d_flag, n);
+// k_scan_blocks&lt;&lt;&lt;G, BLOCK&gt;&gt;&gt;(d_flag, d_pos, d_sums, n);
+// k_scan_offsets&lt;&lt;&lt;1, 1024&gt;&gt;&gt;(d_sums, d_offs, G);
+// k_scatter&lt;&lt;&lt;G, BLOCK&gt;&gt;&gt;(d_x, d_flag, d_pos, d_offs, d_out, n);
+// M = blockOffsets[G-1] + blockSums[G-1]，拷回 host 决定下游 launch 规模</code></pre>
+
+<p>三个实现要点，都是前面章节的纪律在这里落地：<b>①</b> Hillis-Steele 每轮「读旧值」与「写新值」之间必须夹 <code>__syncthreads()</code>，否则读到别人写了一半的值（第 11 章）；<b>②</b> 越界线程补 0 而不是提前 return——提前 return 会让它错过后续的 <code>__syncthreads()</code>，block 内同步语义要求所有线程都到达（第 4 章）；<b>③</b> scatter 的写不需要任何 atomic，因为 pos + offset 在选中元素上严格递增。</p>
+
+<p>数值行为用 numpy 镜像独立验证：模拟同样的「flag → block cumsum → block 偏移 → scatter」流程，与<b>稳定参考实现</b>（按输入下标顺序收集）逐元素对拍，覆盖 9 组输入——含重复值、N 非 BLOCK 倍数、空输入、全选、全不选：</p>
+
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(14)
+
+def kernel_mirror(x, pred, BLOCK):
+    n = len(x)
+    flag = np.array([1 if pred(v) else 0 for v in x], dtype=np.int64)
+    G = (n + BLOCK - 1)//BLOCK
+    pos = np.zeros(n, dtype=np.int64); sums = np.zeros(G, dtype=np.int64)
+    for b in range(G):
+        lo, hi = b*BLOCK, min((b+1)*BLOCK, n)
+        incl = np.cumsum(flag[lo:hi])          # Hillis-Steele inclusive scan 的结果
+        pos[lo:hi] = incl - flag[lo:hi]        # exclusive = inclusive − 自身
+        sums[b] = incl[-1]
+    offs = np.concatenate([[0], np.cumsum(sums)[:-1]])
+    M = int(offs[-1] + sums[-1]) if G else 0
+    out = np.zeros(M, dtype=np.asarray(x).dtype)
+    for i in range(n):
+        if flag[i]: out[pos[i] + offs[i//BLOCK]] = x[i]
+    return out, M
+
+cases = [
+    ([3,1,7,0,4,1,6,3], lambda v: v&gt;3, 4),
+    ([3,1,7,0,4,1,6,3], lambda v: v%2==1, 4),
+    ([5,5,5,1,5,2,5,0], lambda v: v==5, 4),        # 全相等选中值：稳定性靠下标序
+    ([2,5,1,5,3,8,0,5], lambda v: v&gt;=5, 3),        # N 不是 BLOCK 倍数
+    (list(rng.integers(0,50,1003)), lambda v: v%7==0, 256),
+    (list(rng.integers(0,5,4096)), lambda v: v==2, 256),
+    ([], lambda v: True, 4),
+    ([9]*1024, lambda v: v&gt;3, 256),                # 全选
+    ([0]*1000, lambda v: v&gt;3, 256),                # 全不选
+]
+for x, pred, B in cases:
+    out, M = kernel_mirror(x, pred, B)
+    ref = [v for v in x if pred(v)]                # 稳定参考：按输入顺序收集
+    assert list(out) == ref and M == len(ref)
+    print("n=%4d BLOCK=%3d M=%4d stable-OK" % (len(x), B, M))
+print("ALL PASS")</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<br>
+<code>n=   8 BLOCK=  4 M=   3 stable-OK</code> · <code>n=   8 BLOCK=  4 M=   5 stable-OK</code> · <code>n=   8 BLOCK=  4 M=   5 stable-OK</code> · <code>n=   8 BLOCK=  3 M=   4 stable-OK</code> · <code>n=1003 BLOCK=256 M= 153 stable-OK</code> · <code>n=4096 BLOCK=256 M= 795 stable-OK</code> · <code>n=   0 BLOCK=  4 M=   0 stable-OK</code> · <code>n=1024 BLOCK=256 M=1024 stable-OK</code> · <code>n=1000 BLOCK=256 M=   0 stable-OK</code> · <code>ALL PASS</code><br>
+稳定性显式成立：第 3 组五个相等的 5 按输入下标 0,1,2,4,6 的顺序输出；随机组与稳定参考逐元素相等。</p>
+
+<h2 id="general">9. 谓词的泛化：分桶、加权、多路 compaction</h2>
+
+<p>三段式里的「flag ∈ {0,1}」只是最简情形。把谓词和 scan 的语义各推广一步，就得到一族变体：</p>
+
+<table>
+<tr><th>变体</th><th>改什么</th><th>对应场景</th><th>关联章</th></tr>
+<tr><td><b>多路划分（partition）</b></td><td>谓词返回桶号 0..B−1；每桶一个 flag 向量、各做一次 scan，或按桶号做稳定排序</td><td>MoE 按专家分组 token；<b>radix sort 的一个 pass 就是一次二路/多路 compaction</b></td><td><a href="pmpp-c13-sorting.html">第 13 章</a></td></tr>
+<tr><td><b>加权 compaction</b></td><td>flag 换成权重 w_i，pos = 权重的 exclusive scan；输出位置按「容量」而非「个数」分配</td><td>变长记录打包、按字节偏移紧凑化、前缀和调度</td><td><a href="pmpp-c11-scan.html">第 11 章</a>（scan 幺半群）</td></tr>
+<tr><td><b>带容量上限</b></td><td>pos ≥ capacity 的选中元素被丢弃（或溢出处理）</td><td>MoE capacity factor 丢 token（§11）</td><td>本章 + 第 13 章</td></tr>
+<tr><td><b>前沿压缩</b></td><td>谓词 = 「下一层可达且未访问」，每层对 frontier 做一次 compaction</td><td>BFS / 图遍历的层同步实现</td><td><a href="pmpp-c17-graph-traversal.html">第 17 章</a></td></tr>
+<tr><td><b>谓词融合</b></td><td>p 是纯函数 ⇒ 不必物化 flag，scatter 前现算一遍即可（省 4N 写 + 4N 读）</td><td>谓词便宜时（如比较），融合实现的标准做法</td><td>§7</td></tr>
+</table>
+
+<p>特别值得记住第一行：<b>radix sort 的每一位 pass，本质就是「按当前位是 0 还是 1 做二路稳定划分」</b>——0 桶紧凑到前半、1 桶紧凑到后半，各用一次 scan 定位。第 13 章的排序大厦，砌墙用的正是本章的砖。反过来，多路 compaction 也可以直接调用稳定排序实现（桶号作 key），只是通常比专用划分贵。</p>
+
+<div class="keypoint"><b>一句话收拢本章：</b>紧凑化的价值不在省一次遍历，而在<b>让后续所有遍历都变短</b>（k 次复用），以及<b>让稀疏负载重新变得可合并访存</b>（密集输出 + 聚合写）。谓词决定谁留下，scan 决定它站哪，选择率决定这一切值不值。</div>
+
+<h2 id="demo">10. 交互 demo：选择率 → 紧凑化盈亏计算器</h2>
+
+<p>本章 demo 沿用<a href="pmpp-t0-overview.html#forms">第 0 篇 §6</a> 的「计算器 → 输出卡片」原型。成本模型就是 §5.2 的教学口径：\(B_{\text{comp}} = (2+s)Nw + 20N\)，节省 \(= k\,c_{\text{down}}(N-M)w\)，带宽取<a href="pmpp-t0-overview.html#hw">表 0-2</a>。理论时间 = 字节数 ÷ 带宽，<b>不是实测</b>。M 按四舍五入取整（\(M=\lfloor Ns+0.5\rfloor\)），曲线用连续 s，两者在 M 取整处有微小出入。</p>
+
+<div class="calc">
+  <div class="presetbar" id="c14dm-presets">
+    <button type="button" id="c14p-moe" data-p="moe">MoE token 丢弃 s=12% k=1</button>
+    <button type="button" id="c14p-sparse" data-p="sparse">稀疏注意力 s=5% k=8</button>
+    <button type="button" id="c14p-highs" data-p="highs">高选择率 s=90% k=1（应跳过）</button>
+    <button type="button" id="c14p-bound" data-p="bound">s=50% k=4 边界</button>
+    <button type="button" id="c14p-fp64" data-p="fp64">fp64 大元素</button>
+    <button type="button" id="c14p-once" data-p="once">单次纯搬运下游（永远亏）</button>
+  </div>
+  <fieldset>
+    <legend>问题规模与成本参数</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c14s-n">N（元素数）</label><input id="c14s-n" type="number" value="1048576" step="1" min="0"></span>
+      <span class="field"><label for="c14s-s">选择率 s（%）</label><input id="c14s-s" type="number" value="5" step="any" min="0" max="100"></span>
+      <span class="field"><label for="c14s-w">元素宽度</label>
+        <select id="c14s-w">
+          <option value="2">fp16（2 B）</option>
+          <option value="4" selected>fp32（4 B）</option>
+          <option value="8">fp64（8 B）</option>
+        </select>
+      </span>
+      <span class="field"><label for="c14s-cdown">下游成本 c_down（遍访存/元素）</label><input id="c14s-cdown" type="number" value="1" step="any" min="0"></span>
+      <span class="field"><label for="c14s-k">下游复用次数 k</label><input id="c14s-k" type="number" value="8" step="1" min="1"></span>
+      <span class="field"><label for="c14s-gpu">GPU（表 0-2 带宽）</label>
+        <select id="c14s-gpu">
+          <option value="a100" selected>A100 SXM4 80GB</option>
+          <option value="h100">H100 SXM5 80GB</option>
+          <option value="4090">RTX 4090</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c14dm-out"></div>
+  <p class="dnote" id="c14dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c14dm-svg" viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="当前参数下净收益随选择率变化的直线，标出当前点与盈亏平衡竖线">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c14f4a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">当前参数下的净收益曲线（教学三段式口径）</text>
+  <text x="90" y="352" font-size="11" fill="#5a6272">净收益（等效遍访存 / 元素）</text>
+
+  <line x1="90" y1="310" x2="862" y2="310" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f4a)"/>
+  <line x1="90" y1="310" x2="90" y2="52" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c14f4a)"/>
+  <text x="90" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="242" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0.2</text>
+  <text x="394" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0.4</text>
+  <text x="546" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0.6</text>
+  <text x="698" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0.8</text>
+  <text x="850" y="330" font-size="11" fill="#5a6272" text-anchor="middle">1.0</text>
+  <text x="850" y="352" font-size="11" fill="#5a6272" text-anchor="end">选择率 s</text>
+
+  <text id="c14dm-ytop" x="82" y="64" font-size="11" fill="#5a6272" text-anchor="end">2.35</text>
+  <text id="c14dm-ybot" x="82" y="314" font-size="11" fill="#5a6272" text-anchor="end">−9.35</text>
+  <line id="c14dm-zero" x1="90" y1="110.2" x2="850" y2="110.2" stroke="#5a6272" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text id="c14dm-yzero" x="82" y="114.2" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <polyline id="c14dm-curve" fill="none" stroke="#2456c4" stroke-width="2.4" points="90,88.8 850,281.2"/>
+  <line id="c14dm-be" x1="174.4" y1="60" x2="174.4" y2="310" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text id="c14dm-betxt" x="174.4" y="52" font-size="11" fill="#e8862a" text-anchor="middle">盈亏平衡 s*=11.1%</text>
+  <circle id="c14dm-dot" cx="128" cy="98.5" r="7" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="c14dm-dottxt" x="140" y="86.5" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">s=5%：净 +0.55 遍/元素</text>
+  <text x="450" y="368" font-size="11" fill="#5a6272" text-anchor="middle">曲线 g(s) = k·c_down·(1−s) − (2 + s + 20/w)；零线以上 = 紧凑化划算，红点为当前输入</text>
+</svg>
+</div>
+<p class="cap"><b>图 14-4</b>｜动态净收益曲线。纵轴范围随 k、c_down、w 自动缩放（左上/左下数字为当前上下界）；橙虚线是盈亏平衡 s*，s* 不在 [0,1] 内时隐藏（意味着任何选择率都亏，或恒赚）。默认参数 = 「稀疏注意力 s=5% k=8」预置。曲线是直线，因为模型里净收益对 s 是线性的。</p>
+
+<h3>10.1 六个预置的账，逐个核对</h3>
+
+<table>
+<tr><th>预置</th><th>N</th><th>s</th><th>w</th><th>c_down</th><th>k</th><th>GPU</th><th>净收益（遍/元素）</th><th>s*</th><th>结论</th></tr>
+<tr><td>MoE token 丢弃</td><td>65536</td><td>12%</td><td>fp16</td><td>16</td><td>1</td><td>H100</td><td>+1.96</td><td>23.53%</td><td>建议做（边际）</td></tr>
+<tr><td>稀疏注意力</td><td>2²⁰</td><td>5%</td><td>fp32</td><td>1</td><td>8</td><td>A100</td><td>+0.55</td><td>11.11%</td><td>建议做</td></tr>
+<tr><td>高选择率</td><td>2²⁰</td><td>90%</td><td>fp32</td><td>1</td><td>1</td><td>H100</td><td>−7.80</td><td>无解</td><td>跳过</td></tr>
+<tr><td>s=50% 边界</td><td>2²⁰</td><td>50%</td><td>fp32</td><td>4</td><td>4</td><td>4090</td><td>+0.50</td><td>52.94%</td><td>压线赚</td></tr>
+<tr><td>fp64 大元素</td><td>262144</td><td>10%</td><td>fp64</td><td>2</td><td>8</td><td>A100</td><td>+9.80</td><td>67.65%</td><td>强烈建议</td></tr>
+<tr><td>单次纯搬运</td><td>2²⁰</td><td>5%</td><td>fp32</td><td>1</td><td>1</td><td>H100</td><td>−6.10</td><td>无解</td><td>永远亏</td></tr>
+</table>
+
+<div class="infer">MoE 预置的 c_down=16 是一个<b>折算示例而非实测</b>：把专家 FFN 每隐藏元素约 16 次浮点运算（SwiGLU 三矩阵、d_ff≈(8/3)d 时约 2×3×(8/3)≈16 FLOPs/元素）粗略折成「等效遍访存」时，还要除以机器脊点相关的换算——这里直接取 16 遍是为了演示「下游贵 ⇒ 单次也赚」的机制，真实折算依赖具体硬件与 kernel 效率，应以 profiling 为准。fp64 预置说明元素越宽索引开销占比越小（20/w=2.5），同样的 k、c_down 下 s* 更高。</div>
+
+<h2 id="eng">11. 工程侧栏：MoE 路由、稀疏注意力、CUB 与图形剔除</h2>
+
+<div class="eng">
+
+<h3>11.1 MoE：token 丢弃与专家路由，就是一次带容量上限的多路 compaction</h3>
+
+<p>MoE（Mixture-of-Experts）层的路由流程拆开看全是本章骨架：① router 给每个 token 算 top-k 专家；② <b>capacity 检查</b>：每专家最多收 \(C = \lceil \mathrm{CF} \cdot T \cdot \mathrm{topk} / E \rceil\) 个 token（CF 为 capacity factor，T 为 token 数，E 为专家数），超出部分被丢弃——这就是一次谓词为「pos &lt; C」的 compaction；③ <b>按专家分组</b>（permute/dispatch）：多路 compaction，等价于 radix 的一个 pass（<a href="pmpp-c13-sorting.html">第 13 章</a>）；④ 各专家 GEMM；⑤ <b>unpermute</b> 按原顺序合并回 token 流——稳定性在这里不是可选项，是正确性要求。</p>
+
+<p>显存与访存账（bf16，H100 带宽取<a href="pmpp-t0-overview.html#hw">表 0-2</a>，python3 复核）：T=8192、d=4096、E=64、topk=2：</p>
+
+<pre><code class="language-python">import math
+T, d, E, topk = 8192, 4096, 64, 2
+for CF in [1.0, 1.25]:
+    C = math.ceil(CF * T * topk / E)
+    buf = E * C * d * 2                    # dispatch 缓冲区（bf16）
+    disp = 2 * (T * topk) * d * 2          # permute 读+写
+    print("CF=%.2f  C=%d  dispatch buffer=%.2f MB  permute+unpermute=%.2f MB  t(H100)=%.1f us"
+          % (CF, C, buf/1e6, 2*disp/1e6, 2*disp/3350e3))</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<br>
+<code>CF=1.00  C=256  dispatch buffer=134.22 MB  permute+unpermute=536.87 MB  t(H100)=160.3 us</code><br>
+<code>CF=1.25  C=320  dispatch buffer=167.77 MB  permute+unpermute=536.87 MB  t(H100)=160.3 us</code></p>
+
+<p>读账：CF 从 1.0 提到 1.25，缓冲区多花 33.55 MB（+25%），换来更低的丢弃率；permute+unpermute 的 536.87 MB 搬运在 H100 上理论 160 µs——<b>路由本身不便宜</b>，这正是「紧凑化开销必须被专家 GEMM 的收益盖过」的现实版本（§5 的 c_down ≫ 1 情形）。丢弃率取决于路由分布：均匀路由下每专家期望 256 个、二项分布标准差约 15.9，C=320 相当于 4.06σ，溢出概率极小；真实 router 有偏，热门专家会先满。GShard 与 Switch Transformer 对 capacity factor 与 token dropping 有系统讨论（见参考文献）。多卡场景下 dispatch 还要跨卡 all-to-all，接<a href="../misc/multi-gpu-attention-moe.html">仓库 MoE 部署报告</a>与<a href="pmpp-c19-multi-gpu.html">第 19 章</a>。</p>
+
+<h3>11.2 稀疏注意力：KV block 选择就是 block 粒度的 compaction</h3>
+
+<p>长上下文里给每个 KV block 算重要性分数，compaction 出被选中的 block 索引列表，后续 attention 只遍历这些 block——选择率 s 直接决定下游访存与计算的上限加速比（≈1/s，再扣掉选择本身的开销）。这是 §5 账本的直接应用：下游是 attention（c_down 大），选中的 block 列表被 Q 的所有行复用（k 大），所以即使 s 不算极低也划算。block 粒度还天然规避了 §6.1 的写放大——选中的是整块，写出去的是密集索引段。接<a href="pmpp-c15-sparse.html">第 15 章</a>稀疏矩阵与<a href="../misc/flash-attention-v1-to-v4.html">仓库 FlashAttention 演进报告</a>。</p>
+
+<h3>11.3 CUB：工业实现就是本章三段式</h3>
+
+<p><code>cub::DeviceSelect::Flagged</code>（按 flag 数组选）与 <code>cub::DeviceSelect::If</code>（按谓词选，flag 不物化）内部就是 predicate + 单遍 decoupled-lookback scan + 聚合 scatter，一次 launch，中间索引不落 DRAM——§7 融合版的现成实现。<code>cub::DevicePartition</code> 做三路划分（选中/未选中/其余），对应 §9 的多路泛化。生产代码请直接用 CUB，不要手写四段式；手写版的价值是让你看懂 CUB 在做什么、以及它的访存账为什么长那样。文档见参考文献。</p>
+
+<h3>11.4 图形与物理：compaction 的经典来源</h3>
+
+<p>视锥剔除（把通过裁剪测试的图元紧凑成 draw list）、碰撞检测的 broad phase（把可能相交的物体对筛出来交给 narrow phase）、粒子模拟里活跃粒子的压缩——都是「筛一次、后续贵」的结构。GPU 图形管线里的 stream output / append buffer 历史上就是硬件化的 atomic 抢位版（顺序无关紧要的场景），与 §2 的取舍一致。</p>
+
+<h3>11.5 本章的模式网络</h3>
+
+<p>冲突与原子：<a href="pmpp-c09-histogram.html">第 9 章</a>；scan 骨架与 decoupled lookback：<a href="pmpp-c11-scan.html">第 11 章</a>；radix pass = 多路 compaction：<a href="pmpp-c13-sorting.html">第 13 章</a>；稀疏格式与负载均衡：<a href="pmpp-c15-sparse.html">第 15 章</a>；BFS 前沿压缩：<a href="pmpp-c17-graph-traversal.html">第 17 章</a>；合并访存与 sector 口径：<a href="pmpp-c06-performance.html">第 6 章</a>。</p>
+
+</div>
+
+<h2 id="check">12. 自查清单</h2>
+
+<ul class="checklist">
+  <li>stream compaction 的三个交付要求是什么？难点在哪一个？<span class="ans">→ 紧凑（无空洞）、稳定（保持输入相对顺序）、报告 M；难点是 M 与每个元素的输出下标事先未知，这是跨元素全局依赖（§1）。</span></li>
+  <li>写出三段式的三个式子，并说明 pos 为什么恰好是输出下标。<span class="ans">→ flag[i]=p(x[i])；pos[i]=Σ_{j&lt;i} flag[j]（exclusive scan）；if(flag[i]) out[pos[i]]=x[i]。pos[i] = 前面被选中的个数 = 我在输出里该排第几（§3）。</span></li>
+  <li>M 怎么用 scan 的结果算出来？<span class="ans">→ M = pos[N−1] + flag[N−1]，或 inclusive scan 的最后一个元素（§3、§4 两例分别为 3+0=3 与 4+1=5）。</span></li>
+  <li>atomicAdd 抢位版哪两点不如三段式？它什么时候反而合理？<span class="ans">→ 不稳定（槽位=到达顺序，随调度变）+ 高 s 时同地址冲突串行化；顺序无关（下游是归约/还要排序）或极低 s 时合理，单 kernel 零中间数组（§2）。</span></li>
+  <li>写出盈亏平衡选择率公式，并算 c_comp=3、c_down=1、k=1 时的 s*。<span class="ans">→ s* = 1 − c_comp/(k·c_down)；代入得 −2 &lt; 0：任何选择率都不划算。必须 k 大或 c_down 大（§5.1）。</span></li>
+  <li>fp32 教学口径下 c_comp 是多少遍？为什么 fp16 数据反而更亏？<span class="ans">→ c_comp = 2+s+20/w，fp32 为 7+s；fp16 时 20/w=10，索引开销占 12+s 遍——元素越窄，int32 索引的相对开销越大（§5.2）。</span></li>
+  <li>s=1% 时一条 warp 平均几个写线程？写放大下界多少？怎么救？<span class="ans">→ 32×0.01=0.32 个；P(写 warp)=0.275，放大下界 0.275/0.04≈6.9×；ballot+popc warp 聚合、block 级 smem 攒批后密集协作写（§6.1）。</span></li>
+  <li>s=90%、下游纯搬运只跑一次，该做紧凑化吗？<span class="ans">→ 不该：净亏约 7.8 遍/元素（fp32 教学口径），s* 无解；直接带谓词分支跑下游（§6.2 决策表 &gt;80% 通常不做）。</span></li>
+  <li>融合单 kernel 相比教学四段式省在哪？N=2²⁰、fp32、s=10% 时流量比多少？<span class="ans">→ flag/pos 不落 DRAM（smem/寄存器/L2），x 只读一遍，launch 4→1；29.78 MB vs 4.61 MB，6.45×（§7）。</span></li>
+  <li>radix sort 的一个 pass 与本章什么关系？<span class="ans">→ 按当前位做二路稳定划分 = 两次（或一次多路）compaction；第 13 章的排序由本章的砖砌成（§9）。</span></li>
+</ul>
+
+<h2 id="ex">13. 习题</h2>
+
+<ol>
+  <li><b>手算。</b>N=8，x = [2,5,1,5,3,8,0,5]，谓词 p(x) = (x ≥ 5)。逐行写出 flag、exclusive scan 的 pos、每个选中元素的 scatter 目标，给出 M 与 out。两个相等的 5 和一个 8 的相对顺序如何体现稳定性？</li>
+  <li><b>盈亏平衡。</b>fp32 教学口径（c_comp = 7+s），N=2²⁰，c_down=2，k=6，A100。(a) 求 s*。(b) s=30% 时每元素净收益几遍？(c) 净收益折合多少 MB、理论时间差多少 µs？(d) 若把实现换成融合版（c_comp≈1+s），s* 变成多少？</li>
+  <li><b>写放大。</b>s=2%、fp32。(a) 每 warp 平均写线程数；(b) 一条 warp 至少有一个写线程的概率；(c) 写放大下界（每写 warp 恰一个 32B sector 假设）；(d) 为什么 block 级聚合写能把放大压回去？</li>
+  <li><b>MoE 容量账。</b>T=4096、d=2048、E=32、topk=2、CF=1.0、bf16。(a) 每专家容量 C；(b) dispatch 缓冲区多少 MB；(c) permute（读+写）多少 MB，H100 上理论时间；(d) CF 提到 1.25 后缓冲区多多少 MB？</li>
+  <li><b>稳定性辨析。</b>你的同事用 §2 的 atomic 版做「选出所有负数，然后求它们的和」，测试通过；换成「选出所有负数，按原顺序写日志」后线上偶发顺序错乱。(a) 解释原因；(b) 给出两种修法并比较代价；(c) 什么情况下可以在 atomic 版后面补一个排序来恢复顺序，这样做划算吗？</li>
+</ol>
+
+<details><summary>参考答案</summary>
+<ol>
+  <li>flag = [0,1,0,1,0,1,0,1]；pos = [0,0,1,1,2,2,3,3]；scatter：i=1→out[0]=5，i=3→out[1]=5，i=5→out[2]=8，i=7→out[3]=5；M = pos[7]+flag[7] = 3+1 = <b>4</b>，out = <b>[5,5,8,5]</b>。三个选中值里两个 5 相等，输出中 i=1 的 5 仍在 i=3 的 5 之前、8 仍在最后一个 5 之前——与输入下标序 1,3,5,7 一致，这就是稳定性（python3 复核见 §8 第 4 组用例）。</li>
+  <li>(a) s* = (k·c_down − 2 − 20/w)/(k·c_down + 1) = (12−7)/13 = 5/13 ≈ <b>38.46%</b>。(b) 净收益 = 12×0.7 − (7+0.3) = 8.4 − 7.3 = <b>+1.1 遍/元素</b>。(c) M = ⌊2²⁰×0.3+0.5⌋ = 314573；B_comp = 30618420 B ≈ 30.62 MB，节省 = 35232144 B ≈ 35.23 MB，净 = 4613724 B ≈ <b>4.61 MB</b>；A100 2039 GB/s 下 t_comp ≈ 15.02 µs、t_saved ≈ 17.28 µs，净省 ≈ <b>2.26 µs</b>。(d) 融合版 s* = (12−1)/(12+1) = 11/13 ≈ <b>84.62%</b>——实现质量把可行域从 38% 扩到 85%（python3 复核：model(1048576,30,4,2,6,2039) 输出 M=314573, B=30618420, saved=35232144, net=4613724, s*=0.384615…）。</li>
+  <li>(a) 32×0.02 = <b>0.64 个/warp</b>。(b) 1−0.98³² ≈ <b>0.4761</b>。(c) 理想写流量 4×0.02=0.08 B/输入元素，实际 ≥0.4761 B → 放大下界 0.4761/0.08 ≈ <b>5.95×</b>。(d) 聚合写把「每条写 warp 各发一个 sector」变成「整个 block 的选中元素在 smem 攒成连续段后由全 block 密集写出」，写事务数回到 M·w/32 量级，sector 利用率接近 100%；smem 往返不消耗 DRAM 带宽（§6.1）。</li>
+  <li>(a) C = ⌈1.0×4096×2/32⌉ = <b>256</b>。(b) 缓冲区 = 32×256×2048×2 B = 33554432 B ≈ <b>33.55 MB</b>。(c) permute 读+写 = 2×(4096×2)×2048×2 = 67108864 B ≈ <b>67.11 MB</b>；H100 3350 GB/s 下理论 ≈ <b>20.0 µs</b>。(d) CF=1.25 → C=320，缓冲区 = 32×320×2048×2 = 41943040 B ≈ 41.94 MB，多 <b>8.39 MB</b>（+25%）。python3 复核：buf=33.55 MB、disp=67.11 MB、t=20.0 µs。</li>
+  <li>(a) atomicAdd 的槽位 = 线程到达计数器的顺序，取决于 warp 调度，两次运行可能不同；求和满足交换律所以测试通过，写日志依赖顺序所以偶发错乱——<b>不稳定是算法性质，不是偶发 bug</b>。(b) 修法一：换三段式（predicate→scan→scatter），稳定且无冲突，代价是多 2–3 个 kernel 与中间数组（教学口径约 (2+s)w+20 B/元素）；修法二：保留 atomic 版但额外记录每个元素的原下标，事后按下标排序——多一次排序（第 13 章），通常比三段式贵。(c) 仅当 M 很小（排序开销可忽略）且已有排序基础设施时可以；一般不划算：为了修一个本可用 scan 免费获得的性质，付了一次 O(M log M) 的排序。正确决策是<b>先问下游要不要顺序</b>（§2）。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 14 章 Filtering</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本篇为原创中文教学，引用只到章级）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — atomicAdd、__ballot_sync/__popc、合并访存与 warp 原语。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA CCCL/CUB 官方文档 — <a href="https://nvidia.github.io/cccl/cub/api/structcub_1_1DeviceSelect.html">DeviceSelect</a>（Flagged / If）与 <a href="https://nvidia.github.io/cccl/cub/api/structcub_1_1DevicePartition.html">DevicePartition</a>：工业级 compaction/划分实现，§7、§11.3 的对照对象。</li>
+  <li>Billeter, Sintorn, Assarsson. <i>Efficient Stream Compaction on Wide SIMD Many-Core Architectures</i>. HPG 2009 — GPU stream compaction 的早期系统工作，分块 + 前缀和定位的思路与本章 §7 一致。</li>
+  <li>Lepikhin et al. <i>GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding</i>. arXiv:2006.16668；Fedus, Zoph, Shazeer. <i>Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity</i>. arXiv:2101.03961 — capacity factor 与 token dropping 的出处（§11.1）。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html">第 0 篇</a>表 0-1 / 表 0-2（本章全部硬件数字的唯一来源）；<a href="pmpp-c06-performance.html">第 6 章</a>（sector/合并访存）、<a href="pmpp-c09-histogram.html">第 9 章</a>（atomic 冲突）、<a href="pmpp-c11-scan.html">第 11 章</a>（scan 与 decoupled lookback）、<a href="pmpp-c13-sorting.html">第 13 章</a>（radix pass）、<a href="pmpp-c15-sparse.html">第 15 章</a>、<a href="pmpp-c17-graph-traversal.html">第 17 章</a>。</li>
+  <li>本仓库 <a href="../misc/multi-gpu-attention-moe.html">多 GPU attention 与 MoE 部署报告</a>、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>、<a href="../hub/gpu.html">GPU 主题页</a> — §11 的接续阅读。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c15-sparse.html">第 15 章 Sparse matrix computation</a>——compaction 把「少数被选中的元素」变密集，稀疏矩阵则反过来：承认大多数元素是零，用 CSR/ELL/COO 格式只存非零。两章共用同一笔账：选择率（非零率）决定格式与 kernel 的取舍，负载均衡是稀疏负载的第二道坎。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 14 章（第 5 版新增章，主题依据出版社章节标题与要点说明；原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var BW = { a100: 2039.0, h100: 3350.0, '4090': 1008.0 };
+  var GNAME = { a100: 'A100 SXM4', h100: 'H100 SXM5', '4090': 'RTX 4090' };
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+
+  // C14MODEL-BEGIN
+  function c14model(N, sPct, w, cd, k, bw) {
+    var s = sPct / 100;
+    var M = Math.floor(N * s + 0.5);
+    var Bcomp = 2 * N * w + 20 * N + M * w;
+    var saved = k * cd * (N - M) * w;
+    var net = saved - Bcomp;
+    var sStar = (k * cd - 2 - 20 / w) / (k * cd + 1);
+    return { M: M, Bcomp: Bcomp, saved: saved, net: net, sStar: sStar,
+             tComp: Bcomp / (bw * 1e9) * 1e6, tSaved: saved / (bw * 1e9) * 1e6 };
+  }
+  // C14MODEL-END
+
+  function mb(b) { return (b / 1e6).toFixed(2) + ' MB'; }
+  function us(t) { return t >= 1000 ? (t / 1000).toFixed(2) + ' ms' : t.toFixed(2) + ' µs'; }
+  function fmt(x) {
+    var a = Math.abs(x);
+    if (a >= 100) return x.toFixed(1);
+    if (a >= 10) return x.toFixed(2);
+    return x.toFixed(2);
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function params() {
+    var N = Math.max(0, parseFloat(g('c14s-n').value) || 0);
+    var sPct = Math.min(100, Math.max(0, parseFloat(g('c14s-s').value) || 0));
+    var w = parseFloat(g('c14s-w').value);
+    var cd = Math.max(0, parseFloat(g('c14s-cdown').value) || 0);
+    var k = Math.max(1, parseFloat(g('c14s-k').value) || 1);
+    var gpu = g('c14s-gpu').value;
+    return { N: N, sPct: sPct, w: w, cd: cd, k: k, gpu: gpu, bw: BW[gpu] };
+  }
+
+  function render() {
+    var p = params();
+    var r = c14model(p.N, p.sPct, p.w, p.cd, p.k, p.bw);
+    var s = p.sPct / 100;
+    var netPasses = p.k * p.cd * (1 - s) - (2 + s + 20 / p.w);
+    var rec = (r.sStar > 0 && s < r.sStar);
+
+    var html = '';
+    html += card('M（选中元素数）', String(r.M), 'M = round(N·s)，s = ' + p.sPct + '%');
+    html += card('三段式总访存', mb(r.Bcomp), '理论 ' + us(r.tComp) + ' · ' + GNAME[p.gpu] + ' ' + p.bw + ' GB/s（表 0-2）');
+    html += card('下游节省', mb(r.saved), 'k=' + p.k + ' × c_down=' + p.cd + ' 遍 × (N−M)·w · 理论 ' + us(r.tSaved));
+    html += card('净收益', (r.net >= 0 ? '+' : '−') + mb(Math.abs(r.net)),
+      netPasses.toFixed(2) + ' 遍/元素 · 理论时间差 ' + us(Math.abs(r.tSaved - r.tComp)),
+      r.net >= 0 ? 'okv' : 'warnv');
+    html += card('盈亏平衡选择率 s*', r.sStar > 0 ? (r.sStar * 100).toFixed(2) + '%' : '无解',
+      r.sStar > 0 ? 's < s* 才划算（教学口径）' : 'k·c_down 太小，任何 s 都亏',
+      r.sStar <= 0 ? 'warnv' : '');
+    html += card('结论', rec ? '建议做' : '建议跳过',
+      'warp 平均写线程 32s = ' + (32 * s).toFixed(2) + (s <= 0.1 ? '（注意写放大，§6.1）' : ''),
+      rec ? 'okv' : 'warnv');
+    g('c14dm-out').innerHTML = html;
+
+    var note;
+    if (r.sStar <= 0) {
+      note = 'k·c_down = ' + (p.k * p.cd) + '，低于三段式自身成本（fp32 约 7+s 遍）：无论选择率多低，都赚不回来。增大下游复用次数 k，或让下游本身更贵（c_down ≫ 1），或换融合实现（§7）。';
+    } else if (rec) {
+      note = 's = ' + p.sPct + '% 低于盈亏平衡 ' + (r.sStar * 100).toFixed(2) + '%：每输入元素净赚 ' + netPasses.toFixed(2) + ' 遍访存。选择率越低赚得越多；但 s 极低时注意 scatter 写放大（§6.1），工业实现用聚合写救回。';
+    } else {
+      note = 's = ' + p.sPct + '% 高于盈亏平衡 ' + (r.sStar * 100).toFixed(2) + '%：下游节省盖不住三段式开销，建议跳过紧凑化，让下游直接带谓词分支跑（§6.2 决策表）。';
+    }
+    txt('c14dm-note', note);
+
+    // 动态 SVG：g(s) = k*cd*(1-s) - (2+s+20/w)，直线
+    var g0 = p.k * p.cd - 2 - 20 / p.w;
+    var g1 = -3 - 20 / p.w;
+    var span = g0 - g1;
+    var pad = Math.max(span * 0.15, 0.5);
+    var ymax = g0 + pad, ymin = g1 - pad;
+    function Y(v) { return 310 - (v - ymin) * 250 / (ymax - ymin); }
+    function X(sv) { return 90 + 760 * sv; }
+    set('c14dm-curve', 'points', '90,' + Y(g0).toFixed(1) + ' 850,' + Y(g1).toFixed(1));
+    txt('c14dm-ytop', fmt(ymax));
+    txt('c14dm-ybot', fmt(ymin));
+    if (ymin < 0 && ymax > 0) {
+      set('c14dm-zero', 'visibility', 'visible');
+      set('c14dm-zero', 'y1', Y(0).toFixed(1));
+      set('c14dm-zero', 'y2', Y(0).toFixed(1));
+      set('c14dm-yzero', 'visibility', 'visible');
+      set('c14dm-yzero', 'y', (Y(0) + 4).toFixed(1));
+    } else {
+      set('c14dm-zero', 'visibility', 'hidden');
+      set('c14dm-yzero', 'visibility', 'hidden');
+    }
+    if (r.sStar >= 0 && r.sStar <= 1) {
+      var bx = X(r.sStar);
+      set('c14dm-be', 'visibility', 'visible');
+      set('c14dm-be', 'x1', bx.toFixed(1));
+      set('c14dm-be', 'x2', bx.toFixed(1));
+      set('c14dm-betxt', 'visibility', 'visible');
+      set('c14dm-betxt', 'x', Math.min(Math.max(bx, 150), 760).toFixed(1));
+      txt('c14dm-betxt', '盈亏平衡 s*=' + (r.sStar * 100).toFixed(1) + '%');
+    } else {
+      set('c14dm-be', 'visibility', 'hidden');
+      set('c14dm-betxt', 'visibility', 'hidden');
+    }
+    var cx = X(s), cy = Y(netPasses);
+    set('c14dm-dot', 'cx', cx.toFixed(1));
+    set('c14dm-dot', 'cy', cy.toFixed(1));
+    txt('c14dm-dottxt', 's=' + p.sPct + '%：净 ' + (netPasses >= 0 ? '+' : '−') + Math.abs(netPasses).toFixed(2) + ' 遍/元素');
+    if (cx > 620) {
+      set('c14dm-dottxt', 'text-anchor', 'end');
+      set('c14dm-dottxt', 'x', (cx - 12).toFixed(1));
+    } else {
+      set('c14dm-dottxt', 'text-anchor', 'start');
+      set('c14dm-dottxt', 'x', (cx + 12).toFixed(1));
+    }
+    set('c14dm-dottxt', 'y', Math.max(cy - 12, 70).toFixed(1));
+  }
+
+  var PRE = {
+    moe:    [65536, 12, '2', 16, 1, 'h100'],
+    sparse: [1048576, 5, '4', 1, 8, 'a100'],
+    highs:  [1048576, 90, '4', 1, 1, 'h100'],
+    bound:  [1048576, 50, '4', 4, 4, '4090'],
+    fp64:   [262144, 10, '8', 2, 8, 'a100'],
+    once:   [1048576, 5, '4', 1, 1, 'h100']
+  };
+  var btns = document.querySelectorAll('#c14dm-presets button');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c14s-n').value = v[0];
+      g('c14s-s').value = v[1];
+      g('c14s-w').value = v[2];
+      g('c14s-cdown').value = v[3];
+      g('c14s-k').value = v[4];
+      g('c14s-gpu').value = v[5];
+      render();
+    });
+  }
+  var ids = ['c14s-n', 'c14s-s', 'c14s-w', 'c14s-cdown', 'c14s-k', 'c14s-gpu'];
+  for (var j = 0; j < ids.length; j++) {
+    g(ids[j]).addEventListener('input', render);
+    g(ids[j]).addEventListener('change', render);
+  }
+  render();
+})();
+</script>
+</body>
+</html>

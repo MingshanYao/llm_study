@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 6 章：Performance considerations——32 B sector 是计费单位，合并访存与分歧的代价都能算出来</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 6 章：Performance considerations——32 B sector 是计费单位，合并访存与分歧的代价都能算出来</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c05-memory-locality.html">← 5 内存·tiling</a>
+  <a class="here">6 性能</a>
+  <a href="pmpp-c07-convolution.html">7 卷积 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a class="here">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 6 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 6 章 Performance considerations</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（warp 是调度单位、occupancy、延迟掩盖）与 <a href="pmpp-c05-memory-locality.html">第 5 章</a>（内存层级、tiling、bank conflict）；硬件常数一律取自 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4 表 0-1 / 表 0-2</a>。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>把第 4、5 章的「为什么」变成<b>可测量的排查表</b>。核心量化对象是 <b>32 B sector</b>：合并访存的浪费、对齐的惩罚、AoS 的代价、分歧的复合效应，全部折算成「触及几个 sector、白搬几倍字节」。章末的优化 checklist 是全系列通用的排查顺序。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 立起本章的计费单位——global memory 访问按 <b>32 B sector</b> 成交，128 B cache line 只是行单位，两个口径不要混；② 核心手算：warp 内 <code>A[base + t*stride]</code> 在 stride = 1/2/4/8/16/32 下各触及几个 sector、利用率多少，fp32/fp16/double 三种宽度逐个用 python3 枚举复核；③ 控制分歧的代价：warp 内两条路径<b>串行</b>执行，时长翻倍而活跃线程减半，分歧里做访存还会二次恶化 sector 利用率；④ 本章最实用的重构：<b>AoS → SoA</b>，读一个分量的利用率从 33.3% 回到 100%；⑤ 收束成一张「先测再改」的 8 步优化 checklist，每步给 Nsight 指标与典型症状。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">从「能跑」到「跑得快」：本章在算什么账</a></li>
+  <li><a href="#sector">32 B sector：访存计费的最小单位</a></li>
+  <li><a href="#stride">核心手算：stride → sector 数 → 利用率</a></li>
+  <li><a href="#diverge">控制分歧：warp 内两条路径串行执行</a></li>
+  <li><a href="#layout">AoS vs SoA：本章性价比最高的重构</a></li>
+  <li><a href="#pair">同一算子的两个版本：stride 版 vs 合并版</a></li>
+  <li><a href="#checklist">优化 checklist：先测再改的 8 步</a></li>
+  <li><a href="#demo">交互 demo：stride → 32 B sector 利用率</a></li>
+  <li><a href="#eng">工程侧栏：Nsight 指标、TMA、Triton/CUTLASS</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="why">1. 从「能跑」到「跑得快」：本章在算什么账</h2>
+
+<p>第 4 章告诉你 warp 是调度单位、延迟靠海量线程掩盖；第 5 章告诉你内存有层级、tiling 能减少访存。但这两章留下一个缺口：<b>同一个算子，写法 A 和写法 B 到底差多少？差在哪一步？</b>「合并访存很重要」「分歧有代价」这些话不带数字就没法指导行动——你无法判断值不值得为它重构数据结构。</p>
+
+<p>本章把这两个「很重要」变成两笔可以手算的账：</p>
+
+<ul>
+  <li><b>访存账</b>：一个 warp 发出 32 次访问，硬件按 <b>32 B sector</b> 成交。你为多少个 sector 付了钱？其中多少字节是你真正要的？比值就是浪费倍数。</li>
+  <li><b>指令账</b>：一个 warp 里若线程走不同分支，硬件把每条路径<b>串行</b>发射一遍。你为几条路径付了时间？每条路径有多少线程在干活？</li>
+</ul>
+
+<p>两笔账的单位不同（字节 vs 指令周期），但结构相同：<b>硬件按固定粒度收费，你的写法决定利用率</b>。本章所有数字都用小整数手算 + python3 枚举复核；本机无 NVIDIA GPU，不声称任何实测加速比。</p>
+
+<div class="keypoint"><b>本章一句话：</b>GPU 性能优化 = 减少白搬的字节（sector 利用率）+ 减少白跑的指令（分歧路径数）。两者都能在手算层面量化，量化之后才谈得上优化。</div>
+
+<h2 id="sector">2. 32 B sector：访存计费的最小单位</h2>
+
+<p>先回答「为什么是 32 B」。DRAM（HBM/GDDR）物理上不是按单字节存取的：一次行激活之后，数据以<b>突发（burst）</b>方式成串进出。把地址空间切成对齐的小块、按块成交，才能让 DRAM 的突发传输和 GPU 的海量请求都高效。NVIDIA 近几代架构把这个成交粒度定为 <b>32 B sector</b>：L2 与 DRAM 之间、L1 与 L2 之间，数据都按 32 B 的整数倍搬运（出处：CUDA C++ Best Practices Guide 的 Coalesced Access to Global Memory 一节、Programming Guide 的 Device Memory Accesses 一节，章级引用）。</p>
+
+<p>而 <b>128 B cache line</b> 是另一回事：它是 L1/L2 里缓存行的组织单位，一行 = 4 个 sector。缓存按行管理（替换、标记），但<b>填行时可以只填被请求的 sector</b>，不必整行搬满。所以「访问了 1 个字节」和「访问了 32 个字节」付出的 DRAM 流量一样——都是 1 个 sector；但「访问了 33 个字节」就要 2 个 sector。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="128 B cache line 由 4 个 32 B sector 组成；stride=1 时 warp 铺满 4 个 sector，stride=8 时每线程独占一个 sector">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">128 B cache line = 4 × 32 B sector：warp 访存的计费单位</text>
+
+  <text x="40" y="56" font-size="12" fill="#1a1f2e">① 粒度：L2↔DRAM 以 32 B sector 为最小成交单位；128 B 是 cache line（= 4 sector）</text>
+  <rect x="40" y="66" width="196" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <rect x="240" y="66" width="196" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <rect x="440" y="66" width="196" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <rect x="640" y="66" width="196" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <text x="138" y="93" font-size="12" fill="#163a86" text-anchor="middle">sector 0 · 32 B</text>
+  <text x="338" y="93" font-size="12" fill="#163a86" text-anchor="middle">sector 1 · 32 B</text>
+  <text x="538" y="93" font-size="12" fill="#163a86" text-anchor="middle">sector 2 · 32 B</text>
+  <text x="738" y="93" font-size="12" fill="#163a86" text-anchor="middle">sector 3 · 32 B</text>
+  <text x="440" y="128" font-size="11" fill="#5a6272" text-anchor="middle">一个 128 B cache line（L1/L2 的行单位）</text>
+
+  <text x="40" y="160" font-size="12" fill="#1a1f2e">② stride=1（fp32）：32 线程 × 4 B 恰好铺满 128 B → 只触及 4 个 sector</text>
+  <rect x="40" y="176" width="196" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="240" y="176" width="196" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="440" y="176" width="196" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="640" y="176" width="196" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <circle cx="54" cy="196" r="4" fill="#1f7a49"/><circle cx="78" cy="196" r="4" fill="#1f7a49"/><circle cx="102" cy="196" r="4" fill="#1f7a49"/><circle cx="126" cy="196" r="4" fill="#1f7a49"/><circle cx="150" cy="196" r="4" fill="#1f7a49"/><circle cx="174" cy="196" r="4" fill="#1f7a49"/><circle cx="198" cy="196" r="4" fill="#1f7a49"/><circle cx="222" cy="196" r="4" fill="#1f7a49"/>
+  <circle cx="254" cy="196" r="4" fill="#1f7a49"/><circle cx="278" cy="196" r="4" fill="#1f7a49"/><circle cx="302" cy="196" r="4" fill="#1f7a49"/><circle cx="326" cy="196" r="4" fill="#1f7a49"/><circle cx="350" cy="196" r="4" fill="#1f7a49"/><circle cx="374" cy="196" r="4" fill="#1f7a49"/><circle cx="398" cy="196" r="4" fill="#1f7a49"/><circle cx="422" cy="196" r="4" fill="#1f7a49"/>
+  <circle cx="454" cy="196" r="4" fill="#1f7a49"/><circle cx="478" cy="196" r="4" fill="#1f7a49"/><circle cx="502" cy="196" r="4" fill="#1f7a49"/><circle cx="526" cy="196" r="4" fill="#1f7a49"/><circle cx="550" cy="196" r="4" fill="#1f7a49"/><circle cx="574" cy="196" r="4" fill="#1f7a49"/><circle cx="598" cy="196" r="4" fill="#1f7a49"/><circle cx="622" cy="196" r="4" fill="#1f7a49"/>
+  <circle cx="654" cy="196" r="4" fill="#1f7a49"/><circle cx="678" cy="196" r="4" fill="#1f7a49"/><circle cx="702" cy="196" r="4" fill="#1f7a49"/><circle cx="726" cy="196" r="4" fill="#1f7a49"/><circle cx="750" cy="196" r="4" fill="#1f7a49"/><circle cx="774" cy="196" r="4" fill="#1f7a49"/><circle cx="798" cy="196" r="4" fill="#1f7a49"/><circle cx="822" cy="196" r="4" fill="#1f7a49"/>
+  <text x="138" y="222" font-size="11" fill="#1f7a49" text-anchor="middle">t0–t7 · 32/32 B</text>
+  <text x="338" y="222" font-size="11" fill="#1f7a49" text-anchor="middle">t8–t15 · 32/32 B</text>
+  <text x="538" y="222" font-size="11" fill="#1f7a49" text-anchor="middle">t16–t23 · 32/32 B</text>
+  <text x="738" y="222" font-size="11" fill="#1f7a49" text-anchor="middle">t24–t31 · 32/32 B</text>
+  <text x="40" y="256" font-size="12" font-weight="bold" fill="#1f7a49">搬运 4×32 = 128 B，有用 128 B → 利用率 128/128 = 100%</text>
+
+  <text x="40" y="290" font-size="12" fill="#1a1f2e">③ stride=8（fp32）：线程间隔 32 B，每线程独占一个 sector → 触及 32 个 sector</text>
+  <rect x="40" y="306" width="150" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <rect x="200" y="306" width="150" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <rect x="360" y="306" width="150" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <rect x="520" y="306" width="150" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <text x="695" y="340" font-size="14" fill="#5a6272" text-anchor="middle">……</text>
+  <rect x="720" y="306" width="150" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <circle cx="115" cy="326" r="4" fill="#b3541e"/><circle cx="275" cy="326" r="4" fill="#b3541e"/><circle cx="435" cy="326" r="4" fill="#b3541e"/><circle cx="595" cy="326" r="4" fill="#b3541e"/><circle cx="795" cy="326" r="4" fill="#b3541e"/>
+  <text x="115" y="352" font-size="11" fill="#b3541e" text-anchor="middle">sec 0 · t0 · 4/32</text>
+  <text x="275" y="352" font-size="11" fill="#b3541e" text-anchor="middle">sec 1 · t1 · 4/32</text>
+  <text x="435" y="352" font-size="11" fill="#b3541e" text-anchor="middle">sec 2 · t2 · 4/32</text>
+  <text x="595" y="352" font-size="11" fill="#b3541e" text-anchor="middle">sec 3 · t3 · 4/32</text>
+  <text x="795" y="352" font-size="11" fill="#b3541e" text-anchor="middle">sec 31 · t31 · 4/32</text>
+  <text x="40" y="390" font-size="12" font-weight="bold" fill="#b3261e">搬运 32×32 = 1024 B，有用 128 B → 利用率 128/1024 = 12.5%，8 倍白搬</text>
+  <text x="40" y="420" font-size="11" fill="#5a6272">图中只画 sector 0–3 与 31。stride≥8 后再增大不会更差：32 线程最多触及 32 个 sector，这是 fp32 的地板。</text>
+  <text x="40" y="442" font-size="11" fill="#5a6272">元素宽度改变地板：fp16 有用字节减半 → 地板 6.25%；double 翻倍 → 地板 25%（§3 表 6-1）。</text>
+</svg>
+</div>
+<p class="cap"><b>图 6-1</b>｜sector 是计费单位，warp 是付款人。②里 32 个绿点（每个 4 B）恰好铺满 4 个 sector，一个字节不白搬；③里每个线程的 4 B 各自落在一个 sector 里，其余 28 B 是「顺带搬来但没人要」的。注意③画的是 stride=8 的<b>地址落点</b>，不是时间顺序——warp 的 32 次访问在硬件看来是一笔合并交易，按触及的 sector 数成交。</p>
+
+<div class="trap">「32 B」和「128 B」是两个口径：<b>32 B sector 是搬运粒度</b>（L2↔DRAM、L1↔L2 都按它成交），<b>128 B cache line 是缓存行粒度</b>（L1/L2 按行组织与替换）。说「一次访存搬 128 B」只在整行 4 个 sector 全被触及时成立；只碰 1 个 sector 时搬的就是 32 B。本章所有利用率都按 32 B sector 口径计算。工程侧栏 §9.2 会再强调一次，因为 Nsight Compute 的指标名里这两个词同时出现。</div>
+
+<h2 id="stride">3. 核心手算：stride → sector 数 → 利用率</h2>
+
+<p>现在把账立起来。设 warp 内线程 \(t \in \{0,\dots,31\}\) 访问 <code>A[base + t*stride]</code>，元素宽度 \(w\) 字节（fp16 = 2，fp32 = 4，double = 8），<code>base</code> 是以元素计的起始偏移。字节地址为 \((base + t\cdot stride)\cdot w\)，sector 编号为地址除以 32 下取整。因为 \(w\) 整除 32 且地址是 \(w\) 的倍数，<b>每个元素完整落在一个 sector 内</b>，不会跨界——这让手算变得干净：</p>
+
+<div class="formula">
+\[ \text{有用字节} = 32w,\qquad \text{搬运字节} = 32 \times n_{\text{sector}},\qquad \text{利用率} = \frac{32w}{32\,n_{\text{sector}}} = \frac{w}{n_{\text{sector}}},\qquad \text{放大倍数} = \frac{1}{\text{利用率}} \]
+</div>
+
+<h3>3.1 纸上算一遍：fp32，stride = 2</h3>
+
+<p>32 个线程的字节地址是 0, 8, 16, 24, 32, 40, …, 248。按 32 B 分桶：</p>
+
+<ul>
+  <li>sector 0（字节 0–31）：t0=0、t1=8、t2=16、t3=24 → 4 个元素，有用 16 B；</li>
+  <li>sector 1（字节 32–63）：t4=32、t5=40、t6=48、t7=56 → 有用 16 B；</li>
+  <li>……每个 sector 恰好装 4 个线程，各贡献 16 B 有用字节；</li>
+  <li>最后一个地址 248 落在 sector 7（224–255）→ 共 <b>8 个 sector</b>。</li>
+</ul>
+
+<p>搬运 \(8 \times 32 = 256\) B，有用 \(32 \times 4 = 128\) B，利用率 \(128/256 = 50\%\)。每个 sector 里一半的字节（奇数位置的 float）被白搬。stride=1 时每个 sector 装 8 个线程、铺满 32 B，所以是 4 个 sector、100%。</p>
+
+<h3>3.2 全表：三种宽度 × 六个 stride（python3 逐线程枚举复核）</h3>
+
+<p>下面的片段对每个组合<b>枚举 32 个线程的字节地址</b>再分桶计数，不靠直觉。注意 fp16 与 double 的地板不同：stride 大到每线程独占一个 sector 后，sector 数封顶在 32，利用率地板 = \(w/32\)——fp32 是 12.5%，fp16 是 6.25%，double 是 25%。</p>
+
+<pre><code class="language-python">def warp_sectors(stride, w, base=0, lanes=range(32)):
+    touched = {}
+    for t in lanes:
+        s = ((base + t * stride) * w) // 32   # 字节地址 → 32 B 对齐分桶
+        touched[s] = touched.get(s, 0) + w    # 该 sector 的有用字节
+    n = len(touched); u = sum(touched.values())
+    return n, u, 32 * n, u / (32 * n)         # sector数, 有用, 搬运, 利用率
+
+for w, name in [(4, "fp32"), (2, "fp16"), (8, "double")]:
+    for st in [1, 2, 4, 8, 16, 32]:
+        n, u, m, util = warp_sectors(st, w)
+        print(f"{name:6s} stride={st:2d}  sectors={n:2d}  moved={m:4d}B  util={util*100:6.2f}%")
+print("A+1 偏移:", warp_sectors(1, 4, base=1))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 环境，本机实跑）：</p>
+<pre><code class="language-plaintext">fp32   stride= 1  sectors= 4  moved= 128B  util=100.00%
+fp32   stride= 2  sectors= 8  moved= 256B  util= 50.00%
+fp32   stride= 4  sectors=16  moved= 512B  util= 25.00%
+fp32   stride= 8  sectors=32  moved=1024B  util= 12.50%
+fp32   stride=16  sectors=32  moved=1024B  util= 12.50%
+fp32   stride=32  sectors=32  moved=1024B  util= 12.50%
+fp16   stride= 1  sectors= 2  moved=  64B  util=100.00%
+fp16   stride= 2  sectors= 4  moved= 128B  util= 50.00%
+fp16   stride= 4  sectors= 8  moved= 256B  util= 25.00%
+fp16   stride= 8  sectors=16  moved= 512B  util= 12.50%
+fp16   stride=16  sectors=32  moved=1024B  util=  6.25%
+fp16   stride=32  sectors=32  moved=1024B  util=  6.25%
+double stride= 1  sectors= 8  moved= 256B  util=100.00%
+double stride= 2  sectors=16  moved= 512B  util= 50.00%
+double stride= 4  sectors=32  moved=1024B  util= 25.00%
+double stride= 8  sectors=32  moved=1024B  util= 25.00%
+double stride=16  sectors=32  moved=1024B  util= 25.00%
+double stride=32  sectors=32  moved=1024B  util= 25.00%
+A+1 偏移: (5, 128, 160, 0.8)
+</code></pre>
+
+<p>把输出整理成表 6-1。「有效带宽」一列按 <a href="pmpp-t0-overview.html#hw">表 0-2</a> 的 H100 SXM5 显存带宽 <b>3350 GB/s</b> 乘以利用率折算——这是<b>上限口径的账</b>，不是实测（见下面的推断框）。</p>
+
+<table>
+<tr><th>宽度</th><th>stride</th><th>触及 sector</th><th>搬运字节</th><th>有用字节</th><th>利用率</th><th>放大倍数</th><th>H100 折算有效带宽</th></tr>
+<tr><td>fp32</td><td>1</td><td>4</td><td>128</td><td>128</td><td><b>100%</b></td><td>1×</td><td>3350 GB/s</td></tr>
+<tr><td>fp32</td><td>2</td><td>8</td><td>256</td><td>128</td><td>50%</td><td>2×</td><td>1675 GB/s</td></tr>
+<tr><td>fp32</td><td>4</td><td>16</td><td>512</td><td>128</td><td>25%</td><td>4×</td><td>837.5 GB/s</td></tr>
+<tr><td>fp32</td><td>8 / 16 / 32</td><td>32</td><td>1024</td><td>128</td><td><b>12.5%（地板）</b></td><td>8×</td><td>418.75 GB/s</td></tr>
+<tr><td>fp16</td><td>1</td><td>2</td><td>64</td><td>64</td><td>100%</td><td>1×</td><td>3350 GB/s</td></tr>
+<tr><td>fp16</td><td>2 / 4 / 8</td><td>4 / 8 / 16</td><td>128 / 256 / 512</td><td>64</td><td>50% / 25% / 12.5%</td><td>2× / 4× / 8×</td><td>1675 / 837.5 / 418.75 GB/s</td></tr>
+<tr><td>fp16</td><td>16 / 32</td><td>32</td><td>1024</td><td>64</td><td><b>6.25%（地板）</b></td><td>16×</td><td>209.38 GB/s</td></tr>
+<tr><td>double</td><td>1</td><td>8</td><td>256</td><td>256</td><td>100%</td><td>1×</td><td>3350 GB/s</td></tr>
+<tr><td>double</td><td>2</td><td>16</td><td>512</td><td>256</td><td>50%</td><td>2×</td><td>1675 GB/s</td></tr>
+<tr><td>double</td><td>4 / 8 / 16 / 32</td><td>32</td><td>1024</td><td>256</td><td><b>25%（地板）</b></td><td>4×</td><td>837.5 GB/s</td></tr>
+</table>
+
+<p>三个值得记住的结构性结论：</p>
+<ol>
+  <li><b>stride=1 永远 100%</b>，与宽度无关——32 个连续元素恰好铺满 \(w\) 个 sector（fp16 铺 2 个，fp32 铺 4 个，double 铺 8 个）。</li>
+  <li><b>地板由宽度决定</b>：每线程独占一个 sector 后无法更差，利用率地板 = \(w/32\)。窄类型（fp16）的地板更低——量化省了带宽，但对不合并的访问模式<b>惩罚更重</b>。</li>
+  <li><b>stride 的惩罚在触底前是线性的</b>：fp32 从 stride=1 到 8，sector 数 4→8→16→32 翻倍式上涨；stride=16 与 32 一样差，因为 32 线程最多触及 32 个 sector。</li>
+</ol>
+
+<div class="trap">「合并访存」<b>不是「地址必须连续」</b>，而是「一个 warp 的访问落在尽可能少的 32 B sector 里」。两个反直觉的例子（都已用上面的函数枚举复核）：① warp 内做 permute——lane t 读 <code>A[31-t]</code>，地址完全乱序，但仍落在同 4 个 sector 里，利用率 100%；② 每线程用 <code>float4</code> 读连续 4 个 float，但线程间 stride=128 元素——每线程的 16 B 各自独占一个 sector，32 个 sector 只装 512 B 有用字节，利用率 50%，<b>向量载入救不了大 stride</b>。</div>
+
+<div class="infer">利用率是<b>访存效率</b>，不是端到端加速比。stride=8 的 12.5% 不意味着 kernel 慢 8 倍：① 被白搬的字节若随后被别的 warp 用到，L2 命中会吸收一部分浪费（同一 cache line 的其余 sector 可能已在 L2）；② 若 kernel 是算力瓶颈（AI 高于脊点，见 <a href="pmpp-t0-overview.html#roofline">第 0 篇 roofline</a>），访存浪费根本不决定总时长；③ 延迟掩盖充分时，多搬的字节未必多花时间。所以实测差距通常<b>小于</b> 1/利用率，方向一致但幅度要测。Nsight Compute 的 Memory Workload Analysis 会同时给出 L1/L2 命中率与 DRAM 流量，用它把「sector 浪费」与「实际 DRAM 浪费」区分开。</div>
+
+<h3>3.3 对齐：A+1 的 80% 惩罚</h3>
+
+<p><code>cudaMalloc</code> 返回的地址至少 <b>256 B 对齐</b>（Programming Guide 保证），所以 <code>A[0..31]</code> 的 128 B 天然落在 4 个 sector 里。但指针偏移会破坏这一切：<code>A+1</code>（fp32，偏移 4 B）让 warp 的 128 B 变成字节 4–131，<b>跨越 5 个 sector</b>——sector 0 只装 28 B 有用字节，sector 4 只装 4 B。上面输出的最后一行 <code>(5, 128, 160, 0.8)</code> 就是这笔账：利用率 \(128/160 = 80\%\)，凭空多搬 25%。</p>
+
+<p>这解释了两件工程上的事：① 为什么子数组/切片操作（<code>A+k</code>）可能让原本合并的 kernel 变慢；② 为什么 12 B 的 <code>float3</code> 结构体数组是个坑——第二个元素起地址就不再 32 B 对齐，warp 读第 2 个元素的 x 分量时起始偏移 12 B，天然跨 5 个 sector（§5 的 AoS 问题一半来自 stride，一半来自对齐）。<b>让每个 warp 的访问窗口起点落在 32 B 边界上</b>，是比「连续」更精确的目标。</p>
+
+<h2 id="diverge">4. 控制分歧：warp 内两条路径串行执行</h2>
+
+<p>第二笔账是指令账。第 4 章讲过：warp 是调度单位，32 个线程共享一套取指/发射前端（SIMT）。这带来一个硬约束：<b>同一 warp 内，同一时刻只能发射一条指令</b>。如果 <code>if/else</code> 让 16 个线程走路径 A、16 个走路径 B，硬件只能先把 A 发射完（B 的线程被掩码关掉、空转），再发射 B。两条路径<b>串行</b>，总时长 ≈ 两条路径各自时长之和，而每条路径只有一半线程在干活。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三种分支写法的 warp 执行时间线：无分歧一条路径，warp 内分歧两条路径串行，warp 间分歧天然并行">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c06f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">控制分歧的时间线：warp 是调度单位，路径只能串行</text>
+
+  <text x="40" y="58" font-size="12" fill="#1a1f2e">① 无分歧：32/32 线程同一路径</text>
+  <rect x="280" y="70" width="240" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <text x="400" y="90" font-size="11" fill="#1f7a49" text-anchor="middle">路径 P · 32 活跃 · 时长 T</text>
+  <text x="530" y="90" font-size="11" fill="#5a6272">总时长 T</text>
+
+  <text x="40" y="138" font-size="12" fill="#1a1f2e">② warp 内分歧（tid%2）：两条路径串行执行</text>
+  <rect x="280" y="150" width="240" height="30" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <text x="400" y="170" font-size="11" fill="#b3541e" text-anchor="middle">路径 A · 16 活跃 · T</text>
+  <rect x="520" y="150" width="240" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <text x="640" y="170" font-size="11" fill="#163a86" text-anchor="middle">路径 B · 16 活跃 · T</text>
+  <text x="770" y="170" font-size="11" font-weight="bold" fill="#b3261e">总时长 2T</text>
+
+  <text x="40" y="218" font-size="12" fill="#1a1f2e">③ warp 间分歧（blockIdx.x%2）：不同 warp 各走各的，无串行代价</text>
+  <rect x="280" y="230" width="240" height="26" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <text x="400" y="248" font-size="11" fill="#b3541e" text-anchor="middle">warp 0 · 路径 A · 32 活跃</text>
+  <rect x="280" y="262" width="240" height="26" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <text x="400" y="280" font-size="11" fill="#163a86" text-anchor="middle">warp 1 · 路径 B · 32 活跃</text>
+  <text x="530" y="262" font-size="11" fill="#5a6272">总时长 T（无代价）</text>
+
+  <line x1="280" y1="310" x2="800" y2="310" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c06f3a)"/>
+  <line x1="280" y1="306" x2="280" y2="314" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="520" y1="306" x2="520" y2="314" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="760" y1="306" x2="760" y2="314" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="280" y="330" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="520" y="330" font-size="11" fill="#5a6272" text-anchor="middle">T</text>
+  <text x="760" y="330" font-size="11" fill="#5a6272" text-anchor="middle">2T</text>
+  <text x="812" y="314" font-size="11" fill="#5a6272">时间</text>
+  <text x="40" y="358" font-size="11" fill="#5a6272">时长模型：指令按 warp 发射，一条路径花的时间与活跃线程数无关——16 线程干活和 32 线程干活一样久。</text>
+  <text x="40" y="380" font-size="11" fill="#5a6272">分歧代价 = 串行路径数。if/else 两路最多 2×；按 lane 各走各的 switch 最多 32×（上界，见 §4 推断框）。</text>
+</svg>
+</div>
+<p class="cap"><b>图 6-3</b>｜三种分支写法的时间线。②的关键不是「两条路径」而是「串行」：橙段执行时蓝段的 16 个线程被掩码关闭、占用着寄存器与 warp 槽位却不产出。③里分歧发生在 warp <b>之间</b>，不同 warp 由调度器独立发射（第 4 章），硬件天然并行，没有串行代价。时间轴按「每条路径指令时长相同」的理想模型画，真实路径时长取决于各自指令数。</p>
+
+<h3>4.1 三个例子的分歧程度对照</h3>
+
+<table>
+<tr><th>写法</th><th>分歧范围</th><th>串行路径数</th><th>每路径活跃线程</th><th>相对时长</th><th>代价</th></tr>
+<tr><td><code>if (threadIdx.x % 2) … else …</code></td><td><b>warp 内</b>（每个 warp 都奇偶各半）</td><td>2</td><td>16/32</td><td>2T</td><td>2× 时间，50% 线程利用率</td></tr>
+<tr><td><code>if (threadIdx.x &lt; 16) … else …</code></td><td><b>warp 内</b>（仅 threadIdx.x 0–31 的那个 warp；block 内其余 warp 无分歧）</td><td>2</td><td>16/32</td><td>2T</td><td>同上，但只波及一个 warp</td></tr>
+<tr><td><code>if (blockIdx.x % 2) … else …</code></td><td><b>warp 间</b>（同一 warp 内所有线程条件相同）</td><td>1 / warp</td><td>32/32</td><td>T</td><td><b>无分歧代价</b></td></tr>
+<tr><td><code>if (i &lt; n)</code> 边界守卫（第 2 章）</td><td>仅最后一个 warp 可能部分活跃</td><td>≤2</td><td>部分</td><td>≤2T</td><td>通常可忽略，但必须保留</td></tr>
+</table>
+
+<p>判断口诀：<b>把条件里的变量换成「同一 warp 内 32 个线程各自的值」，看结果是否全同</b>。<code>threadIdx.x</code> 在 warp 内取 32 个不同值 → 危险；<code>blockIdx.x</code>、<code>blockDim.x</code>、kernel 参数在 warp 内是常数 → 安全。这也给出重构方向：把「按线程分派不同算法」改成「按 block/warp 分派」，分歧就从指令账上消失。</p>
+
+<div class="infer">Volta 起引入独立线程调度（ITS），允许分歧路径的指令交错执行、支持 warp 内同步原语，但<b>发射带宽仍是每 warp 一份</b>：两条路径的指令总量不变，串行总时长的下界不变。ITS 改变的是「能不能在分歧里安全地做 warp 内协作」，不是「分歧免单」。另外，路径数上界 32×（每个 lane 走不同 case 的 switch）是「每条路径至少一条指令」的最坏情形推断；真实编译器会把短路径合并、用谓词执行（predication）消除小分支，实际代价常低于路径数。</div>
+
+<div class="trap">分歧分支里<b>不要放 <code>__syncthreads()</code></b>：它是 block 级屏障，要求所有线程到达；若只有部分线程进入分支，屏障语义无法被满足（旧架构上直接挂死，新架构上是未定义行为）。同理，warp 级原语（<code>__shfl_sync</code> 等）的 mask 必须与实际活跃线程一致。第 10 章的归约会展示「无分歧写法」如何同时解决这两个问题。</div>
+
+<h3>4.2 复合效应：分歧里做访存，利用率二次恶化</h3>
+
+<p>分歧和访存浪费不是相加，是<b>相乘</b>。看这个 kernel 片段：奇数 lane 才读 <code>A[tid*4]</code>（fp32）。地址落点和全 warp 版完全一样——还是那 16 个 sector；但有用字节从 128 B 掉到 64 B（只有 16 个线程在要数据）。sector 数不变、分子减半，利用率从 25% 再砍到 12.5%：</p>
+
+<pre><code class="language-python"># 沿用 §3 的 warp_sectors()
+full = warp_sectors(4, 4)                        # 无分歧：32 线程都读 A[tid*4]
+odd  = warp_sectors(4, 4, lanes=range(1, 32, 2)) # if (tid % 2)：只有奇数 lane 读
+print("full warp :", full)
+print("odd lanes :", odd)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（本机实跑）：<code>full warp : (16, 128, 512, 0.25)</code>；<code>odd lanes : (16, 64, 512, 0.125)</code>。四元组 = (sector 数, 有用字节, 搬运字节, 利用率)。</p>
+
+<div class="infer">还有一层隐性代价：活跃线程减半意味着同时在途的访存请求（memory-level parallelism）减半，第 4 章的「用数量淹没延迟」被削弱——即使字节账不变，延迟掩盖也变差。所以「分歧 + 访存」的复合损失通常比利用率数字显示的更大，方向确定、幅度需测。</div>
+
+<h2 id="layout">5. AoS vs SoA：本章性价比最高的重构</h2>
+
+<p>把前面的账用到最常见的真实场景：粒子模拟。每个粒子有坐标 x、y、z，C 里顺手写成结构体数组（AoS，Array of Structs）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 CUDA 工具链，未编译未运行
+struct Particle { float x, y, z; };   // 12 B，无填充
+
+// AoS 版：warp 内线程 t 读 particles[t].x
+// 字节地址 = t * 12 → stride = 12 B，且第二个元素起不对齐 32 B
+__global__ void read_x_aos(const Particle* p, float* out, int n) {
+  int t = blockIdx.x * blockDim.x + threadIdx.x;
+  if (t < n) out[t] = p[t].x;
+}
+
+// SoA 版：三个独立数组，warp 内线程 t 读 px[t]
+// 字节地址 = t * 4 → stride = 4 B，完美合并
+__global__ void read_x_soa(const float* px, const float* py,
+                           const float* pz, float* out, int n) {
+  int t = blockIdx.x * blockDim.x + threadIdx.x;
+  if (t < n) out[t] = px[t];
+}
+</code></pre>
+
+<p>AoS 版读 x 分量时，warp 的字节地址是 0, 12, 24, …, 372：stride=12 B（= 3 个 float），枚举得 <b>12 个 sector</b>，有用 128 B，搬运 384 B，利用率 33.3%——y、z 被白搬进来，还挤占 L2。SoA 版就是 §3 的 stride=1：<b>4 个 sector，100%</b>。流量差 3 倍，按表 0-2 折算 H100 有效带宽从 1116.67 GB/s 回到 3350 GB/s。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AoS 布局下 warp 读 x 分量触及 12 个 sector，SoA 布局下只触及 4 个">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">AoS vs SoA：读同一个 x 分量，warp 的访存轨迹完全不同</text>
+
+  <text x="40" y="58" font-size="12" fill="#1a1f2e">AoS：Particle{x,y,z}（12 B）连续存放，warp 只读 x → 字节 stride = 12</text>
+  <rect x="40" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="109" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="178" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="247" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="316" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="385" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="454" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="523" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="592" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="661" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="730" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <rect x="799" y="72" width="66" height="64" fill="#fbe3cc" stroke="#e8862a" stroke-width="1" rx="3"/>
+  <circle cx="44.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="65.8" cy="95" r="3.5" fill="#2456c4"/><circle cx="87.5" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="120.3" cy="95" r="3.5" fill="#2456c4"/><circle cx="142.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="163.8" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="196.5" cy="95" r="3.5" fill="#2456c4"/><circle cx="218.3" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="251.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="272.8" cy="95" r="3.5" fill="#2456c4"/><circle cx="294.5" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="327.3" cy="95" r="3.5" fill="#2456c4"/><circle cx="349.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="370.8" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="403.5" cy="95" r="3.5" fill="#2456c4"/><circle cx="425.3" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="458.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="479.8" cy="95" r="3.5" fill="#2456c4"/><circle cx="501.5" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="534.3" cy="95" r="3.5" fill="#2456c4"/><circle cx="556.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="577.8" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="596.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="617.8" cy="95" r="3.5" fill="#2456c4"/><circle cx="639.5" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="672.3" cy="95" r="3.5" fill="#2456c4"/><circle cx="694.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="715.8" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="748.5" cy="95" r="3.5" fill="#2456c4"/><circle cx="770.3" cy="95" r="3.5" fill="#2456c4"/>
+  <circle cx="803.0" cy="95" r="3.5" fill="#2456c4"/><circle cx="824.8" cy="95" r="3.5" fill="#2456c4"/><circle cx="846.5" cy="95" r="3.5" fill="#2456c4"/>
+  <text x="73" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="142" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="211" y="126" font-size="11" fill="#b3541e" text-anchor="middle">8/32</text>
+  <text x="280" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="349" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="418" y="126" font-size="11" fill="#b3541e" text-anchor="middle">8/32</text>
+  <text x="487" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="556" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="625" y="126" font-size="11" fill="#b3541e" text-anchor="middle">8/32</text>
+  <text x="694" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="763" y="126" font-size="11" fill="#b3541e" text-anchor="middle">12/32</text>
+  <text x="832" y="126" font-size="11" fill="#b3541e" text-anchor="middle">8/32</text>
+  <text x="40" y="160" font-size="12" fill="#1a1f2e">触及 12 sector · 搬运 384 B · 有用 128 B → 利用率 33.3%：y、z 被白搬，还挤占 L2</text>
+
+  <text x="40" y="196" font-size="12" fill="#1a1f2e">SoA：x[]、y[]、z[] 三个独立数组，warp 读 x[0..31] → stride = 4 B，恰好 128 B</text>
+  <rect x="40" y="212" width="196" height="64" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="240" y="212" width="196" height="64" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="440" y="212" width="196" height="64" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <rect x="640" y="212" width="196" height="64" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="4"/>
+  <circle cx="54" cy="235" r="4" fill="#1f7a49"/><circle cx="78" cy="235" r="4" fill="#1f7a49"/><circle cx="102" cy="235" r="4" fill="#1f7a49"/><circle cx="126" cy="235" r="4" fill="#1f7a49"/><circle cx="150" cy="235" r="4" fill="#1f7a49"/><circle cx="174" cy="235" r="4" fill="#1f7a49"/><circle cx="198" cy="235" r="4" fill="#1f7a49"/><circle cx="222" cy="235" r="4" fill="#1f7a49"/>
+  <circle cx="254" cy="235" r="4" fill="#1f7a49"/><circle cx="278" cy="235" r="4" fill="#1f7a49"/><circle cx="302" cy="235" r="4" fill="#1f7a49"/><circle cx="326" cy="235" r="4" fill="#1f7a49"/><circle cx="350" cy="235" r="4" fill="#1f7a49"/><circle cx="374" cy="235" r="4" fill="#1f7a49"/><circle cx="398" cy="235" r="4" fill="#1f7a49"/><circle cx="422" cy="235" r="4" fill="#1f7a49"/>
+  <circle cx="454" cy="235" r="4" fill="#1f7a49"/><circle cx="478" cy="235" r="4" fill="#1f7a49"/><circle cx="502" cy="235" r="4" fill="#1f7a49"/><circle cx="526" cy="235" r="4" fill="#1f7a49"/><circle cx="550" cy="235" r="4" fill="#1f7a49"/><circle cx="574" cy="235" r="4" fill="#1f7a49"/><circle cx="598" cy="235" r="4" fill="#1f7a49"/><circle cx="622" cy="235" r="4" fill="#1f7a49"/>
+  <circle cx="654" cy="235" r="4" fill="#1f7a49"/><circle cx="678" cy="235" r="4" fill="#1f7a49"/><circle cx="702" cy="235" r="4" fill="#1f7a49"/><circle cx="726" cy="235" r="4" fill="#1f7a49"/><circle cx="750" cy="235" r="4" fill="#1f7a49"/><circle cx="774" cy="235" r="4" fill="#1f7a49"/><circle cx="798" cy="235" r="4" fill="#1f7a49"/><circle cx="822" cy="235" r="4" fill="#1f7a49"/>
+  <text x="138" y="266" font-size="11" fill="#1f7a49" text-anchor="middle">8×4 B = 32/32</text>
+  <text x="338" y="266" font-size="11" fill="#1f7a49" text-anchor="middle">8×4 B = 32/32</text>
+  <text x="538" y="266" font-size="11" fill="#1f7a49" text-anchor="middle">8×4 B = 32/32</text>
+  <text x="738" y="266" font-size="11" fill="#1f7a49" text-anchor="middle">8×4 B = 32/32</text>
+  <text x="40" y="296" font-size="12" font-weight="bold" fill="#1f7a49">触及 4 sector · 搬运 128 B · 有用 128 B → 利用率 100%，3 倍浪费消失</text>
+  <text x="40" y="330" font-size="11" fill="#5a6272">重构只改布局不改算法：读 x 的指令一条没变，变的是地址之间的距离。这是本章性价比最高的优化。</text>
+  <text x="40" y="352" font-size="11" fill="#5a6272">若 kernel 每次消费整个结构体（x、y、z 全用），AoS 的 12 B 全是有用字节，反而不吃亏——布局取决于消费模式。</text>
+  <text x="40" y="374" font-size="11" fill="#5a6272">16 B 的 float4 是常见折中：硬件可发 16 B 向量载入，warp 合并判定按向量宽度走（第 23 章）。</text>
+  <circle cx="45" cy="396" r="4" fill="#2456c4"/>
+  <text x="56" y="400" font-size="11" fill="#5a6272">warp 对 x 分量的访问点（每点 4 B）</text>
+</svg>
+</div>
+<p class="cap"><b>图 6-2</b>｜上排 12 个橙格是 AoS 下被触及的 sector，蓝点是 warp 真正要的 x 分量——每格只有 8 或 12 B 有用（格内标注），其余是 y、z。下排 4 个绿格是 SoA：同样的 32 个蓝点，铺满 128 B。注意 AoS 的 sector 0 里三个点间距 12 B，而 SoA 里间距 4 B——「读同一个字段」在两种布局下是完全不同的访存模式。</p>
+
+<pre><code class="language-python"># 沿用 §3 的 warp_sectors()
+print("AoS float3 read x :", warp_sectors(3, 4))   # 12 B 结构体只读 x
+print("SoA read x[]      :", warp_sectors(1, 4))
+print("AoS 16B read x    :", warp_sectors(4, 4))   # 16 B 结构体只读 x
+d = {}                                            # 16 B 结构体整个读（float4）
+for t in range(32):
+    for k in range(4):
+        s = (t * 16 + 4 * k) // 32
+        d[s] = d.get(s, 0) + 4
+print("AoS 16B read all  :", (len(d), sum(d.values()), 32*len(d), sum(d.values())/(32*len(d))))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（本机实跑）：<code>AoS float3 read x : (12, 128, 384, 0.3333333333333333)</code>；<code>SoA read x[] : (4, 128, 128, 1.0)</code>；<code>AoS 16B read x : (16, 128, 512, 0.25)</code>；<code>AoS 16B read all : (16, 512, 512, 1.0)</code>。</p>
+
+<p>最后一行是重要的辩证：<b>16 B 结构体整个读（float4 向量载入）时利用率 100%</b>——每线程 16 B 连续、warp 共 512 B 铺满 16 个 sector。AoS 不是原罪，<b>「只消费结构体的一个分量」才是</b>。决策表：</p>
+
+<table>
+<tr><th>消费模式</th><th>AoS（12 B float3）</th><th>AoS（16 B float4）</th><th>SoA</th><th>建议</th></tr>
+<tr><td>只读 x 分量</td><td>33.3%</td><td>25%</td><td><b>100%</b></td><td>SoA</td></tr>
+<tr><td>读 x、y、z 全部</td><td>100%（12 B 全有用，但不对齐）</td><td><b>100%（可向量载入）</b></td><td>100%（3 次数组访问）</td><td>float4 AoS 或 SoA 均可</td></tr>
+<tr><td>不同 kernel 读不同分量</td><td>每个 kernel 都白搬另两个</td><td>同左</td><td><b>各取所需</b></td><td>SoA</td></tr>
+</table>
+
+<div class="keypoint"><b>AoS→SoA 是数据布局层面的「合并访存」：</b>不改算法、不改指令数，只把「同一对象的字段放一起」换成「同一字段的所有对象放一起」，让 warp 要的数据在地址上挨着。粒子、顶点、特征向量、LLM 的 QKV 投影输出，都适用这个判断。</div>
+
+<h2 id="pair">6. 同一算子的两个版本：stride 版 vs 合并版</h2>
+
+<p>把本章的账落到一个完整可对照的算子上：把 \(M\times N\) 行主序矩阵整体乘以标量 \(s\)。两种分工方式数值完全等价，访存模式天差地别：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 CUDA 工具链，未编译未运行
+// 版本 A：按行分工。线程 r 负责第 r 行，循环内 warp 的字节 stride = N*4
+// N=8 时 stride=32 B → 每线程独占一个 sector，利用率 12.5%
+__global__ void scale_rows(const float* A, float* B, int M, int N, float s) {
+  int r = blockIdx.x * blockDim.x + threadIdx.x;
+  if (r >= M) return;
+  for (int k = 0; k < N; ++k)
+    B[r * N + k] = s * A[r * N + k];
+}
+
+// 版本 B：按扁平元素分工。warp 内地址连续 → 4 sector，利用率 100%
+__global__ void scale_flat(const float* A, float* B, int total, float s) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < total) B[i] = s * A[i];
+}
+
+// 启动：版本 A grid 覆盖 M 行；版本 B grid 覆盖 M*N 个元素
+// scale_rows<<<(M+255)/256, 256>>>(A, B, M, N, s);
+// scale_flat<<<(M*N+255)/256, 256>>>(A, B, M*N, s);
+</code></pre>
+
+<p>版本 A 的问题不在「循环」而在<b>分工方向</b>：相邻线程负责相邻行，同一循环步 k 里 warp 访问 <code>A[r*N+k]</code>，线程间字节距离 \(4N\)。\(N=8\) 时恰好 32 B——每线程独占一个 sector，读和写各付 8 倍流量。版本 B 让相邻线程负责相邻元素，warp 永远铺满连续 128 B。<b>「让相邻线程干相邻的活」</b>是合并访存的第一设计原则，比任何技巧都优先。</p>
+
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(6)
+M, N, s = 4, 8, np.float32(2.5)
+A = rng.standard_normal((M, N)).astype(np.float32)
+
+B_row = np.empty_like(A)          # 版本 A：按行分工
+for r in range(M):
+    for k in range(N):
+        B_row[r, k] = s * A[r, k]
+
+flat = A.reshape(-1)              # 版本 B：按扁平元素分工
+B_flat = np.empty_like(flat)
+for i in range(flat.size):
+    B_flat[i] = s * flat[i]
+B_flat = B_flat.reshape(M, N)
+
+print("数值等价:", np.array_equal(B_row, B_flat))
+print("A[0,:4] =", A[0, :4].tolist())
+print("B[0,:4] =", B_row[0, :4].tolist())
+print("版本 A warp sectors:", warp_sectors(8, 4)[:3])  # N=8 → 字节 stride 32
+print("版本 B warp sectors:", warp_sectors(1, 4)[:3])
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑；<code>warp_sectors</code> 沿用 §3 定义）：</p>
+<pre><code class="language-plaintext">数值等价: True
+A[0,:4] = [1.053115725517273, 1.7764912843704224, -2.5532917976379395, -0.13796506822109222]
+B[0,:4] = [2.632789373397827, 4.44122838973999, -6.3832292556762695, -0.34491267800331116]
+版本 A warp sectors: (32, 128, 1024)
+版本 B warp sectors: (4, 128, 128)
+</code></pre>
+
+<p>数值逐位相等（fp32 乘法两边顺序相同），访存差 8 倍。这个算子的 AI 极低（每元素 1 FLOP、读 4 B 写 4 B，AI = 0.125 FLOP/B，远低于 <a href="pmpp-t0-overview.html#hw">表 0-2</a> 折算的任何脊点），是纯带宽瓶颈——<b>访存效率直接决定端到端时间</b>，§3 推断框里「L2 吸收浪费」的缓冲在这里很薄：每个元素只被碰一次，没有复用可吸收。</p>
+
+<h2 id="checklist">7. 优化 checklist：先测再改的 8 步</h2>
+
+<p>这是本章的收束，也是全系列的排查表（<a href="pmpp-t0-overview.html#checklist">第 0 篇 §8</a> 的完整版，第 24 章会做成交互排查表）。<b>顺序很重要</b>：先判断瓶颈类型，再谈具体手段。在算力瓶颈的 kernel 上修合并访存，或在带宽瓶颈的 kernel 上调 occupancy，都是白费力气。</p>
+
+<table>
+<tr><th>#</th><th>步骤</th><th>怎么测</th><th>典型症状</th><th>手段 / 章节</th></tr>
+<tr><td>①</td><td><b>判断瓶颈类型</b></td><td>Nsight Compute 的 GPU Speed Of Light / Roofline 节：看 SM 吞吐% 与 Memory 吞吐% 谁先到顶；或手算 AI 对照脊点（<a href="pmpp-t0-overview.html#roofline">t0 roofline 计算器</a>）</td><td>Memory% 高而 SM% 低 → 带宽瓶颈；反之算力瓶颈</td><td>先定性再动手；带宽瓶颈走②③④⑦⑧，算力瓶颈走⑤⑥与 Tensor Core（第 23 章）</td></tr>
+<tr><td>②</td><td><b>合并访存 / sector 利用率</b></td><td>sectors per request（§9.1 的两个指标相除）；fp32 理想 = 4</td><td>比值 8/16/32；DRAM 流量远超理论最小值</td><td>改分工方向（§6）、AoS→SoA（§5）、对齐（§3.3）；本章</td></tr>
+<tr><td>③</td><td><b>消除 bank conflict</b></td><td>Nsight Compute 共享内存 bank conflict 计数（<code>l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum</code> 等，以官方文档为准）</td><td>shared 载入被串行化，warp 内 32 路变多路</td><td>padding / swizzle，<a href="pmpp-c05-memory-locality.html">第 5 章</a></td></tr>
+<tr><td>④</td><td><b>提高数据复用（tiling）</b></td><td>DRAM 读字节 vs 算法理论最小读字节；AI 是否远低于脊点</td><td>同一元素被多个 block 重复从显存读</td><td>shared memory tiling，<a href="pmpp-c05-memory-locality.html">第 5 章</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a></td></tr>
+<tr><td>⑤</td><td><b>减少控制分歧</b></td><td>平均每指令活跃线程数（<code>smsp__thread_inst_executed_per_inst_executed.ratio</code>，以官方文档为准）；理想 32</td><td>比值明显低于 32；分支密集的 kernel 指令数暴涨</td><td>按 warp/block 分派、无分歧归约（<a href="pmpp-c10-reduction.html">第 10 章</a>）；本章 §4</td></tr>
+<tr><td>⑥</td><td><b>调 occupancy</b></td><td>Nsight Compute Occupancy 节：实际驻留 warp / 上限；看限制因子是寄存器、smem 还是 block 数</td><td>延迟掩盖不足，发射槽大量空闲（ stall long scoreboard ）</td><td>降寄存器压力、调 block 尺寸，<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>；注意 occupancy 不是越高越好</td></tr>
+<tr><td>⑦</td><td><b>减少 host↔device 搬运</b></td><td>Nsight Systems 时间线：<code>cudaMemcpy</code> 占总时长比例</td><td>kernel 60 µs、搬运 8 ms（第 1 章 §7.3 的例子）</td><td>数据常驻显存、pinned memory、streams 重叠，<a href="pmpp-c02-heterogeneous.html">第 2 章</a>、<a href="pmpp-c22-cluster.html">第 22 章</a></td></tr>
+<tr><td>⑧</td><td><b>减少 kernel launch（fusion）</b></td><td>Nsight Systems：kernel 个数与间隙；大量 µs 级小 kernel</td><td>launch 开销与中间结果往返显存吃掉收益</td><td>算子融合（把 §6 的 scale 融进上下游），<a href="pmpp-c18-deep-learning.html">第 18 章</a>、<a href="pmpp-c24-advanced-practices.html">第 24 章</a></td></tr>
+</table>
+
+<div class="keypoint"><b>先测再改：</b>每一步都有对应的测量手段，改完回到①复测。没有 profiler 数据支撑的优化是猜测；本章的 sector 账告诉你「猜测的方向」，Nsight 告诉你「猜测值多少」。指标名以 NVIDIA 官方文档为准（不同架构/版本有差异），见 §9.1。</div>
+
+<h2 id="demo">8. 交互 demo：stride → 32 B sector 利用率</h2>
+
+<p>拖动 stride、元素宽度与 base 偏移，看 32 个线程的访问落点如何改变 sector 占用。内存带按 32 B 分格，<b>每格一个 sector</b>：高亮 = 被触及（要付钱），灰色 = 未触及；格内标注该 sector 的有用字节。输出卡片给出触及 sector 数、搬运/有用字节、利用率、相对 stride=1 的带宽放大倍数，以及按 <a href="pmpp-t0-overview.html#hw">表 0-2</a> H100 3350 GB/s 折算的有效带宽（上限口径，非实测）。demo 的分桶逻辑与 §3 的 python 枚举逐参数一致（全部 64×3×17 组合经 node/python 对拍）。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="perfect">完美合并 stride=1</button>
+    <button type="button" data-p="half">stride=2 半浪费</button>
+    <button type="button" data-p="eighth">stride=8 每线程一 sector</button>
+    <button type="button" data-p="offset">偏移 1 元素的对齐惩罚</button>
+    <button type="button" data-p="dbl">double stride=1</button>
+    <button type="button" data-p="fp16wide">fp16 stride=16 地板 6.25%</button>
+  </div>
+  <div class="ctl">
+    <label for="c06s-stride">stride（元素）
+      <input id="c06s-stride" type="range" min="1" max="64" step="1" value="1">
+      <span class="val" id="c06v-stride">1</span>
+    </label>
+    <label for="c06s-width">元素宽度
+      <select id="c06s-width">
+        <option value="2">fp16（2 B）</option>
+        <option value="4" selected>fp32（4 B）</option>
+        <option value="8">double（8 B）</option>
+      </select>
+    </label>
+    <label for="c06s-base">base 偏移（元素）
+      <input id="c06s-base" type="range" min="0" max="16" step="1" value="0">
+      <span class="val" id="c06v-base">0</span>
+    </label>
+  </div>
+  <div class="out-grid" id="c06dm-out"></div>
+  <p class="dnote" id="c06dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c06dm-svg" viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="按 32 B sector 分格的内存带，32 个线程访问落点与被触及 sector 高亮">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">warp 访存落点 → 32 B sector 占用（拖动滑块重算）</text>
+  <text id="c06dm-sub" x="450" y="48" font-size="12" fill="#5a6272" text-anchor="middle">fp32（4 B）· stride = 1 · base 偏移 = 0 元素 · 有用字节 = 32 × 4 = 128 B</text>
+
+  <text x="40" y="76" font-size="11" fill="#5a6272">线程落点：</text>
+  <g id="c06dm-dots">
+    <circle id="c06dm-d0" cx="53.0" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d1" cx="78.9" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d2" cx="104.8" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d3" cx="130.8" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d4" cx="156.7" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d5" cx="182.7" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d6" cx="208.6" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d7" cx="234.5" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d8" cx="260.5" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d9" cx="286.4" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d10" cx="312.3" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d11" cx="338.3" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d12" cx="364.2" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d13" cx="390.2" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d14" cx="416.1" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d15" cx="442.0" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d16" cx="468.0" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d17" cx="493.9" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d18" cx="519.8" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d19" cx="545.8" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d20" cx="571.7" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d21" cx="597.7" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d22" cx="623.6" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d23" cx="649.5" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d24" cx="675.5" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d25" cx="701.4" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d26" cx="727.3" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d27" cx="753.3" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d28" cx="779.2" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d29" cx="805.2" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d30" cx="831.1" cy="90" r="4" fill="#2456c4"/><circle id="c06dm-d31" cx="857.0" cy="90" r="4" fill="#2456c4"/>
+  </g>
+  <line x1="40" y1="100" x2="870" y2="100" stroke="#c9d2e0" stroke-width="1.2"/>
+
+  <g id="c06dm-band">
+    <rect x="40" y="120" width="207.5" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+    <rect x="247.5" y="120" width="207.5" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+    <rect x="455" y="120" width="207.5" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+    <rect x="662.5" y="120" width="207.5" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+    <text x="143.75" y="152" font-size="11" fill="#b3541e" text-anchor="middle">32/32</text>
+    <text x="351.25" y="152" font-size="11" fill="#b3541e" text-anchor="middle">32/32</text>
+    <text x="558.75" y="152" font-size="11" fill="#b3541e" text-anchor="middle">32/32</text>
+    <text x="766.25" y="152" font-size="11" fill="#b3541e" text-anchor="middle">32/32</text>
+  </g>
+  <text id="c06dm-secL" x="40" y="196" font-size="11" fill="#5a6272">sector 0</text>
+  <text id="c06dm-bandnote" x="450" y="196" font-size="11" fill="#5a6272" text-anchor="middle">每格一个 32 B sector；高亮 = 被触及；格内 = 有用字节/32</text>
+  <text id="c06dm-secR" x="870" y="196" font-size="11" fill="#5a6272" text-anchor="end">sector 3</text>
+
+  <text id="c06dm-sum" x="450" y="228" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">触及 4 sector · 搬运 128 B · 有用 128 B · 利用率 100%</text>
+  <text id="c06dm-bw" x="450" y="252" font-size="11" fill="#5a6272" text-anchor="middle">按表 0-2 H100 3350 GB/s 折算：有效带宽 ≈ 3350.0 GB/s（上限口径，非实测）</text>
+
+  <rect x="200" y="272" width="14" height="14" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+  <text x="220" y="283" font-size="11" fill="#5a6272">被触及 sector</text>
+  <rect x="360" y="272" width="14" height="14" fill="#f0f1f4" stroke="#c9d2e0" stroke-width="1"/>
+  <text x="380" y="283" font-size="11" fill="#5a6272">未触及（白搬）</text>
+  <circle cx="520" cy="279" r="4" fill="#2456c4"/>
+  <text x="530" y="283" font-size="11" fill="#5a6272">线程访问点（32 个）</text>
+  <text id="c06dm-cap" x="450" y="310" font-size="11" fill="#5a6272" text-anchor="middle">sector 数随 stride 增大而增多，直到每线程独占一格；此后利用率触底</text>
+</svg>
+</div>
+<p class="cap"><b>图 6-4</b>｜动态内存带。蓝点是 32 个线程的访问中心（按字节地址等比例落位），橙格是被触及的 sector。stride 拉大时蓝点散开、橙格变多；base 偏移让整条点列平移，观察 stride=1 时从 4 格变 5 格的对齐惩罚。格子太窄时省略单格标注（见带下说明）。所有读数由与 §3 相同的分桶算法实时重算。</p>
+
+<h2 id="eng">9. 工程侧栏：Nsight 指标、TMA、Triton/CUTLASS</h2>
+
+<div class="eng">
+<h3>9.1 在 Nsight Compute 里怎么看到本章的账</h3>
+<p>本章的「sector 数」与「warp 请求数」对应两个计数器（指标名以 NVIDIA Nsight Compute 官方文档为准，不同架构后缀略有差异）：</p>
+<ul>
+  <li><code>l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code> —— global load 触及的 sector 总数；</li>
+  <li><code>l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum</code> —— global load 的 warp 级请求数。</li>
+</ul>
+<p>两者相除就是 <b>sectors per request</b>，即本章的浪费倍数：fp32 完美合并 = <b>4</b>（128 B / 32 B）；fp16 = 2；double = 8。测出 12 → 利用率 4/12 = 33.3%，正是 §5 的 AoS float3 签名；测出 32 → 每线程独占 sector，stride≥8 或完全随机。store 侧有对应的 <code>op_st</code> 指标。Memory Workload Analysis 页会把这条链路画成 L1→L2→DRAM 的流量图，配合命中率区分「sector 浪费」与「真实 DRAM 浪费」（§3 推断框）。</p>
+
+<h3>9.2 两个粒度，不要混</h3>
+<div class="trap"><b>32 B sector</b> 是搬运粒度：L2↔DRAM 按它成交，L1↔L2 也按它成交；<b>128 B cache line</b> 是缓存行粒度：L1/L2 按行组织、按行替换。Nsight 指标名里 <code>sectors</code> 与 <code>lines</code>（如 <code>l1tex__t_sectors</code> vs 缓存行相关计数）同时出现，读文档时先认口径。本章所有利用率按 sector 口径；若按「整行 128 B 必搬」的旧口径估算，会把 stride=2 的浪费高估一倍。</div>
+
+<h3>9.3 Hopper TMA 与 cp.async.bulk：绕开 per-thread 地址计算</h3>
+<p>本章的账建立在「每线程算一个地址、warp 合并成交」的模型上。Hopper 的 <b>TMA（Tensor Memory Accelerator）</b>换了模型：一条 <code>cp.async.bulk.tensor</code> 指令由<b>单线程发起</b>，描述符里写明全局内存的多维 tile 形状与 smem 目标，硬件直接把一整个 tile 搬进共享内存——地址生成、边界处理、对齐全部由专用硬件完成，天然按大块对齐成交，不再依赖 32 个线程的地址恰好密集。这不是「合并访存做得更好」，而是<b>把合并问题从线程模型里整个拿掉</b>。代价是描述符管理与 smem 布局约束，详见 <a href="pmpp-c24-advanced-practices.html">第 24 章</a>与 <a href="pmpp-c23-advanced-matmul.html">第 23 章</a>的 Hopper GEMM 流水线。</p>
+
+<h3>9.4 Triton 与 CUTLASS 里的本章</h3>
+<p><b>Triton</b>：<code>tl.load(ptr + offsets, mask=…)</code> 的访存模式由 offsets 向量决定——offsets 连续则编译器生成合并的向量载入；mask 把部分 lane 关掉，等价于 §4.2 的「分歧里做访存」，活跃字节减少而 sector 落点不变。block pointer（<code>tl.make_block_ptr</code>）把 tile 的形状/stride 显式交给编译器，让它有机会生成更规整的载入序列。Triton 的 stride 参数写错（比如把 row-major 的 leading dimension 传成列数）就是 §6 版本 A 的翻版。<b>CUTLASS</b>：Tensor Core 的 <code>ldmatrix</code> 对 smem 布局有硬性要求，CUTLASS 用 <b>swizzle</b> 重排 smem 地址，同时保证 global→smem 的合并载入与 smem→寄存器的无 bank conflict 读取——本章（sector）与第 5 章（bank）两笔账在同一个布局上同时求解。延伸阅读：仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：depthwise 卷积上 Tensor Core</a>（一个「消费模式决定布局」的真实案例），以及 <a href="pmpp-c05-memory-locality.html">第 5 章</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>、<a href="pmpp-c24-advanced-practices.html">第 24 章</a>。</p>
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>global memory 访问的最小成交粒度是多少？128 B cache line 和它是什么关系？<span class="ans">→ 32 B sector；一个 cache line = 4 个 sector，行是缓存组织单位，sector 是搬运单位（§2，图 6-1）。</span></li>
+  <li>fp32 warp 访问 <code>A[t*stride]</code>，stride=1/2/4/8 各触及几个 sector、利用率多少？<span class="ans">→ 4/8/16/32 个 sector，利用率 100%/50%/25%/12.5%；stride≥8 触底，因为 32 线程最多触及 32 个 sector（§3 表 6-1，python3 枚举复核）。</span></li>
+  <li>为什么 fp16 的利用率地板是 6.25% 而 double 是 25%？<span class="ans">→ 地板 = w/32：每线程独占一个 sector 后，有用字节 32w 除以搬运字节 32×32；fp16 有用 64 B → 6.25%，double 有用 256 B → 25%（§3.2）。</span></li>
+  <li>「合并访存」要求地址连续吗？给一个乱序但合并、一个连续但不合并的例子。<span class="ans">→ 不要求，只要求落在尽可能少的 sector 里。乱序但合并：warp 内 permute（A[31-t]）仍 4 sector；连续但不合并：每线程 float4 读 16 B 但线程间 stride=128 元素 → 32 sector、50%（§3 陷阱框）。</span></li>
+  <li><code>cudaMalloc</code> 保证多少对齐？<code>A+1</code>（fp32）的 warp 读为什么变慢？<span class="ans">→ 至少 256 B 对齐；A+1 让 128 B 窗口跨 5 个 sector，利用率 128/160 = 80%（§3.3，python3 复核 (5,128,160,0.8)）。</span></li>
+  <li><code>if (threadIdx.x % 2)</code>、<code>if (threadIdx.x &lt; 16)</code>、<code>if (blockIdx.x % 2)</code> 三者的分歧代价各是什么？<span class="ans">→ 前两个 warp 内分歧：2 条路径串行、各 16/32 活跃、时长 2T；第三个 warp 间分歧：每 warp 内条件恒同，无代价（§4.1 表，图 6-3）。</span></li>
+  <li>分歧分支里做访存，sector 利用率怎么变？用 §4.2 的数字说明。<span class="ans">→ 地址落点不变（16 sector），有用字节减半（128→64 B），利用率 25%→12.5%；且在途请求减半削弱延迟掩盖（§4.2 推断框）。</span></li>
+  <li>AoS float3 只读 x 的利用率是多少？什么情况下 AoS 反而不吃亏？<span class="ans">→ 12 sector、33.3%；若每次消费整个结构体（尤其 16 B float4 向量载入），有用字节铺满 sector，利用率 100%（§5 决策表）。</span></li>
+  <li>优化 checklist 的第一步是什么？为什么不能跳过？<span class="ans">→ 用 Nsight Compute / roofline 判断 memory bound 还是 compute bound；瓶颈类型决定后面哪些手段有效，方向错了优化白费（§7 ①）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>fp16 的地板。</b>fp16 warp 访问 <code>A[t*stride]</code>（base=0）。(a) 手算 stride=8 与 stride=16 的 sector 数与利用率。(b) 解释为什么 fp16 能跌到 6.25% 而 fp32 最低只有 12.5%。(c) 对「量化让访存更省」这个说法，本题给出什么限定？</li>
+  <li><b>对齐惩罚。</b>double（8 B）warp 访问 <code>A[1 + t]</code>（stride=1，base=1 元素）。(a) 枚举字节地址范围，算出触及的 sector 数与利用率。(b) 与 fp32 的 A+1（80%）比较，为什么 double 的惩罚更轻？(c) 若 base=4 元素（32 B），利用率回到多少？</li>
+  <li><b>AoS 的两种读法。</b>结构体 <code>struct P { float x, y, z, w; };</code>（16 B）。(a) warp 只读 x：sector 数与利用率？(b) warp 用 float4 整个读：sector 数与利用率？(c) 用 (a)(b) 解释「AoS 不是原罪，消费模式才是」。</li>
+  <li><b>复合效应 + profiler 诊断。</b>kernel 为 <code>if (tid % 2) B[tid] = A[tid*4];</code>（fp32，tid 为 warp 内 lane 号）。(a) 算出该 load 的 sector 数、有用字节、利用率，并与无分歧版对比。(b) 若 Nsight Compute 测得某 fp32 kernel 的 sectors per request = 12，利用率是多少？对应本章哪个布局签名？(c) 为什么不能直接断言该 kernel 端到端慢 3 倍？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) stride=8：字节地址 16t（0,16,…,496），sector = ⌊16t/32⌋，每 2 个线程共享一个 sector → <b>16 个 sector</b>，有用 64 B，搬运 512 B，利用率 <b>12.5%</b>。stride=16：字节地址 32t，每线程独占一个 sector → <b>32 个 sector</b>，搬运 1024 B，利用率 64/1024 = <b>6.25%</b>（与 §3 验证输出一致）。(b) 地板 = w/32：sector 数封顶 32 后，利用率只取决于有用字节 32w；fp16 的 w=2 → 64/1024 = 6.25%，fp32 的 w=4 → 128/1024 = 12.5%。(c) 量化减半的是<b>有用字节</b>，合并良好时流量确实减半；但访问模式不合并时，sector 数不变、分子减半，<b>利用率反而更低</b>——量化必须和合并访存一起设计，否则省下的带宽被浪费吃掉。</li>
+  <li>(a) 字节地址 8+8t（8,16,…,256），sector = ⌊(8+8t)/32⌋：地址 8–256 跨 sector 0（8–31）到 sector 8（256–287）→ <b>9 个 sector</b>，有用 256 B，搬运 288 B，利用率 256/288 = <b>88.9%</b>（python3 复核 (9, 256, 288, 0.888…)）。(b) 偏移 8 B 只占 sector 的 1/4，首尾两个「残格」合计浪费 32 B；fp32 偏移 4 B 时首格浪费 4 B、尾格浪费 28 B，合计也是 32 B，但有用字节只有 128 B，所以相对惩罚 32/128 = 25% 大于 double 的 32/256 = 12.5%。<b>绝对浪费相同（都是多 1 个 sector），相对惩罚与有用字节成反比</b>。(c) base=4 元素 = 32 B，恰好一个 sector，窗口重新对齐 → 8 个 sector，利用率回到 <b>100%</b>。</li>
+  <li>(a) 只读 x：字节 stride = 16 B，地址 16t（0,…,496），每 2 线程共享一个 sector → <b>16 个 sector</b>，有用 128 B，搬运 512 B，利用率 <b>25%</b>（§5 验证输出第三行）。(b) float4 整个读：每线程 16 B 连续，warp 共 512 B 恰好铺满 <b>16 个 sector</b>，有用 512 B，利用率 <b>100%</b>（第四行 (16, 512, 512, 1.0)）。(c) 两种读法触及的 sector 数一样（16），差别全在分子：只读 x 时每个 sector 的 32 B 里只有 8 B 被要，整个读时 32 B 全被要。<b>布局的好坏取决于 kernel 消费多少字段</b>——所以 §5 决策表按消费模式给建议，而不是一刀切「SoA 永远好」。</li>
+  <li>(a) 活跃 lane = 1,3,…,31（16 个），字节地址 16t（16,48,…,496）→ <b>16 个 sector</b>，有用 16×4 = <b>64 B</b>，搬运 512 B，利用率 <b>12.5%</b>；无分歧版同样 16 个 sector 但有用 128 B → 25%。分歧让利用率<b>再减半</b>（§4.2 验证输出）。(b) fp32 理想 4 sector/request，测得 12 → 利用率 4/12 = <b>33.3%</b>，正是 <b>AoS float3 只读一个分量</b>的签名（12 sector / 32 线程）；优先检查结构体布局与分工方向。(c) 因为利用率是访存效率不是端到端加速比：L2 命中可能吸收白搬的字节、kernel 可能是算力瓶颈、延迟可能被掩盖（§3 推断框）。3× 是<b>流量上界</b>，时间差距要回到 checklist ①复测。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 6 章 Performance considerations</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — Coalesced Access to Global Memory 一节：32 B sector 成交粒度、合并判定、对齐建议。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Device Memory Accesses、Compute Capabilities、Control Flow（SIMT 分歧语义）、cudaMalloc 对齐保证。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>Nsight Compute Profiler Users Guide</i> — §7/§9.1 指标名（l1tex sectors/requests、bank conflicts、活跃线程比）与 Memory Workload Analysis、Speed Of Light / Roofline 节的口径，以该文档为准。<a href="https://docs.nvidia.com/nsight-compute/ProfilerUsersGuide/index.html">docs.nvidia.com/nsight-compute</a>。</li>
+  <li>NVIDIA. <i>Nsight Systems User Guide</i> — checklist ⑦⑧ 的时间线测量（cudaMemcpy 占比、kernel 间隙）。<a href="https://docs.nvidia.com/nsight-systems/UserGuide/index.html">docs.nvidia.com/nsight-systems</a>。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>（H100 3350 GB/s 等全部硬件常数的单一来源）、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（warp 调度与延迟掩盖）、<a href="pmpp-c05-memory-locality.html">第 5 章</a>（bank conflict 与 tiling）、<a href="pmpp-c10-reduction.html">第 10 章</a>（无分歧归约）、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a> / <a href="pmpp-c24-advanced-practices.html">第 24 章</a>（TMA、swizzle、进阶实践）。</li>
+  <li>本仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：depthwise 卷积上 Tensor Core</a> — §9.4 的工程接续阅读。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c07-convolution.html">第 7 章 Convolution</a>——把本章的 sector 账与第 5 章的 tiling 用到第一个真实并行模式：卷积的 halo 载入为什么天然不合并、constant memory 为什么适合卷积核、tiling 如何把重复读压下去。配一个滑窗卷积步进器 demo。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 6 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var BW = 3350; // GB/s，表 0-2 H100 SXM5（pmpp-t0-overview.html#hw）
+  var X0 = 40, XW = 830;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  // 与 §3 python 枚举完全一致的分桶算法
+  function calc(st, w, base) {
+    var cnt = {}, maxI = 0, t, a, i;
+    for (t = 0; t < 32; t++) {
+      a = (base + t * st) * w;
+      i = Math.floor(a / 32);
+      cnt[i] = (cnt[i] || 0) + w;
+      if (i > maxI) maxI = i;
+    }
+    var touched = 0, useful = 0, k;
+    for (k in cnt) { if (cnt.hasOwnProperty(k)) { touched++; useful += cnt[k]; } }
+    return { n: maxI + 1, touched: touched, useful: useful, moved: 32 * touched, cnt: cnt };
+  }
+
+  function params() {
+    return {
+      st: parseInt(g('c06s-stride').value, 10),
+      w: parseInt(g('c06s-width').value, 10),
+      base: parseInt(g('c06s-base').value, 10)
+    };
+  }
+
+  function render() {
+    var p = params(), r = calc(p.st, p.w, p.base);
+    var util = r.useful / r.moved, amp = r.moved / r.useful;
+    var rectW = XW / r.n, t, a, cx, html = '', i, u, lx;
+    var wname = p.w === 2 ? 'fp16' : (p.w === 4 ? 'fp32' : 'double');
+
+    txt('c06v-stride', String(p.st));
+    txt('c06v-base', String(p.base));
+    txt('c06dm-sub', wname + '（' + p.w + ' B）· stride = ' + p.st + ' · base 偏移 = ' + p.base + ' 元素 · 有用字节 = 32 × ' + p.w + ' = ' + r.useful + ' B');
+
+    // 32 个线程落点：按字节地址等比例映射到内存带
+    var total = r.n * 32, dr = rectW >= 8 ? 4 : 2;
+    for (t = 0; t < 32; t++) {
+      a = (p.base + t * p.st) * p.w;
+      cx = X0 + (a + p.w / 2) / total * XW;
+      set('c06dm-d' + t, 'cx', cx.toFixed(1));
+      set('c06dm-d' + t, 'r', String(dr));
+    }
+
+    // 内存带：每格一个 sector
+    for (i = 0; i < r.n; i++) {
+      u = r.cnt[i] || 0;
+      lx = X0 + i * rectW;
+      html += '<rect x="' + lx.toFixed(2) + '" y="120" width="' + rectW.toFixed(2) + '" height="56" fill="' + (u > 0 ? '#fbe3cc' : '#f0f1f4') + '" stroke="' + (u > 0 ? '#e8862a' : '#c9d2e0') + '" stroke-width="1"/>';
+      if (rectW >= 30) {
+        html += '<text x="' + (lx + rectW / 2).toFixed(2) + '" y="152" font-size="11" fill="' + (u > 0 ? '#b3541e' : '#8a91a0') + '" text-anchor="middle">' + u + '/32</text>';
+      } else if (rectW >= 10) {
+        html += '<text x="' + (lx + rectW / 2).toFixed(2) + '" y="152" font-size="11" fill="' + (u > 0 ? '#b3541e' : '#8a91a0') + '" text-anchor="middle">' + u + '</text>';
+      }
+    }
+    g('c06dm-band').innerHTML = html;
+    txt('c06dm-secR', 'sector ' + (r.n - 1));
+    txt('c06dm-bandnote', rectW >= 30
+      ? '每格一个 32 B sector；高亮 = 被触及；格内 = 有用字节/32'
+      : (rectW >= 10
+        ? '每格一个 32 B sector；高亮 = 被触及；格内 = 有用字节数（满格 32 B）'
+        : '共 ' + r.n + ' 格（每格 32 B）；高亮 = 被触及；格太窄，省略标注'));
+
+    txt('c06dm-sum', '触及 ' + r.touched + ' sector · 搬运 ' + r.moved + ' B · 有用 ' + r.useful + ' B · 利用率 ' + (util * 100).toFixed(2) + '%');
+    txt('c06dm-bw', '按表 0-2 H100 ' + BW + ' GB/s 折算：有效带宽 ≈ ' + (util * BW).toFixed(1) + ' GB/s（上限口径，非实测）');
+    txt('c06dm-cap', r.touched >= 32
+      ? '已触底：32 线程各独占一个 sector，再增大 stride 不会更差（地板 = w/32）'
+      : 'sector 数随 stride 增大而增多，直到每线程独占一格；此后利用率触底');
+
+    var out = '';
+    out += card('触及 sector 数', String(r.touched), '内存带共 ' + r.n + ' 格（含未触及）', r.touched > p.w ? 'warnv' : 'okv');
+    out += card('搬运字节', r.moved + ' B', '32 B × ' + r.touched + ' 个 sector');
+    out += card('有用字节', r.useful + ' B', '32 线程 × ' + p.w + ' B');
+    out += card('利用率', (util * 100).toFixed(2) + '%', '有用 / 搬运', util >= 0.999 ? 'okv' : (util <= 0.25 ? 'warnv' : ''));
+    out += card('带宽放大倍数', amp.toFixed(2) + '×', '相对 stride=1 完美合并', amp > 1.001 ? 'warnv' : 'okv');
+    out += card('H100 有效带宽', (util * BW).toFixed(1) + ' GB/s', '3350 GB/s × 利用率（折算）');
+    g('c06dm-out').innerHTML = out;
+
+    txt('c06dm-note', util >= 0.999
+      ? '完美合并：warp 的有用字节恰好铺满整数个 sector，一个字节不白搬。这是所有访存优化瞄准的目标态。'
+      : (p.base > 0 && p.st === 1
+        ? 'stride=1 但 base 偏移破坏对齐：窗口起点不在 32 B 边界上，首尾出现残格（§3.3 的 A+1 惩罚）。把 base 拖回 0 或拖到 32/w 的整数倍观察恢复。'
+        : (r.touched >= 32
+          ? '每线程独占一个 sector，利用率触底 ' + (p.w / 32 * 100).toFixed(2) + '%。继续增大 stride 无变化——32 线程最多触及 32 个 sector。想改善只能改布局（SoA）或改分工方向（§6）。'
+          : '每个 sector 里只有部分字节被要，其余是白搬。减小 stride、改 SoA 布局、或让相邻线程干相邻的活（§6），都能把橙格压少。')));
+  }
+
+  var PRE = {
+    perfect: [1, 4, 0], half: [2, 4, 0], eighth: [8, 4, 0],
+    offset: [1, 4, 1], dbl: [1, 8, 0], fp16wide: [16, 2, 0]
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c06s-stride').value = v[0];
+      g('c06s-width').value = String(v[1]);
+      g('c06s-base').value = v[2];
+      render();
+    });
+  }
+  g('c06s-stride').addEventListener('input', render);
+  g('c06s-width').addEventListener('change', render);
+  g('c06s-base').addEventListener('input', render);
+  render();
+})();
+</script>
+</body>
+</html>

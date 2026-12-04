@@ -1,0 +1,1549 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 20 章：Electrostatic potential map——把 O(N·M) 的全对计算搬进共享内存</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 20 章：Electrostatic potential map——把 O(N·M) 的全对计算搬进共享内存</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c19-multi-gpu.html">← 19 多GPU API</a>
+  <a class="here">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a class="here">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 20 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 20 章 Electrostatic potential map</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 / 0-2，本章所有硬件数字都从那里取）、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>占用率、<a href="pmpp-c05-memory-locality.html">第 5 章</a> tiling 与共享内存、<a href="pmpp-c06-performance.html">第 6 章</a>合并访存。读过 <a href="pmpp-c08-stencil.html">第 8 章</a>会更好——那是「邻域复用」，本章是「全量复用」。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列的<b>综合案例章</b>。前面 19 章各自讲一个模式或一件硬件机制，本章把它们装进一个完整的真实负载，走完「朴素 → 访存账 → tiling → 容量约束 → 寄存器与 ILP → 快速数学 → 算法级截断」的全弧。读完你应当能回答：<b>O(N·M) 的全对计算怎么靠 tiling 变成 compute bound</b>，并且认出 FlashAttention 就是同一个骨架。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 把分子静电势图写成 <b>all-pairs / N-body</b> 问题，说清它为什么是 GPU 的理想负载（输出独立、每对工作量恒定、输入小而可复用）；② 用 python3 算清朴素 kernel 的访存账——<b>1.6 TB 逻辑读取 vs 1.5 TFLOP 计算，访存项是计算项的 21.3 倍</b>；③ 掌握核心改写：网格点分 block（T 个）、原子分 tile（B 个）载入 smem，<b>复用因子 = T</b>，T=256 时 AI 从 0.94 抬到 239，跨过 H100 FP32 脊点 20.0，瓶颈从带宽翻到算力；④ 认清这笔账的<b>口径边界</b>（warp 广播与 L2 会打折）、smem 容量与 occupancy 的二维权衡、软化因子为什么不可省；⑤ 把同一骨架迁移到 attention、MD 非键力、N-body 引力与向量检索。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#problem">问题定义：静电势图是一个 all-pairs 负载</a></li>
+  <li><a href="#why">为什么它是 GPU 的理想负载</a></li>
+  <li><a href="#naive">朴素 kernel 的访存账：21.3 倍的差距</a></li>
+  <li><a href="#tiling">tiling 改写：复用因子 T（本章核心）</a></li>
+  <li><a href="#hand">小整数手算：4 原子 × 4 网格点</a></li>
+  <li><a href="#smem">smem 容量约束与 B×T 二维权衡</a></li>
+  <li><a href="#coarsen">寄存器压力、thread coarsening 与 ILP</a></li>
+  <li><a href="#fastmath">快速数学、软化因子与发散陷阱</a></li>
+  <li><a href="#cutoff">截断与长程力：cell list / Ewald / PME</a></li>
+  <li><a href="#kernel">完整 tiled kernel 与数值等价验证</a></li>
+  <li><a href="#attention">与 attention 的同构：本章的概念落点</a></li>
+  <li><a href="#demo">交互 demo：分块 / smem / AI 三联图</a></li>
+  <li><a href="#eng">工程侧栏：分子模拟、FlashAttention、N-body、向量检索</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="problem">1. 问题定义：静电势图是一个 all-pairs 负载</h2>
+
+<p>计算化学里有一张常见的图：把分子放在空间里，周围铺一张三维网格，问<b>每个网格点上的静电势是多少</b>。它告诉你「带正电的探针放到这里会被吸引还是排斥」，是 docking、药效团匹配、反应位点预测的输入。数学形式极简：</p>
+
+<div class="formula">
+\[ V(R_j) \;=\; \sum_{i=1}^{N} \frac{q_i}{\lVert R_j - r_i\rVert},\qquad j = 1,\dots,M \]
+</div>
+
+<p>其中 \(r_i, q_i\) 是第 \(i\) 个原子的位置与部分电荷，\(R_j\) 是第 \(j\) 个网格点的位置。\(N\) 是原子数，\(M\) 是网格点数。</p>
+
+<div class="box"><span class="bt">口径约定（本章一律如此）</span><br>
+<b>① 物理常数省略。</b>真实公式是 \(V = \frac{1}{4\pi\varepsilon_0}\sum q_i/r_i\)。本章把 \(1/(4\pi\varepsilon_0)\) 吸收进单位制。它是<b>全局常数因子</b>，不影响访存账、AI 或瓶颈判定，只影响数值单位。<br>
+<b>② 单位。</b>坐标与软化因子 \(\varepsilon\) 用 Å（10⁻¹⁰ m），电荷用元电荷 \(e\)。<br>
+<b>③ 每原子 16 B。</b><code>{float x,y,z,q}</code> = 一条 <code>float4</code>。网格点坐标同样 16 B（w 闲置），输出电势 4 B。<br>
+<b>④ 每对 15 FLOP。</b>逐项分解见 §3.1。<br>
+<b>⑤ 访存量口径。</b>主账用<b>线程级逻辑访存量</b>（每个线程为算出自己的输出必须读的字节之和），这是 tiling 分析的标准口径；它与 HBM 实际流量的差别在 §3.3 单独算清，绝不混用。</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="静电势问题的几何：左侧四个原子，右侧网格平面上四个采样点，十六条连线代表全对求和">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c20f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">静电势图：N 个原子 × M 个网格点的全对求和</text>
+
+  <g stroke="#b9c2d4" stroke-width="0.9" opacity="0.9" fill="none">
+    <path d="M200,96L580,140M200,96L720,140M200,96L555,225M200,96L695,225M170,152L580,140M170,152L720,140M170,152L555,225M170,152L695,225M215,208L580,140M215,208L720,140M215,208L555,225M215,208L695,225M180,264L580,140M180,264L720,140M180,264L555,225M180,264L695,225"/>
+  </g>
+
+  <text x="60" y="58" font-size="12" fill="#5a6272">原子云（N = 4）</text>
+  <text x="520" y="58" font-size="12" fill="#5a6272">网格平面（M = 4 个采样点）</text>
+
+  <path d="M 520,90 L 830,90 L 780,270 L 470,270 Z" fill="#eef3fc" stroke="#2456c4" stroke-width="1.3"/>
+  <g stroke="#c3d2ee" stroke-width="1" fill="none">
+    <path d="M507,135H817M495,180H805M482,225H792M597,90L547,270M675,90L625,270M752,90L702,270"/>
+  </g>
+
+  <circle cx="200" cy="96" r="13" fill="#b3261e"/><circle cx="170" cy="152" r="13" fill="#2456c4"/>
+  <circle cx="215" cy="208" r="13" fill="#b3261e"/><circle cx="180" cy="264" r="13" fill="#2456c4"/>
+  <text x="150" y="100" font-size="12" fill="#1a1f2e" text-anchor="end">r1 q=+1</text>
+  <text x="120" y="156" font-size="12" fill="#1a1f2e" text-anchor="end">r2 q=-1</text>
+  <text x="165" y="212" font-size="12" fill="#1a1f2e" text-anchor="end">r3 q=+2</text>
+  <text x="130" y="268" font-size="12" fill="#1a1f2e" text-anchor="end">r4 q=-2</text>
+
+  <circle cx="580" cy="140" r="6.5" fill="#2f9e63"/><circle cx="720" cy="140" r="6.5" fill="#2f9e63"/>
+  <circle cx="555" cy="225" r="6.5" fill="#2f9e63"/><circle cx="695" cy="225" r="6.5" fill="#2f9e63"/>
+  <text x="580" y="126" font-size="12" fill="#1f7a49" text-anchor="middle">R1</text>
+  <text x="720" y="126" font-size="12" fill="#1f7a49" text-anchor="middle">R2</text>
+  <text x="555" y="250" font-size="12" fill="#1f7a49" text-anchor="middle">R3</text>
+  <text x="695" y="250" font-size="12" fill="#1f7a49" text-anchor="middle">R4</text>
+
+  <text x="60" y="290" font-size="11" fill="#5a6272">每条灰线 = 一次 q/|R−r| 计算</text>
+  <text x="520" y="290" font-size="11" fill="#5a6272">共 N×M = 16 条，一条都不能省（未截断时）</text>
+  <text x="450" y="316" font-size="13" fill="#1a1f2e" text-anchor="middle">V(Rj) = Σ_i q_i / |Rj − r_i|　（已省略 1/(4πε₀) 常数因子）</text>
+</svg>
+</div>
+<p class="cap"><b>图 20-1</b>｜问题的几何。左：原子云（位置 + 电荷）；右：网格平面上的采样点。<b>每个网格点都要看到全部原子</b>——这就是 all-pairs：工作量 \(O(N\cdot M)\)，输出之间零依赖。图中只画 4×4=16 条连线以便手算（§5）；真实负载 \(N=10^5\)、\(M=10^6\)，即 \(10^{11}\) 条。透视平行四边形只是示意，计算在三维直角坐标里做。</p>
+
+<h3>1.1 它属于哪一类并行模式</h3>
+
+<p>把 \(V(R_j)\) 看成输出元素、原子数组看成输入集合，本章是四种模式的叠加：<b>map</b>（每个 \(R_j\) 一个线程，<a href="pmpp-c03-grids-data.html">3 章</a>）、<b>寄存器内 reduction</b>（对 \(i\) 累加，不需要<a href="pmpp-c10-reduction.html">10 章</a>的跨线程归约树）、<b>all-pairs / N-body</b>（亲戚是 <a href="pmpp-c18-deep-learning.html">18 章</a> attention 与 <a href="pmpp-c23-advanced-matmul.html">23 章</a> GEMM）、<b>tiling</b>（原子 tile 进 smem 被 T 个线程共享，<a href="pmpp-c05-memory-locality.html">5 章</a> / <a href="pmpp-c07-convolution.html">7 章</a> / <a href="pmpp-c08-stencil.html">8 章</a>）。</p>
+
+<div class="keypoint"><b>一句话定位：</b>静电势 = 「GEMM 的访存结构 + 超越函数的计算内容」。输入复用模式与矩阵乘法一模一样（一块输入被一整块输出共享），但每对的工作不是乘加而是 <code>rsqrt</code>。所以第 5 章的 tiling 骨架可直接搬过来，第 23 章的三级 tile 思想也适用——只是不需要 Tensor Core。</div>
+
+<h2 id="why">2. 为什么它是 GPU 的理想负载</h2>
+
+<p>不是所有 \(O(N\cdot M)\) 问题都适合 GPU。本章恰好满足三个条件，每个都是前面某章「GPU 讨厌什么」的反面：</p>
+
+<table>
+<tr><th>性质</th><th>本章为什么满足</th><th>反面教材</th></tr>
+<tr><td><b>① 输出完全独立</b></td><td>\(V(R_j)\) 只依赖原子数组与 \(R_j\)。没有归约树、scan 链、波前依赖 → 可开 \(M\) 个线程，任意划分 block</td><td><a href="pmpp-c11-scan.html">11 章</a> scan 有 \(\log N\) 深依赖；<a href="pmpp-c16-wavefront.html">16 章</a>波前只能沿对角线推进</td></tr>
+<tr><td><b>② 每对工作量恒定</b></td><td>任意 \((i,j)\) 都是同一串「3 减 + 3 乘 + 2 加 + 1 加 + rsqrt + 1 乘 + 1 加」，<b>与数据值无关</b>。没有 if、没有提前退出 → warp 内零分歧，block 间零负载倾斜</td><td><a href="pmpp-c15-sparse.html">15 章</a> CSR 每行长度不同；<a href="pmpp-c17-graph-traversal.html">17 章</a> BFS 前沿度数差异巨大</td></tr>
+<tr><td><b>③ 输入小、复用率高</b></td><td>原子数组 \(16N\)：\(N=10^5\) 时只有 1.6 MB，却被 \(M=10^6\) 个输出共享 → 理论复用次数 \(M\)，是 tiling 收益最大的形状</td><td><a href="pmpp-c17-graph-traversal.html">17 章</a>图邻接表大且访问随机，装不进片上</td></tr>
+</table>
+
+<p>三条合起来：<b>这个 kernel 的性能完全由「你搬了多少字节」决定</b>，而不是由调度、分歧或负载均衡决定。这让它成为教学上最干净的优化案例——全部注意力可以放在访存账上，别的变量都是常数。</p>
+
+<div class="infer">性质 ③ 有个隐含前提：<b>网格点必须按空间顺序排列</b>，使同一 block 里的 T 个网格点在空间上聚成一团。若网格点随机打乱，tiling 仍能减少原子读取（每个 block 还是要读全部 N 个原子），但 §9 的截断加速完全失效——cell list 只能剪掉「空间上远」的对，而横跨整个盒子的 block 其邻域就是整个盒子。本章默认网格按 z-y-x 行主序遍历（第 3 章 layout 约定）。</div>
+
+<h2 id="naive">3. 朴素 kernel 的访存账：21.3 倍的差距</h2>
+
+<h3>3.1 每对 15 FLOP 是怎么数出来的</h3>
+
+<p>先把计算量定死，否则后面所有 AI 都是空话。内层循环体（软化版，见 §8）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：一对 (i, j) 的内层计算
+float dx = R.x - a.x;                 // 1 sub
+float dy = R.y - a.y;                 // 1 sub
+float dz = R.z - a.z;                 // 1 sub
+float r2 = dx*dx + dy*dy + dz*dz;     // 3 mul + 2 add
+float s  = r2 + EPS2;                 // 1 add（软化）
+float inv = rsqrtf(s);                // 记 4 FLOP 当量（见下方推断）
+acc += a.q * inv;                     // 1 mul + 1 add
+</code></pre>
+
+<table>
+<tr><th>步骤</th><th>运算</th><th>FLOP 计数</th></tr>
+<tr><td>坐标差</td><td>3 次减法</td><td>3</td></tr>
+<tr><td>距离平方</td><td>3 次乘法 + 2 次加法</td><td>5</td></tr>
+<tr><td>软化</td><td>1 次加法（\(+\varepsilon^2\)）</td><td>1</td></tr>
+<tr><td>倒数平方根</td><td><code>rsqrtf</code></td><td>4（当量）</td></tr>
+<tr><td>累加贡献</td><td>1 次乘法 + 1 次加法</td><td>2</td></tr>
+<tr><td><b>合计</b></td><td></td><td><b>15 FLOP / 对</b></td></tr>
+</table>
+
+<div class="infer"><code>rsqrtf</code> 是特殊函数单元（SFU）的一条指令，<b>不是 4 条 FP32 指令</b>。记成 4 FLOP 当量是本系列的教学口径：① SFU 吞吐远低于普通 FMA，按 1 FLOP 计会严重低估计算时间；② 若编译成精确的 <code>1.0f/sqrtf(x)</code>，需要 Newton-Raphson 迭代，指令数在 4~8 条量级。取 4 是偏保守的中间值。<b>所以「15 FLOP/对」是口径约定，不是硬件事实</b>；真实区间约 10~20，本章一律按 15 算，敏感性见 §4.4。</div>
+
+<h3>3.2 朴素写法与它的账</h3>
+
+<p>最直接的写法：<b>一个线程负责一个网格点</b>，循环读全部 N 个原子。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：朴素静电势 kernel（本机无 nvcc，未编译未运行）
+__global__ void esp_naive(const float4* __restrict__ atoms, int N,
+                          const float4* __restrict__ grid, int M,
+                          float* __restrict__ V)
+{
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j &gt;= M) return;
+    float4 R = grid[j];
+    float acc = 0.0f;
+    for (int i = 0; i &lt; N; ++i) {
+        float4 a = atoms[i];                    // 每个线程都读一遍全部原子
+        float dx = R.x - a.x, dy = R.y - a.y, dz = R.z - a.z;
+        float r2 = dx*dx + dy*dy + dz*dz + EPS2;
+        acc += a.w * rsqrtf(r2);                // a.w 存电荷 q
+    }
+    V[j] = acc;
+}
+</code></pre>
+
+<p>取本章的标准规模 \(N=10^5\)、\(M=10^6\)（下面所有数字都由 python3 复核，脚本见 §4.3）：</p>
+
+<table>
+<tr><th>项</th><th>算式</th><th>数值</th></tr>
+<tr><td>总对数</td><td>\(N\cdot M = 10^5\times10^6\)</td><td>\(10^{11}\) 对</td></tr>
+<tr><td>总 FLOPs \(F\)</td><td>\(15\times10^{11}\)</td><td><b>1.5 TFLOP</b></td></tr>
+<tr><td>原子读取（逻辑）</td><td>\(16\,\text{B}\times N\times M = 16\times10^{11}\)</td><td><b>1.6 TB</b></td></tr>
+<tr><td>网格点坐标读</td><td>\(16\times M\)</td><td>16 MB</td></tr>
+<tr><td>结果写</td><td>\(4\times M\)</td><td>4 MB</td></tr>
+<tr><td>总字节 \(B\)</td><td>\(1.6\text{e}12 + 2.0\text{e}7\)</td><td>1600.02 GB</td></tr>
+<tr><td>访存项时间</td><td>\(B / 3350\,\text{GB/s}\)（表 0-2，H100）</td><td><b>477.618 ms</b></td></tr>
+<tr><td>计算项时间</td><td>\(F / 67\,\text{TFLOPS}\)（表 0-1，H100 FP32）</td><td><b>22.388 ms</b></td></tr>
+<tr><td>访存 / 计算</td><td>\(477.618 / 22.388\)</td><td><b>21.33 倍</b></td></tr>
+<tr><td>算术强度</td><td>\(1.5\text{e}12 / 1.60002\text{e}12\)</td><td><b>0.9375 FLOP/B</b></td></tr>
+<tr><td>H100 FP32 脊点</td><td>\(67\text{e}12 / 3350\text{e}9\)（表 0-2）</td><td>20.0 FLOP/B</td></tr>
+</table>
+
+<div class="keypoint"><b>朴素 kernel 的 AI 只有脊点的 1/21.3。</b>在这笔账的口径下它是<b>严重 memory bound</b>：即使你把 FP32 算力翻十倍，总时间也几乎不动，因为 477.6 ms 里只有 22.4 ms 是「在算」，其余都在「等数据」。唯一的出路是<b>减少分母</b>——让同一份原子数据被多个输出共享。</div>
+
+<h3>3.3 这笔账的两个硬件折扣（必读，否则会被误导）</h3>
+
+<p>上面那 1.6 TB 是<b>线程级逻辑访存量</b>。真实硬件有两层机制会把它打折，必须摊开，否则「477 ms」就是一个错误预测。</p>
+
+<p><b>折扣一：warp 广播（÷32）。</b>朴素 kernel 里同一 warp 的 32 个线程在第 <code>i</code> 次迭代读<b>同一个地址</b> <code>atoms[i]</code>，硬件把这种 warp-uniform 访问合并成<b>一次</b> 32 B sector 请求（广播）。所以 L1 实际请求字节数是 \(B_{\text{L1}} = 16NM/32 = 50\) GB——仍然巨大（走 L2↔SM 互连），但已不是 1.6 TB。<b>tiling 后同样除以 32</b>：\(6.2512\text{e}9/32 = 195.35\) MB。比值不变，仍是 256 倍，<b>tiling 的收益结论对这个折扣免疫</b>。</p>
+
+<p><b>折扣二：L2 容量。</b>原子数组只有 \(16N = 1.6\) MB。查<a href="pmpp-t0-overview.html#hw">表 0-1</a>：H100 的 L2 是 <b>50 MB</b>，A100 40 MB，4090 72 MB。<b>1.6 MB 完全装得进 L2</b>：第一个 block 把它拉进 L2 后，后续 block 的重复读取都命中 L2，<b>不消耗 HBM 带宽</b>，于是 \(B_{\text{HBM}} \approx 16N + 20M = 21.6\) MB。</p>
+
+<div class="trap">所以「477.6 ms」<b>不是对朴素 kernel 真实耗时的预测</b>，而是「假设 1.6 TB 逻辑读取全部落到 HBM」的<b>条件上界</b>。在 \(N=10^5\) 规模上，朴素 kernel 的真实瓶颈是 <b>L2 带宽与 load 指令吞吐</b>，不是 HBM 带宽。保留这笔账是因为它给出 tiling 收益的<b>正确量级与方向</b>（复用因子 T），且当原子数组超出 L2 时它就是真实的 HBM 账。</div>
+
+<p>什么时候它是真实的 HBM 账？当 \(16N\) 超过 L2 容量。门槛（表 0-1 的 L2 值，厂商 MB = 10⁶ B 口径）：A100 \(40\text{e}6/16 = 2.5\times10^6\)、H100 \(50\text{e}6/16 = 3.125\times10^6\)、4090 \(72\text{e}6/16 = 4.5\times10^6\)。把 N 抬到 \(10^7\)（原子数组 160 MB，超出 H100 的 50 MB L2），M 仍为 \(10^6\)：</p>
+
+<table>
+<tr><th>项</th><th>朴素（T=1）</th><th>tiled（T=256）</th></tr>
+<tr><td>总 FLOPs</td><td>150 TFLOP</td><td>150 TFLOP</td></tr>
+<tr><td>原子逻辑读取 / 总字节</td><td>160 TB / 160.002 TB</td><td>625.12 GB / 625.14 GB</td></tr>
+<tr><td>AI</td><td>0.9375</td><td>239.95</td></tr>
+<tr><td>访存项 / 计算项（H100）</td><td>47.761 s / 2.239 s</td><td>0.1866 s / 2.239 s</td></tr>
+<tr><td>瓶颈</td><td>memory</td><td><b>compute</b></td></tr>
+</table>
+
+<div class="infer">即使超出 L2，「所有重复读取都落到 HBM」仍是<b>上界</b>：成千上万个 block 大致同步推进原子循环，L2 仍会吸收相当一部分重复。精确 HBM 流量必须实测 L2 命中率（Nsight Compute 的 <code>lts__t_sectors</code> 与 <code>dram__bytes</code>），本机无 GPU 做不到。本章的处理是<b>把逻辑账、L1 账、HBM 上界三者分开列，不声称任何一个等于实测</b>。</div>
+
+<h3>3.4 不依赖任何口径的收益：load 指令数</h3>
+
+<p>有一笔账是完全硬的，不受 warp 广播与 L2 影响——<b>全局 load 指令条数</b>。</p>
+
+<table>
+<tr><th>kernel</th><th>全局 load warp-指令数</th><th>smem load warp-指令数</th></tr>
+<tr><td>朴素</td><td>\(N\cdot M/32 = 3.125\times10^9\)</td><td>0</td></tr>
+<tr><td>tiled T=256</td><td>\(N\cdot\lceil M/T\rceil/32 = 1.2209\times10^7\)</td><td>\(N\cdot M/32 = 3.125\times10^9\)</td></tr>
+</table>
+
+<p>全局 load 指令降到 <b>1/256</b>，其余变成 smem load。smem 的带宽与延迟都远优于 L2（第 5 章），且不占全局访存路径。<b>这是本章规模下最确定的收益</b>：无论 L2 命中与否，把 3.125e9 条全局 load 换成 1.22e7 条全局 load + 3.125e9 条 smem load 都是明确改善。</p>
+
+<h2 id="tiling">4. tiling 改写：复用因子 T（本章核心）</h2>
+
+<h3>4.1 改写思路</h3>
+
+<p>根源是「同一份原子数据被读了 M 遍」。解法不是让每个线程少读原子（那会算错），而是<b>让一群线程合起来只读一遍再共享</b>。CUDA 里唯一能被一群线程显式共享的高速存储就是 shared memory。于是两层分块：</p>
+
+<ol>
+  <li><b>网格点分 block</b>：M 个网格点切成每 <b>T</b> 个一组，一个 CUDA block 负责一组，T 个线程各算一个网格点。</li>
+  <li><b>原子分 tile</b>：N 个原子切成每 <b>B</b> 个一组。主循环每次把一 tile 的 B 个原子<b>协作载入 smem</b>，然后 T 个线程都从 smem 读这 B 个原子累加自己的部分和。</li>
+</ol>
+
+<p>关键：<b>一个 tile 只从全局内存读一次，却被 T 个线程使用</b>。原子数组被完整读取的遍数从 M 降到 \(\lceil M/T\rceil\)。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="朴素与 tiled 静电势 kernel 的访存对照：朴素每线程读全部原子，tiled 每 block 载入一次共享内存供 T 个线程复用">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c20f2a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#b3261e"/>
+    </marker>
+    <marker id="c20f2b" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#2f9e63"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">朴素 vs tiled：同一份原子数据被读多少遍</text>
+  <line x1="450" y1="44" x2="450" y2="374" stroke="#e3e7ee" stroke-width="1.4"/>
+
+  <text x="40" y="58" font-size="13" font-weight="bold" fill="#b3261e">朴素：每线程独立读全部 N 个原子</text>
+  <rect x="40" y="80" width="370" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="6"/>
+  <text x="225" y="107" font-size="12" fill="#1a1f2e" text-anchor="middle">全局内存：原子数组 N×16 B = 1.6 MB</text>
+  <g stroke="#b3261e" stroke-width="1.4">
+    <line x1="77" y1="124" x2="77" y2="196" marker-end="url(#c20f2a)"/>
+    <line x1="172" y1="124" x2="172" y2="196" marker-end="url(#c20f2a)"/>
+    <line x1="267" y1="124" x2="267" y2="196" marker-end="url(#c20f2a)"/>
+    <line x1="362" y1="124" x2="362" y2="196" marker-end="url(#c20f2a)"/>
+  </g>
+  <text x="225" y="165" font-size="11" fill="#b3261e" text-anchor="middle">每个线程都把 N 个原子读一遍 → 共 M 遍</text>
+  <g fill="#fff" stroke="#b3261e" stroke-width="1.2">
+    <rect x="40" y="200" width="75" height="34" rx="5"/><rect x="135" y="200" width="75" height="34" rx="5"/>
+    <rect x="230" y="200" width="75" height="34" rx="5"/><rect x="325" y="200" width="75" height="34" rx="5"/>
+  </g>
+  <text x="77" y="222" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 j=0</text>
+  <text x="172" y="222" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 j=1</text>
+  <text x="267" y="222" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 j=2</text>
+  <text x="362" y="222" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 j=M−1</text>
+  <text x="40" y="262" font-size="12" fill="#b3261e">原子读取 = 16·N·M = 1.6 TB</text>
+  <text x="40" y="284" font-size="12" fill="#1a1f2e">÷ 3350 GB/s = 477.6 ms（访存项）</text>
+  <text x="40" y="306" font-size="12" fill="#1a1f2e">计算项只需 22.4 ms → 差 21.3 倍</text>
+  <text x="40" y="332" font-size="11" fill="#5a6272">AI = 0.94 FLOP/B ≪ 脊点 20.0 → memory bound</text>
+  <text x="40" y="356" font-size="11" fill="#9a7b1c">口径：线程级逻辑访存量，两个折扣见 §3.3</text>
+
+  <text x="490" y="58" font-size="13" font-weight="bold" fill="#1f7a49">tiled：每 block 载入一次，T 个线程复用</text>
+  <rect x="490" y="80" width="370" height="44" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2" rx="6"/>
+  <text x="675" y="107" font-size="12" fill="#1a1f2e" text-anchor="middle">全局内存：原子数组（同一份数据）</text>
+  <line x1="675" y1="124" x2="675" y2="146" stroke="#2f9e63" stroke-width="1.8" marker-end="url(#c20f2b)"/>
+  <text x="790" y="142" font-size="11" fill="#1f7a49">每 block 1 遍</text>
+  <rect x="560" y="150" width="230" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="6"/>
+  <text x="675" y="173" font-size="12" fill="#1a1f2e" text-anchor="middle">shared memory：B 个原子 = 4 KB</text>
+  <g stroke="#2f9e63" stroke-width="1.4">
+    <line x1="527" y1="186" x2="527" y2="226" marker-end="url(#c20f2b)"/>
+    <line x1="622" y1="186" x2="622" y2="226" marker-end="url(#c20f2b)"/>
+    <line x1="717" y1="186" x2="717" y2="226" marker-end="url(#c20f2b)"/>
+    <line x1="812" y1="186" x2="812" y2="226" marker-end="url(#c20f2b)"/>
+  </g>
+  <text x="675" y="210" font-size="11" fill="#1f7a49" text-anchor="middle">smem 广播，不消耗显存带宽</text>
+  <g fill="#fff" stroke="#2f9e63" stroke-width="1.2">
+    <rect x="490" y="230" width="75" height="34" rx="5"/><rect x="585" y="230" width="75" height="34" rx="5"/>
+    <rect x="680" y="230" width="75" height="34" rx="5"/><rect x="775" y="230" width="75" height="34" rx="5"/>
+  </g>
+  <text x="527" y="252" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 0</text>
+  <text x="622" y="252" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 1</text>
+  <text x="717" y="252" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 2</text>
+  <text x="812" y="252" font-size="11" fill="#1a1f2e" text-anchor="middle">线程 T−1</text>
+  <text x="490" y="290" font-size="12" fill="#1f7a49">原子读取 = 16·N·(M/T) = 6.25 GB</text>
+  <text x="490" y="312" font-size="12" fill="#1a1f2e">T = 256 → 访存降到 1/256，1.87 ms</text>
+  <text x="490" y="334" font-size="12" fill="#1a1f2e">计算 22.4 ms 成为瓶颈 → compute bound</text>
+  <text x="490" y="358" font-size="11" fill="#5a6272">AI = 239 FLOP/B ≫ 脊点 20.0（H100 FP32）</text>
+</svg>
+</div>
+<p class="cap"><b>图 20-2</b>｜访存对照。左：M 个线程各自把整个原子数组拉一遍，逻辑读取 \(16NM\)。右：一个 block 协作把 B 个原子搬进 smem 一次，T 个线程从 smem 复用，逻辑读取 \(16N\lceil M/T\rceil\)。<b>箭头方向变了</b>——朴素是「每个消费者自己去源头取」，tiled 是「源头只送一次到中转站」。数字为 \(N=10^5, M=10^6, T=B=256\)、H100，口径为线程级逻辑访存量（§3.3）。</p>
+
+<h3>4.2 访存量闭式与手算</h3>
+
+<div class="formula">
+\[ B_{\text{atoms}} = 16\,N\left\lceil \frac{M}{T}\right\rceil,\qquad B_{\text{grid}} = 16M,\qquad B_{\text{out}} = 4M \]
+\[ B_{\text{total}} = 16N\left\lceil \frac{M}{T}\right\rceil + 20M,\qquad \mathrm{AI}(T) = \frac{15\,N\,M}{16N\lceil M/T\rceil + 20M} \]
+</div>
+
+<div class="box"><span class="bt">复用因子 = T，与 B 无关</span>本章最容易搞混的一点：<b>B（每 tile 原子数）不出现在访存量公式里</b>，它只决定 smem 占用、tile 迭代次数与 <code>__syncthreads()</code> 次数。真正砍访存的是 <b>T（共享同一份原子数据的网格点数）</b>。B 从 128 加到 1024 不减一个字节；T 从 128 加到 256 直接减半。</div>
+
+<p><b>手算 T=256</b>（\(N=10^5, M=10^6\)，H100）：</p>
+
+<ol>
+  <li>block 数 \(\lceil 10^6/256\rceil = \lceil 3906.25\rceil = \mathbf{3907}\)。</li>
+  <li>原子读取 \(16\times10^5\times3907 = \mathbf{6.2512\ GB}\)。（M 若被 T 整除就是 \(1.6\ \text{TB}/256 = 6.25\) GB；向上取整多了 0.0012 GB。）</li>
+  <li>网格点坐标 \(16\times10^6 = 16\) MB，结果写 \(4\times10^6 = 4\) MB。</li>
+  <li>总字节 \(6.2512\text{e}9 + 2.0\text{e}7 = \mathbf{6.2712\ GB}\)。</li>
+  <li>访存项 \(6.2712\text{e}9/3350\text{e}9 = \mathbf{1.8720\ ms}\)；计算项不变 \(1.5\text{e}12/67\text{e}12 = \mathbf{22.388\ ms}\)。</li>
+  <li>\(\mathrm{AI} = 1.5\text{e}12/6.2712\text{e}9 = \mathbf{239.19}\)，脊点 20.0 → <b>高出 11.96 倍，compute bound</b>。</li>
+  <li>相对朴素访存降低 \(1600.02/6.2712 = \mathbf{255.14\times}\)。</li>
+</ol>
+
+<div class="keypoint"><b>本章最有说服力的一组数字：</b>AI 从 <b>0.9375</b> 抬到 <b>239.19</b>（255 倍），瓶颈从带宽翻到算力，理论最短时间从 477.6 ms 降到 22.39 ms（21.3 倍）。<b>一次浮点运算都没有减少</b>——F 始终是 1.5 TFLOP。全部收益来自分母。</div>
+
+<h3>4.3 python3 复核（真实输出）</h3>
+
+<pre><code class="language-python">import math
+
+N, M, FPP = 10**5, 10**6, 15          # 原子数、网格点数、每对 FLOP
+F = FPP * N * M                        # 总 FLOPs
+PEAK, BW = 67e12, 3350e9               # 表 0-1 / 0-2：H100 FP32
+RIDGE = PEAK / BW
+
+def account(T):
+    nb = max(1, math.ceil(M / T))      # block 数
+    A = 16 * N * nb                    # 原子逻辑读取
+    B = A + 16 * M + 4 * M             # + 网格点坐标 + 结果写
+    ai = F / B
+    tc, tm = F / PEAK, B / BW
+    return nb, A, B, ai, max(tc, tm), "compute" if tc &gt;= tm else "memory"
+
+print("F = %.4g FLOP, ridge = %.4f FLOP/B" % (F, RIDGE))
+for T in (1, 16, 32, 128, 256, 1024):
+    nb, A, B, ai, t, bnd = account(T)
+    print("T=%4d nb=%7d A=%9.4f GB B=%9.4f GB AI=%8.3f t=%8.4f ms %s"
+          % (T, nb, A/1e9, B/1e9, ai, t*1e3, bnd))
+print("naive/tiled traffic ratio =", account(1)[2] / account(256)[2])
+print("T* (AI == ridge) =", 16*N*M / (F/RIDGE - 20*M))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 环境，本机实跑，未使用 GPU）：</p>
+
+<pre><code class="language-plaintext">F = 1.5e+12 FLOP, ridge = 20.0000 FLOP/B
+T=   1 nb=1000000 A=1600.0000 GB B=1600.0200 GB AI=   0.937 t=477.6179 ms memory
+T=  16 nb=  62500 A= 100.0000 GB B= 100.0200 GB AI=  14.997 t= 29.8567 ms memory
+T=  32 nb=  31250 A=  50.0000 GB B=  50.0200 GB AI=  29.988 t= 22.3881 ms compute
+T= 128 nb=   7813 A=  12.5008 GB B=  12.5208 GB AI= 119.801 t= 22.3881 ms compute
+T= 256 nb=   3907 A=   6.2512 GB B=   6.2712 GB AI= 239.189 t= 22.3881 ms compute
+T=1024 nb=    977 A=   1.5632 GB B=   1.5832 GB AI= 947.448 t= 22.3881 ms compute
+naive/tiled traffic ratio = 255.1377726750861
+T* (AI == ridge) = 21.33902373966391
+</code></pre>
+
+<h3>4.4 转折点：一条 warp 就够了</h3>
+
+<p>令 \(\mathrm{AI}(T) = \mathrm{AI}_{\text{ridge}}\) 解出临界复用因子：</p>
+
+<div class="formula">
+\[ T^{*} = \frac{16\,N\,M}{F/\mathrm{AI}_{\text{ridge}} - 20M} \]
+</div>
+
+<table>
+<tr><th>GPU（FP32）</th><th>脊点（表 0-2 推算）</th><th>\(T^{*}\)</th><th>最小可用 T（32 的倍数）</th><th>T=32 时的 AI</th></tr>
+<tr><td>A100 SXM4</td><td>9.56</td><td>10.20</td><td>32</td><td>29.99</td></tr>
+<tr><td>H100 SXM5</td><td>20.00</td><td>21.34</td><td>32</td><td>29.99</td></tr>
+<tr><td>RTX 4090</td><td>81.94</td><td>87.50</td><td>128</td><td>29.99（不够！）</td></tr>
+</table>
+
+<div class="keypoint"><b>H100 上只要每 block 有 32 个网格点——恰好一条 warp——AI 就已跨过脊点。</b>T=32→256 只是把 AI 从 30 推到 239，让计算项更彻底主导；瓶颈类型在 T=32 时就翻转了。反过来，4090 带宽只有 1008 GB/s 而 FP32 峰值 82.6 TFLOPS，脊点 81.9 是 H100 的 4.1 倍，<b>T=32 在它上面仍是 memory bound</b>，必须到 T=128。这就是第 0 篇 §4.4「硬件越偏算力，越多 kernel 落在带宽区」的具体体现。</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="算术强度随复用因子 T 变化的双对数曲线，与三代 GPU 的脊点水平线相交">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c20f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">算术强度随复用因子 T 的变化（N=1e5, M=1e6）</text>
+
+  <g stroke="#eef1f6" stroke-width="1" fill="none">
+    <path d="M90,270H858M90,210H858M90,150H858M90,90H858M242,60V300M394,60V300M546,60V300M698,60V300"/>
+  </g>
+  <line x1="90" y1="300" x2="858" y2="300" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c20f3a)"/>
+  <line x1="90" y1="300" x2="90" y2="52" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c20f3a)"/>
+  <text x="94" y="48" font-size="11" fill="#5a6272">AI (FLOP/B，对数轴)</text>
+  <text x="856" y="338" font-size="11" fill="#5a6272" text-anchor="end">每 block 网格点数 T（对数轴）</text>
+
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="84" y="274">1</text><text x="84" y="214">10</text>
+    <text x="84" y="154">100</text><text x="84" y="94">1000</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="90" y="318">1</text><text x="242" y="318">4</text><text x="394" y="318">16</text>
+    <text x="546" y="318">64</text><text x="698" y="318">256</text><text x="850" y="318">1024</text>
+  </g>
+
+  <line x1="90" y1="211.2" x2="858" y2="211.2" stroke="#2f9e63" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <line x1="90" y1="155.2" x2="858" y2="155.2" stroke="#163a86" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <line x1="90" y1="191.9" x2="858" y2="191.9" stroke="#e8862a" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="96" y="207" font-size="11" fill="#2f9e63">A100 脊点 9.56</text>
+  <text x="96" y="151" font-size="11" fill="#163a86">4090 脊点 81.9</text>
+  <text x="856" y="186" font-size="11" fill="#e8862a" text-anchor="end">H100 FP32 脊点 20.0</text>
+
+  <polyline fill="none" stroke="#2456c4" stroke-width="2.6" points="90.0,271.7 166.0,253.6 210.5,243.1 242.0,235.6 286.5,225.0 318.0,217.5 362.5,206.9 394.0,199.4 428.9,191.1 470.0,181.4 514.5,170.8 546.0,163.3 590.5,152.8 622.0,145.3 666.5,134.7 698.0,127.3 742.5,116.8 774.0,109.3 818.5,98.8 850.0,91.4"/>
+
+  <line x1="425.6" y1="300" x2="425.6" y2="191.9" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <text x="432" y="290" font-size="11" fill="#b3261e">T* ≈ 21.3</text>
+  <circle cx="90" cy="271.7" r="6" fill="#5a6272"/>
+  <text x="100" y="266" font-size="11" fill="#5a6272">T=1（朴素）AI=0.94</text>
+  <circle cx="698" cy="127.3" r="6.5" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text x="708" y="122" font-size="11" font-weight="bold" fill="#b3261e">T=256 → AI=239</text>
+  <text x="450" y="364" font-size="11" fill="#5a6272" text-anchor="middle">脊线上方 = compute bound，下方 = memory bound；H100 的转折点在 T ≈ 21，不到一条 warp</text>
+</svg>
+</div>
+<p class="cap"><b>图 20-3</b>｜AI(T) 曲线与三代 GPU 脊点。横轴 T（对数），纵轴 AI（对数）。蓝线在 T 小时斜率约 1（原子读取项主导分母，AI 近似正比 T），T 大时压平——分母里的 \(20M\)（格点坐标 + 结果）不随 T 缩小，给出 AI <b>天花板</b> \(15NM/(20M)=0.75N=75000\)。三条虚线是表 0-2 推出的脊点。坐标由 §4.3 同一套公式生成。</p>
+
+<div class="infer">渐近上限 \(0.75N\) 意味着<b>原子数越少，tiling 能达到的 AI 上限越低</b>：\(N=1000\) 时上限 750；\(N=100\) 时只有 75，已低于 4090 脊点 81.9——<b>小分子体系在消费卡上无论怎么 tiling 都到不了 compute bound</b>，因为每格点自身的 20 B 摊不掉。这是「分母里有一项不随复用缩小」的普遍现象，第 8 章 stencil 的 halo 开销、第 23 章 GEMM 的 C 矩阵写出都是同一件事。</div>
+
+<p><b>每对 FLOP 口径的敏感性</b>（python3 复核）：15 改成 10 → F=1.0 TFLOP，T=256 的 AI=159.5，\(T^*=32.0\)；改成 20 → AI=318.9，\(T^*=16.0\)。两者都远高于/低于脊点 20.0，<b>结论对 10~20 整个区间成立</b>。只有 4090 的门槛会从 87.5 移到 131.3（10 FLOP）或 65.6（20 FLOP）。</p>
+
+<h2 id="hand">5. 小整数手算：4 原子 × 4 网格点</h2>
+
+<p>现在把规模缩到能在纸上算完。取 §1 图 20-1 的几何，软化因子 \(\varepsilon = 0.5\) Å（\(\varepsilon^2 = 0.25\)）：</p>
+
+<table>
+<tr><th>原子</th><th>\(r_i\) (Å)</th><th>\(q_i\) (e)</th><th></th><th>网格点</th><th>\(R_j\) (Å)</th></tr>
+<tr><td>1</td><td>(0, 0, 0)</td><td>+1</td><td></td><td>1</td><td>(0, 0, 1)</td></tr>
+<tr><td>2</td><td>(1, 0, 0)</td><td>−1</td><td></td><td>2</td><td>(1, 0, 1)</td></tr>
+<tr><td>3</td><td>(0, 1, 0)</td><td>+2</td><td></td><td>3</td><td>(0, 1, 1)</td></tr>
+<tr><td>4</td><td>(1, 1, 0)</td><td>−2</td><td></td><td>4</td><td>(1, 1, 1)</td></tr>
+</table>
+
+<h3>5.1 逐对算 \(R_1 = (0,0,1)\)</h3>
+
+<p>四个距离平方都是整数（这是特意选的坐标）：</p>
+
+<table>
+<tr><th>原子 i</th><th>\(R_1 - r_i\)</th><th>\(d^2\)</th><th>\(d^2+\varepsilon^2\)</th><th>\(\sqrt{\cdot}\)</th><th>\(q_i/\sqrt{\cdot}\)</th></tr>
+<tr><td>1 (+1)</td><td>(0, 0, 1)</td><td>1</td><td>1.25</td><td>1.118034</td><td>+0.894427</td></tr>
+<tr><td>2 (−1)</td><td>(−1, 0, 1)</td><td>2</td><td>2.25</td><td>1.500000</td><td>−0.666667</td></tr>
+<tr><td>3 (+2)</td><td>(0, −1, 1)</td><td>2</td><td>2.25</td><td>1.500000</td><td>+1.333333</td></tr>
+<tr><td>4 (−2)</td><td>(−1, −1, 1)</td><td>3</td><td>3.25</td><td>1.802776</td><td>−1.109400</td></tr>
+</table>
+
+<p>纸上合并：中间两项 \(-1/1.5 + 2/1.5 = +1/1.5 = +0.666667\)。于是</p>
+
+<div class="formula">
+\[ V(R_1) = 0.894427 + 0.666667 - 1.109400 = \mathbf{0.451693} \]
+</div>
+
+<p>由对称性（电荷分布关于 x=y 平面反对称），\(V(R_2) = -0.451693\)。另外两点直接算：\(V(R_3) = 0.666667 - 0.554700 + 1.788854 - 1.333333 = \mathbf{0.567488}\)，\(V(R_4) = -0.567488\)。</p>
+
+<h3>5.2 同一道题用 tiling 走一遍：T=2, B=2</h3>
+
+<p>2 个 block（网格点 {1,2} 和 {3,4}），每 block 2 个 tile（原子 {1,2} 和 {3,4}）。下表是 <b>block 0</b> 的累加过程，「smem 内容」一列就是那一次协作载入的 B=2 个原子：</p>
+
+<table>
+<tr><th>tile</th><th>smem 内容（载入 1 次）</th><th>线程 0 的部分和（R₁）</th><th>线程 1 的部分和（R₂）</th></tr>
+<tr><td>0</td><td>r₁(+1), r₂(−1)</td><td>0.894427 − 0.666667 = <b>0.227760</b></td><td>0.666667 − 0.894427 = <b>−0.227760</b></td></tr>
+<tr><td>1</td><td>r₃(+2), r₄(−2)</td><td>0.227760 + 1.333333 − 1.109400 = <b>0.451693</b></td><td>−0.227760 + 1.109400 − 1.333333 = <b>−0.451693</b></td></tr>
+</table>
+
+<p><b>原子载入次数</b>：朴素 = 4 原子 × 4 网格点 = <b>16 次</b>；tiled T=2 = 4 原子 × 2 block = <b>8 次</b>。复用因子 2，与公式 \(16N\lceil M/T\rceil\) 一致（这里按「原子记录个数」计，不乘 16 B）。<b>结果逐位相同</b>——tiling 只改变读取次数与累加顺序，不改变数学。</p>
+
+<h3>5.3 python3 镜像（真实输出）</h3>
+
+<pre><code class="language-python">import numpy as np, math
+
+r = np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,1.,0.]])
+q = np.array([1.,-1.,2.,-2.])
+R = np.array([[0.,0.,1.],[1.,0.,1.],[0.,1.,1.],[1.,1.,1.]])
+eps2 = 0.25
+
+d2 = ((R[:,None,:]-r[None,:,:])**2).sum(-1)      # 4x4 距离平方
+V  = (q[None,:]/np.sqrt(d2+eps2)).sum(1)         # 向量化「朴素」
+print("d^2 =\n", d2.astype(int))
+print("sqrt(d^2+eps^2) =\n", np.round(np.sqrt(d2+eps2),6))
+print("V =", np.round(V,6))
+
+T, B = 2, 2                                      # 每 block 2 网格点，每 tile 2 原子
+Vt = np.zeros(4)
+for jb in range(0, 4, T):                        # blockIdx.x
+    acc = np.zeros(T)                            # 每线程一个寄存器累加器
+    for ia in range(0, 4, B):                    # tile 循环
+        sr, sq = r[ia:ia+B], q[ia:ia+B]            # 协作载入 __shared__ sh[B]
+        for jj in range(T):                      # threadIdx.x
+            for ii in range(B):
+                d = R[jb+jj] - sr[ii]
+                acc[jj] += sq[ii]/math.sqrt(float(d@d)+eps2)
+    Vt[jb:jb+T] = acc
+print("tiled V =", np.round(Vt,6), " max|diff| =", np.abs(Vt-V).max())
+print("atom loads: naive =", 4*4, " tiled(T=2) =", 4*(4//2))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：</p>
+
+<pre><code class="language-plaintext">d^2 =
+ [[1 2 2 3]
+ [2 1 3 2]
+ [2 3 1 2]
+ [3 2 2 1]]
+sqrt(d^2+eps^2) =
+ [[1.118034 1.5      1.5      1.802776]
+ [1.5      1.118034 1.802776 1.5     ]
+ [1.5      1.802776 1.118034 1.5     ]
+ [1.802776 1.5      1.5      1.118034]]
+V = [ 0.451693 -0.451693  0.567488 -0.567488]
+tiled V = [ 0.451693 -0.451693  0.567488 -0.567488]  max|diff| = 0.0
+atom loads: naive = 16  tiled(T=2) = 8
+</code></pre>
+
+<h2 id="smem">6. smem 容量约束与 B×T 二维权衡</h2>
+
+<h3>6.1 B 的上限</h3>
+
+<p>每 block 的 smem 申请量 \(S_b = 16B\) 字节（B 个 <code>{x,y,z,q}</code>）。它受<b>两个</b>不同的上限约束，别混：</p>
+
+<table>
+<tr><th>约束</th><th>A100 SXM4</th><th>H100 SXM5</th><th>RTX 4090</th><th>出处</th></tr>
+<tr><td>每 SM 可用 smem \(S_{sm}\)</td><td>164 KB</td><td>228 KB</td><td>100 KB</td><td><a href="pmpp-t0-overview.html#hw">表 0-1</a></td></tr>
+<tr><td>→ 按 SM 容量算的 B 上限</td><td>167936/16 = <b>10496</b></td><td>233472/16 = <b>14592</b></td><td>102400/16 = <b>6400</b></td><td>本章推算（KB=1024 B）</td></tr>
+<tr><td>每 block 可申请的 smem 上限</td><td>163 KB</td><td>227 KB</td><td>99 KB</td><td>CUDA C++ Programming Guide, Compute Capabilities</td></tr>
+<tr><td>→ 按 block 上限算的 B 上限</td><td>166912/16 = <b>10432</b></td><td>232448/16 = <b>14528</b></td><td>101376/16 = <b>6336</b></td><td>本章推算</td></tr>
+<tr><td>静态 <code>__shared__</code> 上限（不 opt-in）</td><td colspan="3">48 KB → B ≤ 3072</td><td>Programming Guide；超过须用动态 smem + <code>cudaFuncSetAttribute</code></td></tr>
+</table>
+
+<div class="trap">三个上限层层收紧：<b>SM 容量 &gt; 每 block 上限 &gt; 静态 48 KB</b>。写 <code>__shared__ Atom sh[4096];</code>（64 KB）会直接编译失败或启动失败，必须改成 <code>extern __shared__</code> 动态分配并在 host 侧调用 <code>cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 65536)</code>。另外「B ≤ 10496」是<b>容量上界，不是推荐值</b>——下一小节说明为什么实际取 128~1024 就够。</div>
+
+<h3>6.2 B 增大买到了什么，付出了什么</h3>
+
+<p>B 不出现在访存量公式里（§4.2），增大 B <b>不减少任何全局读取</b>。它买到的只有两样：tile 迭代次数 \(\lceil N/B\rceil\) 减少 → <code>__syncthreads()</code> 次数减少（每 tile 两次：载入后、消费后）；协作载入循环更短，载入阶段指令开销摊薄。付出的是 smem 占用，进而压低每 SM 可驻留 block 数（第 4 章占用率）：</p>
+
+<table>
+<tr><th>B</th><th>\(S_b = 16B\)</th><th>tile 数（N=10⁵）</th><th>sync 次数 / block</th><th>H100 smem 限 block/SM</th></tr>
+<tr><td>64</td><td>1 KB</td><td>1563</td><td>3126</td><td>228</td></tr>
+<tr><td>256</td><td>4 KB</td><td>391</td><td>782</td><td>57</td></tr>
+<tr><td>1024</td><td>16 KB</td><td>98</td><td>196</td><td>14</td></tr>
+<tr><td>4096</td><td>64 KB</td><td>25</td><td>50</td><td>3</td></tr>
+<tr><td>16384</td><td>256 KB</td><td>7</td><td>14</td><td><b>0（超限，启动失败）</b></td></tr>
+</table>
+
+<h3>6.3 二维权衡表：occupancy(B, T)</h3>
+
+<p>驻留 block 数取四个限制的最小值：smem 限 \(\lfloor S_{sm}/S_b\rfloor\)、线程限 \(\lfloor T_{sm}/T\rfloor\)、寄存器限 \(\lfloor R_{sm}/(R_t T)\rfloor\)、硬件 block 限 \(B_{sm}\)。下表取 <b>H100</b>（表 0-1：\(S_{sm}=228\) KB，\(T_{sm}=2048\)，\(R_{sm}=65536\)，\(B_{sm}=32\)），假设 \(R_t = 32\)（此时寄存器限恰好等于线程限）：</p>
+
+<table>
+<tr><th>B ↓ / T →</th><th>T=32</th><th>T=128</th><th>T=256</th><th>T=1024</th></tr>
+<tr><td><b>64</b>（1 KB）</td><td>32 block → 50.0%</td><td>16 → 100%</td><td>8 → 100%</td><td>2 → 100%</td></tr>
+<tr><td><b>256</b>（4 KB）</td><td>32 block → 50.0%</td><td>16 → 100%</td><td>8 → 100%</td><td>2 → 100%</td></tr>
+<tr><td><b>1024</b>（16 KB）</td><td>14 block → 21.9%</td><td>14 → 87.5%</td><td>8 → 100%</td><td>2 → 100%</td></tr>
+<tr><td><b>4096</b>（64 KB）</td><td>3 block → 4.7%</td><td>3 → 18.8%</td><td>3 → 37.5%</td><td>2 → 100%</td></tr>
+<tr><td><b>16384</b>（256 KB）</td><td colspan="4"><b>超限，kernel 无法启动</b>（256 KB &gt; 227 KB 每 block 上限）</td></tr>
+</table>
+
+<div class="keypoint"><b>推荐工作点：B = 128~512，T = 256。</b>\(S_b\) = 2~8 KB，smem 限远松于线程限，occupancy 100%，AI ≈ 239，sync 几百次（相对 \(10^{11}\) 次内层迭代可忽略）。<b>把 B 推到 4096 是纯亏</b>：访存一字节没省，occupancy 掉到 37.5%，延迟掩盖变差。这就是「再大收益递减」的定量含义——不是收益变小，而是<b>收益为零而代价上升</b>。</div>
+
+<div class="infer">T=32 那列的 50% 占用率来自硬件 block 限 \(B_{sm}=32\)：32 block × 32 线程 = 1024，只有 \(T_{sm}=2048\) 的一半。<b>小 block 即使 smem 和寄存器都富余，也会被 block 数上限卡住</b>（第 4 章）。所以「T=32 就跨过脊点」虽成立，实际仍应取 T=128 或 256 拿满占用率。表中 \(R_t=32\) 是假设值，真实寄存器数由编译器决定，须用 <code>-Xptxas -v</code> 查（本机无 nvcc，未查）。</div>
+
+<h2 id="coarsen">7. 寄存器压力、thread coarsening 与 ILP</h2>
+
+<h3>7.1 为什么要 coarsening</h3>
+
+<p>§4 的写法是「每线程 1 个网格点」。问题不是访存，而是<b>指令级并行（ILP）不足</b>：<code>acc += q*rsqrtf(r2)</code> 是一条<b>串行依赖链</b>，下一次加法必须等上一次结果。FP32 加法延迟约 4 时钟，<code>rsqrtf</code> 更长，单累加器把吞吐压到「每 4+ 时钟一次迭代」，远低于 SM 发射能力。解法是 <b>thread coarsening</b>：每线程算 <b>C</b> 个网格点、持有 <b>C 个独立累加器</b>，C 条链互不相关可交错发射，把延迟藏掉。代价是寄存器。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：C = 4 的 coarsened 内层（每线程 4 个网格点、4 个累加器）
+float acc0 = 0.f, acc1 = 0.f, acc2 = 0.f, acc3 = 0.f;
+float4 R0 = grid[j0], R1 = grid[j1], R2 = grid[j2], R3 = grid[j3];
+for (int k = 0; k &lt; n; ++k) {
+    float4 a = sh[k];                             // 一次 smem 读取，喂 4 条链
+    float r20 = dist2(R0, a) + EPS2;
+    float r21 = dist2(R1, a) + EPS2;
+    float r22 = dist2(R2, a) + EPS2;
+    float r23 = dist2(R3, a) + EPS2;
+    acc0 += a.w * rsqrtf(r20);                    // 4 条独立依赖链
+    acc1 += a.w * rsqrtf(r21);
+    acc2 += a.w * rsqrtf(r22);
+    acc3 += a.w * rsqrtf(r23);
+}
+</code></pre>
+
+<p>注意额外好处：<b>一次 smem 读取喂 C 个网格点</b>，smem load 指令数也降到 1/C。这与 §3.4 的全局 load 账是同一类收益，只是发生在片上。</p>
+
+<h3>7.2 C 与寄存器、占用率的关系</h3>
+
+<div class="infer">下表 \(R_t\) 用<b>经验估算模型</b> \(R_t \approx 16 + 4C\)：16 个寄存器用于坐标/索引/循环变量，每个累加器连同它的 <code>float4</code> 坐标与中间量约 4 个。<b>这不是编译器输出</b>，真实值取决于展开程度、编译器版本与是否用 <code>float4</code> 打包，须用 <code>-Xptxas -v</code> 实测（本机无 nvcc，未实测）。列出只为展示<b>趋势与权衡形状</b>，不是可引用的常数。</div>
+
+<table>
+<tr><th>C（每线程网格点）</th><th>估算 \(R_t\)</th><th>blockDim（T=256 时）</th><th>寄存器限 block/SM</th><th>线程限 block/SM</th><th>实际驻留</th><th>occupancy（H100）</th></tr>
+<tr><td>1</td><td>20</td><td>256</td><td>12</td><td>8</td><td>8</td><td>100%</td></tr>
+<tr><td>2</td><td>24</td><td>256</td><td>10</td><td>8</td><td>8</td><td>100%</td></tr>
+<tr><td>4</td><td>32</td><td>256</td><td>8</td><td>8</td><td>8</td><td>100%</td></tr>
+<tr><td>8</td><td>48</td><td>256</td><td>5</td><td>8</td><td>5</td><td><b>62.5%</b></td></tr>
+</table>
+
+<p>读法：C 从 1 到 4，占用率不变（线程限先卡住），但 ILP 翻了 4 倍——<b>这是纯赚的区间</b>。C=8 时寄存器限开始咬人，占用率掉到 62.5%，意味着可用于掩盖延迟的 warp 少了 37.5%。此时净效果取决于「ILP 增益」与「TLP 损失」哪个大，<b>必须实测</b>，不能纸上断言。</p>
+
+<div class="keypoint"><b>coarsening 与 tiling 正交但方向一致。</b>tiling（T）减少<b>全局</b>访存；coarsening（C）减少 <b>smem</b> 访存并提高 ILP。两者都让「每搬一字节做更多算术」，都推高 AI。区别：tiling 不增加寄存器压力（累加器还是 1 个），coarsening 直接吃寄存器。所以顺序是<b>先 tiling 把瓶颈从带宽翻到算力，再 coarsening 逼近算力峰值</b>；反过来做会在 memory bound 阶段白白牺牲占用率。</div>
+
+<p>另外，coarsening 后每 block 覆盖的网格点数是 \(T_{\text{grid}} = C\times\text{blockDim}\)，§4 公式里的 T 应当用 \(T_{\text{grid}}\) 而非 blockDim。blockDim=256、C=4 → 复用因子 1024，AI ≈ 947。<b>这是把 AI 推过 4090 脊点 81.9 的最省寄存器路径</b>：不需要 blockDim=1024（那会撞每 block 线程上限），只要 256 线程 × C=4。</p>
+
+<h2 id="fastmath">8. 快速数学、软化因子与发散陷阱</h2>
+
+<h3>8.1 发散：本章最危险的数值问题</h3>
+
+<div class="trap">\(1/r\) 在 \(r\to 0\) 时<b>发散</b>。网格点恰好落在原子上（\(R_j=r_i\)）时朴素公式给出 \(q/0=\pm\infty\)；若同时 \(q=0\) 则 \(0/0=\text{NaN}\)。<b>一个 NaN 会通过累加污染整个 \(V(R_j)\)</b>，后续比较、插值、等值面提取全部静默出错。三维网格里「格点命中原子」并不罕见——晶体结构、对称放置的分子、把原子本身也画进网格的可视化流程都会触发。</div>
+
+<p>两种标准处理，本章用第一种：</p>
+
+<table>
+<tr><th>方法</th><th>公式</th><th>优点</th><th>代价</th></tr>
+<tr><td><b>软化（softening）</b></td><td>\(V = \sum_i q_i/\sqrt{\lVert R_j-r_i\rVert^2 + \varepsilon^2}\)</td><td>处处有限、光滑、无分支；\(\varepsilon\) 有明确物理含义（电荷分布的有效半径）</td><td>近距离处系统性偏离真实 \(1/r\)；\(\varepsilon\) 需按体系标定</td></tr>
+<tr><td>排除自作用 / 最小距离截断</td><td>若 \(d^2 &lt; d_{\min}^2\) 则跳过或钳制</td><td>不改变远场</td><td>引入分支（warp 分歧）、在 \(d_{\min}\) 处不连续</td></tr>
+</table>
+
+<div class="formula">
+\[ V_\varepsilon(R_j) = \sum_{i=1}^{N}\frac{q_i}{\sqrt{(R_j-r_i)\cdot(R_j-r_i) + \varepsilon^2}} \]
+</div>
+
+<p>软化把峰值从 \(\infty\) 压到 \(q/\varepsilon\)。手算 \(q=+1\)、格点与原子重合（\(d^2=0\)）：\(\varepsilon=0.1\Rightarrow V=10\)；\(0.01\Rightarrow100\)；\(0.001\Rightarrow1000\)。<b>\(\varepsilon\) 每缩小 10 倍峰值放大 10 倍</b>——它不是「越小越精确」的自由参数，同时控制数值范围与 FP32 溢出风险。本章取 \(\varepsilon=0.5\) Å，峰值 2.0，远在安全区。</p>
+
+<div class="infer">MD 里软化通常<b>不用</b>于真实非键力（那会改变物理），而靠「原子不在格点上」+ 排除 1-2/1-3 键合对处理。静电势<b>图</b>（本章）常用软化，因为格点必然穿过原子附近且可视化需要有限值。具体软件的 \(\varepsilon\) 取值与是否软化依实现而异，本章 0.5 Å 是<b>教学构造值</b>，不是任何软件的建议参数。</div>
+
+<h3>8.2 rsqrtf 与 -use_fast_math</h3>
+
+<table>
+<tr><th>写法</th><th>精度</th><th>吞吐</th><th>什么时候用</th></tr>
+<tr><td><code>1.0f / sqrtf(x)</code></td><td>IEEE 正确舍入（sqrt 与 div 各 ≤ 0.5 ulp）</td><td>最低：两条特殊函数 + Newton 迭代</td><td>需要可复现的参考值、单精度敏感场景</td></tr>
+<tr><td><code>rsqrtf(x)</code></td><td>约 2 ulp（Programming Guide 给出的最大误差）</td><td>高：一条 SFU 指令</td><td><b>本章默认</b>。静电势图的可视化精度远不需要 0.5 ulp</td></tr>
+<tr><td><code>__frsqrt_rn(x)</code></td><td>正确舍入的倒数平方根</td><td>中：硬件 intrinsic，比 <code>1/sqrtf</code> 快</td><td>想要 rsqrt 的形式又要正确舍入时</td></tr>
+<tr><td><code>-use_fast_math</code></td><td>全局放宽：隐含 <code>--ftz=true --prec-div=false --prec-sqrt=false --fmad=true</code></td><td>最高</td><td>整个 translation unit 都能容忍精度损失时</td></tr>
+</table>
+
+<div class="trap"><code>-use_fast_math</code> 是<b>编译单元级</b>开关，不是「只让 rsqrt 变快」。它同时打开 flush-to-zero（非规格化数归零）、低精度除法与平方根、更激进的 FMA 合并。对静电势这种<b>大量正负贡献相消</b>的求和，FTZ 与 FMA 重排会改变低有效位；若下游做差值（如两个构象的电势差），误差可能被放大。稳妥做法是<b>只在需要处写 <code>rsqrtf</code></b>，而非全局开 fast math。</div>
+
+<p>另一个与快速数学无关但同样重要的精度问题：<b>累加顺序</b>。\(N=10^5\) 个贡献累加到一个 FP32 累加器，正负相消会损失有效位。tiling 改变了累加顺序（先 tile 内再 tile 间），所以 tiled 与 naive 在 FP32 下<b>不会逐位相同</b>，只是数学等价（§10.2 给出误差量级）。需要更高精度就用 FP64 累加器或 Kahan 补偿求和（第 10 章）。</p>
+
+<h2 id="cutoff">9. 截断与长程力：cell list / Ewald / PME</h2>
+
+<p>真实分子模拟<b>不会</b>算全部 \(N\cdot M\) 对。原因不是 GPU 不够快，而是 \(1/r\) 衰减慢、体系大、且要跑 \(10^9\) 个时间步。三条主流路线：</p>
+
+<table>
+<tr><th>方法</th><th>复杂度</th><th>核心思想</th><th>误差来源</th><th>适用场景</th></tr>
+<tr><td><b>直接全对</b>（本章）</td><td>\(O(N\cdot M)\)</td><td>每对都算，靠 tiling 降访存</td><td>只有软化 / 浮点</td><td>静电势图、小体系、需要精确参考值、GPU 演示</td></tr>
+<tr><td><b>截断 + cell list / Verlet list</b></td><td>\(O(N\cdot M\cdot (r_{\text{cut}}/L)^3)\)，固定密度下等价 \(O(N)\) 每粒子</td><td>空间分桶，只算 \(\lVert R-r\rVert &lt; r_{\text{cut}}\) 的对</td><td>截断外的贡献被丢弃；需移位/反应场修正</td><td>短程主导的范德华力、大规模 MD 的非键近场</td></tr>
+<tr><td><b>Ewald / PME / SPME</b></td><td>经典 Ewald \(O(N^{3/2})\)；PME \(O(N\log N)\)</td><td>把 \(1/r\) 拆成短程实空间部分 + 长程倒空间部分，后者用 FFT 解泊松方程</td><td>拆分参数、网格插值阶数、FFT 网格间距</td><td><b>周期边界下的长程静电</b>，现代 MD 的默认选择</td></tr>
+</table>
+
+<h3>9.1 截断能省多少：手算</h3>
+
+<p>设原子与网格点都均匀分布在边长 \(L=100\) Å 的立方盒子里。一个网格点「看得到」的原子比例约等于半径 \(r_{\text{cut}}\) 的球体积占盒子体积的比例：</p>
+
+<div class="formula">
+\[ f(r_{\text{cut}}) = \min\!\left(1,\ \frac{\tfrac{4}{3}\pi r_{\text{cut}}^3}{L^3}\right) \]
+</div>
+
+<p>\(r_{\text{cut}}=10\) Å：\(f = \frac{4}{3}\pi\times1000/10^6 = \mathbf{0.00418879}\)，即只保留 <b>0.419%</b> 的对，工作量降到 1/238.7。（若用更粗的「立方体比例」\((r_{\text{cut}}/L)^3 = 0.001\)，会低估 4.19 倍——球体积公式里的 \(\frac{4}{3}\pi\) 不能丢。）</p>
+
+<table>
+<tr><th>\(r_{\text{cut}}\) (Å)</th><th>保留比例 f</th><th>保留对数</th><th>FLOPs</th><th>总字节</th><th>AI</th><th>\(t_{\min}\)（H100）</th><th>相对全对 tiled 加速</th></tr>
+<tr><td>5</td><td>0.0005236</td><td>5.236e7</td><td>0.7854 GFLOP</td><td>23.27 MB</td><td>33.75</td><td>11.72 µs</td><td>1910×</td></tr>
+<tr><td>10</td><td>0.0041888</td><td>4.189e8</td><td>6.283 GFLOP</td><td>46.18 MB</td><td>136.0</td><td>93.78 µs</td><td>238.7×</td></tr>
+<tr><td>12</td><td>0.0072382</td><td>7.238e8</td><td>10.86 GFLOP</td><td>65.25 MB</td><td>166.4</td><td>162.1 µs</td><td>138.2×</td></tr>
+<tr><td>20</td><td>0.0335103</td><td>3.351e9</td><td>50.27 GFLOP</td><td>229.5 MB</td><td>219.0</td><td>750.2 µs</td><td>29.8×</td></tr>
+<tr><td>50</td><td>0.5235988</td><td>5.236e10</td><td>785.4 GFLOP</td><td>3293 MB</td><td>238.5</td><td>11.72 ms</td><td>1.9×</td></tr>
+</table>
+
+<p>（表中 T=256、B=256、\(N=10^5\)、\(M=10^6\)、H100；全对 tiled 基准 \(t_{\min}=22.388\) ms。）</p>
+
+<div class="keypoint"><b>注意 AI 那一列：截断越狠，AI 越低。</b>\(r_{\text{cut}}=5\) 时 AI 只有 33.75，全对 tiled 是 239。原因在分母：原子读取项按 f 缩小了，但<b>网格点自身的 20 B（坐标读 + 结果写）不随 f 缩小</b>，f 很小时这 20 MB 主导分母，AI 被压向 \(15Nf/20\)。与 §4.4 的「小 N 体系 AI 上限低」是同一机制。<b>算法级截断与 kernel 级 tiling 互补而非替代</b>：截断砍分子（工作量），tiling 砍分母里的可复用项。</div>
+
+<div class="infer">上表访存模型假设「cell list 让每个 block 只载入与其空间邻域相交的原子，载入量按保留对比例 f 缩放」。这是<b>教学近似</b>：真实载入量取决于网格点空间排序、cell 尺寸与 \(r_{\text{cut}}\) 的比值、一个 block 的 T 个格点跨越多少 cell。若 block 横跨整个盒子，f 缩放完全不成立（§2）。真实实现的复杂度与常数依软件而异（AMBER / GROMACS / NAMD 各有不同的 cell list 与 Verlet list 策略），本表只展示量级与趋势。</div>
+
+<h3>9.2 为什么长程静电不能简单截断</h3>
+
+<p>\(1/r\) 的积分在三维不收敛：半径 r 处球壳贡献 \(\sim 4\pi r^2\cdot(1/r)=4\pi r\)，随 r <b>线性增长</b>，截断丢弃的尾部不是小量而是发散的。Ewald 用屏蔽参数 \(\alpha\) 把 \(1/r\) 拆成两项：</p>
+
+<div class="formula">
+\[ \frac{1}{r} = \underbrace{\frac{\operatorname{erfc}(\alpha r)}{r}}_{\text{短程，实空间，可截断}} + \underbrace{\frac{\operatorname{erf}(\alpha r)}{r}}_{\text{长程，光滑，倒空间用 FFT}} \]
+</div>
+
+<p>第一项高斯级衰减，可安全截断；第二项实空间光滑、傅里叶变换衰减快，可在倒空间用<b>有限网格 + FFT</b> 高效求和。PME（Particle Mesh Ewald）把电荷插值到规则网格，用 cuFFT 解泊松方程再插值回粒子，复杂度 \(O(N\log N)\)。</p>
+
+<div class="infer">从 kernel 结构看，PME 是<b>两种完全不同的负载拼在一起</b>：实空间短程部分就是本章的 tiled all-pairs（加 cell list），倒空间部分是 3D FFT（规整、带宽敏感、可用 cuFFT）+ 电荷插值/力回插（scatter/gather，原子操作或分桶）。两者的最优 block 形状、occupancy 目标甚至精度都不同，所以真实软件通常做成<b>独立 kernel 甚至独立 stream</b>而非融合。具体拆分与调度依软件版本而异。</div>
+
+<h2 id="kernel">10. 完整 tiled kernel 与数值等价验证</h2>
+
+<h3>10.1 kernel（教学简化示意）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：tiled 静电势 kernel
+// 本机 darwin/arm64，无 nvcc、无 NVIDIA GPU —— 未编译、未运行。
+// 数值行为由 §10.2 的 python3/numpy 镜像独立验证。
+// 口径：省略 1/(4*pi*eps0)；坐标 Å；电荷 e；软化 eps = 0.5 Å。
+// 假设 blockDim.x == T，每线程 1 个网格点（coarsening C = 1）。
+#include &lt;cuda_runtime.h&gt;
+
+#define T     256        // 每 block 网格点数 = blockDim.x = 复用因子
+#define B     256        // 每 tile 原子数（S_b = 16*B = 4 KB，静态 smem 足够）
+#define EPS2  0.25f      // 软化因子平方，防止 r -> 0 时发散
+
+struct Atom { float x, y, z, q; };   // 16 B，恰好一条 float4 的宽度
+
+__global__ void esp_tiled(const Atom* __restrict__ atoms, int N,
+                          const float4* __restrict__ grid, int M,
+                          float* __restrict__ V)
+{
+    __shared__ Atom sh[B];                       // 原子 tile，全 block 共享
+
+    const int  j    = blockIdx.x * T + threadIdx.x;
+    const bool live = (j &lt; M);                   // 尾 block 边界守卫（第 1 章）
+    float4 R = live ? grid[j] : make_float4(0.f, 0.f, 0.f, 0.f);
+    float acc = 0.f;                             // 每线程一个寄存器累加器
+
+    for (int t0 = 0; t0 &lt; N; t0 += B) {          // tile 循环：ceil(N/B) 次
+        const int n = min(B, N - t0);            // 最后一个 tile 可能不满
+
+        // 协作载入：T 个线程搬 n 个原子，合并访存（第 6 章）
+        for (int k = threadIdx.x; k &lt; n; k += T)
+            sh[k] = atoms[t0 + k];
+        __syncthreads();                         // 载入完成，全 block 可见
+
+        if (live) {
+            #pragma unroll 8
+            for (int k = 0; k &lt; n; ++k) {
+                const float dx = R.x - sh[k].x;
+                const float dy = R.y - sh[k].y;
+                const float dz = R.z - sh[k].z;
+                const float r2 = dx*dx + dy*dy + dz*dz + EPS2;
+                acc += sh[k].q * rsqrtf(r2);     // 约 2 ulp，见 §8.2
+            }
+        }
+        __syncthreads();                         // 消费完成，才能覆盖 sh
+    }
+    if (live) V[j] = acc;
+}
+
+// host 侧启动（教学简化示意，省略错误检查与内存分配）
+// dim3 block(T);
+// dim3 grid((M + T - 1) / T);
+// esp_tiled&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_atoms, N, d_grid, M, d_V);
+</code></pre>
+
+<table>
+<tr><th>设计</th><th>为什么</th><th>不这样会怎样</th></tr>
+<tr><td>两次 <code>__syncthreads()</code></td><td>第一次保证载入完成再消费，第二次保证消费完成再覆盖</td><td>少第二次 → 下一 tile 覆盖本 tile 未读完的数据，<b>静默算错</b>（不是崩溃）</td></tr>
+<tr><td><code>if (live)</code> 包住内层而非 <code>return</code></td><td>尾 block 里无效线程仍须参与载入与同步</td><td>提前 return 的线程到不了 <code>__syncthreads()</code> → <b>死锁或未定义行为</b></td></tr>
+<tr><td>AoS：<code>struct</code> 4 float + <code>__restrict__</code></td><td>每原子 16 B 连续，一条指令取完，天然合并；<code>__restrict__</code> 声明指针不重叠，允许更激进的加载调度</td><td>SoA 要 4 条 load，但每条都是完美合并的 128 B——两者都可行，AoS 更省指令</td></tr>
+<tr><td><code>#pragma unroll 8</code> + 静态 smem</td><td>展开提高 ILP、减少循环开销；B=256 → 4 KB，远低于 48 KB 静态上限</td><td>不展开则每次迭代都有分支与索引计算；展开过头寄存器溢出（§7）；B &gt; 3072 须改动态 smem（§6.1）</td></tr>
+</table>
+
+<div class="trap">隐含约束：<b>协作载入循环 <code>for (k = threadIdx.x; k &lt; n; k += T)</code> 要求 blockDim.x == T</b>。若按 §7 做 coarsening，blockDim 变成 T/C，载入步长必须同步改成 blockDim.x，否则有原子没被载入。这类 bug <b>只在特定 N/B/T 组合下暴露</b>。更稳的做法是直接用 <code>blockDim.x</code> 而不是宏 T。</div>
+
+<h3>10.2 数值等价验证（真实输出）</h3>
+
+<p>下面的 python3 逐条镜像上面的 kernel：float32 存储与运算、tile 外层、原子内层、每线程一个累加器、\(\varepsilon^2=0.25\)。对照组是 float64 朴素双重循环。<b>验证的是数学等价与浮点误差量级，不是性能</b>。</p>
+
+<pre><code class="language-python">import numpy as np, math
+
+def naive_f64(r, q, R, eps2):
+    M, N = len(R), len(q)
+    V = np.zeros(M)
+    for j in range(M):
+        s = 0.0
+        for i in range(N):
+            d = R[j] - r[i]
+            s += q[i] / math.sqrt(float(d @ d) + eps2)
+        V[j] = s
+    return V
+
+def tiled_f32(r, q, R, eps2, T, B):
+    """逐条镜像 CUDA kernel：float32、tile 外层、原子内层、每线程一个累加器。"""
+    r32, q32, R32 = r.astype(np.float32), q.astype(np.float32), R.astype(np.float32)
+    e2 = np.float32(eps2)
+    N, M = len(q), len(R)
+    V = np.zeros(M, dtype=np.float32)
+    for jb in range(0, M, T):                      # blockIdx.x
+        acc = np.zeros(min(T, M - jb), dtype=np.float32)
+        for ia in range(0, N, B):                  # tile 循环
+            sr, sq = r32[ia:ia+B], q32[ia:ia+B]    # __shared__ sh[B]
+            for jj in range(len(acc)):             # threadIdx.x
+                Rj = R32[jb+jj]
+                for k in range(len(sq)):
+                    d = Rj - sr[k]
+                    r2 = np.float32(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]) + e2
+                    acc[jj] = np.float32(acc[jj] + sq[k]*np.float32(1.0/math.sqrt(float(r2))))
+        V[jb:jb+len(acc)] = acc
+    return V
+
+rng = np.random.default_rng(20)
+for (N, M, T, B) in [(4, 4, 2, 2), (16, 32, 8, 4)]:
+    r = rng.uniform(-2, 2, (N, 3)); q = rng.uniform(-1, 1, N)
+    R = rng.uniform(-3, 3, (M, 3))
+    ref = naive_f64(r, q, R, 0.25)
+    got = tiled_f32(r, q, R, 0.25, T, B)
+    err = np.abs(got - ref)
+    print("N=%2d M=%2d T=%d B=%d  max|abs err|=%.3e  max|rel err|=%.3e"
+          % (N, M, T, B, err.max(), (err/np.maximum(np.abs(ref),1e-12)).max()))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：</p>
+
+<pre><code class="language-plaintext">N= 4 M= 4 T=2 B=2  max|abs err|=3.569e-08  max|rel err|=6.876e-08
+N=16 M=32 T=8 B=4  max|abs err|=8.018e-08  max|rel err|=3.826e-06
+</code></pre>
+
+<p>读法：绝对误差在 \(10^{-8}\) 量级，正是 FP32 的机器精度（\(\epsilon_{\text{mach}} \approx 1.19\times10^{-7}\)）乘以量级为 1 的结果。<b>相对误差在电势接近零的点上会放大</b>（第二组 3.8e-6 就是因为某个 \(V(R_j)\) 恰好接近 0，正负相消）——这不是 bug，是浮点求和的固有行为，也是 §8.2 末尾强调累加顺序的原因。镜像里用 <code>1.0/sqrt</code> 而非 <code>rsqrtf</code>，所以真实 kernel 还会额外引入约 2 ulp 的 rsqrt 误差，量级不变。</p>
+
+<h2 id="attention">11. 与 attention 的同构：本章的概念落点</h2>
+
+<p>把本章骨架抽象出来，它<b>就是 FlashAttention</b>。</p>
+
+<table>
+<tr><th>结构角色</th><th>静电势（本章）</th><th>Attention（18 章）</th><th>GEMM（23 章）</th></tr>
+<tr><td>「源」集合（被复用方）</td><td>N 个原子 \((r_i,q_i)\)</td><td>L 个 KV 对 \((k_l,v_l)\)</td><td>B 矩阵的列</td></tr>
+<tr><td>「目标」集合（产生输出方）</td><td>M 个网格点 \(R_j\)</td><td>L 个 query \(q_j\)</td><td>A 矩阵的行</td></tr>
+<tr><td>每对运算 / 工作量</td><td>\(q_i/\lVert R_j-r_i\rVert\)（rsqrt），\(O(NM)\)</td><td>\(q_j\cdot k_l\) + \(\exp\) + \(\cdot v_l\)，\(O(L^2d)\)</td><td>\(a_{ik}b_{kj}\)（FMA），\(O(MNK)\)</td></tr>
+<tr><td><b>载入 smem 的 tile</b></td><td><b>原子 tile（B 个）</b></td><td><b>KV block</b></td><td>B 的 tile</td></tr>
+<tr><td><b>复用 tile 的 block</b></td><td><b>网格点 block（T 个）</b></td><td><b>Q block</b></td><td>A 的 tile / CTA tile</td></tr>
+<tr><td>朴素额外访存 → tiling 后</td><td>原子读 M 遍 → M/T 遍</td><td>\(L\times L\) 矩阵物化到 HBM → 不物化 \(S\)，KV 读 L/B_r 遍</td><td>A/B 重复读取 → 三级 tile 逼近每元素读一次</td></tr>
+</table>
+
+<div class="keypoint"><b>原子 tile = KV block；网格点 block = Q block。</b>两者都是「把被复用的一方搬进 smem，让一整块输出共享它」，从而把 AI 抬过脊点。FlashAttention 没有减少一次浮点运算，本章 tiling 也没有——<b>优化的都是分母</b>。</div>
+
+<p>用<a href="pmpp-t0-overview.html#hw">第 0 篇</a> §7.1 ④ 的同一组参数验证类比（\(B=1,H=32,S=8192,d=128\)，BF16）：</p>
+
+<table>
+<tr><th>实现</th><th>FLOPs</th><th>HBM 字节</th><th>AI</th><th>对照脊点</th></tr>
+<tr><td>朴素 attention（物化 \(S\times S\)）</td><td>1.0995 TFLOP</td><td>268.4 MB + 8.590 GB = 8.858 GB</td><td><b>124.1</b></td><td>&lt; 295 → memory</td></tr>
+<tr><td>FlashAttention（不物化）</td><td>1.0995 TFLOP</td><td>268.4 MB</td><td><b>4096</b></td><td>&gt; 295 → compute</td></tr>
+<tr><td>本章朴素静电势</td><td>1.5 TFLOP</td><td>1600.02 GB（逻辑口径）</td><td><b>0.9375</b></td><td>&lt; 20 → memory</td></tr>
+<tr><td>本章 tiled T=256</td><td>1.5 TFLOP</td><td>6.2712 GB（逻辑口径）</td><td><b>239.19</b></td><td>&gt; 20 → compute</td></tr>
+</table>
+
+<p>翻转倍数分别是 33.0×（attention）与 255.1×（静电势）。倍数不同只因分母里可复用项的占比不同，<b>机制完全一样</b>。差别也要说清，否则类比会被滥用：</p>
+
+<ul>
+  <li><b>attention 多一个在线 softmax</b>：需跨 KV block 维护 running max / running sum（第 11 章 scan 的幺半群思想），KV block 之间<b>有状态依赖</b>。静电势是纯加法，tile 间<b>完全可交换</b>，甚至能做 split-N 并行归约（第 10 章）——所以它的 tiling 比 FlashAttention 简单一个量级。</li>
+  <li><b>attention 用 Tensor Core</b>：脊点是 BF16 的 295.22（H100）而非 FP32 的 20.0，门槛高 <b>14.76 倍</b>（\(989/67\)），所以需要更大 tile 与更深三级分块（第 23 章）。静电势的 rsqrt 走 SFU/CUDA core，用不上 Tensor Core。</li>
+  <li><b>静电势有截断这条算法级出路</b>（§9），attention 对应稀疏/线性注意力（第 15、18 章），但近似代价的评估方式完全不同。</li>
+</ul>
+
+<p>延伸阅读：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>、<a href="pmpp-c18-deep-learning.html">第 18 章</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</p>
+
+<h2 id="demo">12. 交互 demo：分块 / smem / AI 三联图</h2>
+
+<p>下面这个 demo 把本章的三笔账放在一起拖：<b>上左</b>是 \(N\times M\) 对矩阵的 block×tile 分块示意，<b>上右</b>是每 block 的 smem 占用条与复用路径，<b>下半</b>是 AI(T) 曲线与所选 GPU 的脊线。所有读数由与 §4.3 完全相同的公式实时算出（JS 与 python 模型已逐参数对拍，见 §12.2）。</p>
+
+<div class="box"><span class="bt">demo 口径</span>访存量一律是<b>线程级逻辑访存量</b>（§3.3 的两个折扣不在此计入）。截断模型假设盒子边长 <b>L = 100 Å</b>、原子与格点均匀分布、cell list 载入量按保留比例 f 缩放（§9.1 的推断）。occupancy 假设 \(R_t = 32\) 寄存器/线程。<b>B 滑块上限放到 16384</b>（超出正文推荐的 128~1024）是为了让你亲手触发 smem 超限报警——2048 以内任何 B 都装得下，看不到失败模式。</div>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c20p-naive" data-p="naive">naive T=1（memory bound）</button>
+    <button type="button" id="c20p-t256" data-p="t256">T=256 典型</button>
+    <button type="button" id="c20p-t1024" data-p="t1024">T=1024 大复用</button>
+    <button type="button" id="c20p-bigb" data-p="bigb">B 超 smem（应报警）</button>
+    <button type="button" id="c20p-small" data-p="small">小体系 N=M=1000（喂不饱）</button>
+    <button type="button" id="c20p-cut" data-p="cut">截断 r_cut=10 Å</button>
+    <button type="button" id="c20p-4090" data-p="r4090">4090 T=64（仍 memory bound）</button>
+  </div>
+  <div class="ctl">
+    <label for="c20s-n">原子数 N（对数）<input id="c20s-n" type="range" min="30" max="60" step="1" value="50"><span class="val" id="c20v-n">1e5</span></label>
+    <label for="c20s-m">网格点 M（对数）<input id="c20s-m" type="range" min="30" max="70" step="1" value="60"><span class="val" id="c20v-m">1e6</span></label>
+    <label for="c20s-t">复用因子 T<input id="c20s-t" type="range" min="1" max="1024" step="1" value="256"><span class="val" id="c20v-t">256</span></label>
+    <label for="c20s-b">tile 原子数 B<input id="c20s-b" type="range" min="5" max="14" step="1" value="8"><span class="val" id="c20v-b">256</span></label>
+    <label for="c20s-gpu">GPU
+      <select id="c20s-gpu">
+        <option value="a100">A100 SXM4 80GB</option>
+        <option value="h100" selected>H100 SXM5 80GB</option>
+        <option value="4090">RTX 4090</option>
+      </select>
+    </label>
+    <label for="c20s-cut">截断
+      <select id="c20s-cut">
+        <option value="off" selected>关闭（全对）</option>
+        <option value="on">开启 cell list</option>
+      </select>
+    </label>
+    <label for="c20s-rc">r_cut (Å)<input id="c20s-rc" type="range" min="1" max="50" step="1" value="10"><span class="val" id="c20v-rc">10</span></label>
+  </div>
+  <div class="out-grid" id="c20dm-out"></div>
+  <p class="dnote" id="c20dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c20dm-svg" viewBox="0 0 900 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="静电势 tiling 动态图：对矩阵分块示意、共享内存占用条、算术强度随 T 的曲线与脊线">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c20f4a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#2f9e63"/>
+    </marker>
+    <marker id="c20f4b" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">静电势 tiling：分块 · 共享内存 · 算术强度</text>
+
+  <text x="70" y="54" font-size="12" fill="#1a1f2e">① 对矩阵的分块（示意，非等比例）</text>
+  <rect x="70" y="68" width="380" height="176" fill="#fafbfd" stroke="#2456c4" stroke-width="1.3"/>
+  <g id="c20dm-grid" stroke="#c3d2ee" stroke-width="1" fill="none">
+    <path d="M117.5,68V244M165,68V244M212.5,68V244M260,68V244M307.5,68V244M355,68V244M402.5,68V244M70,103.2H450M70,138.4H450M70,173.6H450M70,208.8H450"/>
+  </g>
+  <rect id="c20dm-tile" x="117.5" y="103.2" width="47.5" height="35.2" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.8"/>
+  <text id="c20dm-matnote" x="70" y="264" font-size="11" fill="#5a6272">block 数 = 3907（示意画 8 列）· tile 数 = 391（示意画 5 行）</text>
+  <text id="c20dm-tilelegend" x="70" y="282" font-size="11" fill="#9a7b1c">高亮格 = 一次载入 smem 的 B=256 原子 × T=256 网格点</text>
+
+  <text x="520" y="54" font-size="12" fill="#1a1f2e">② 每 block 的 smem 占用与复用</text>
+  <rect x="520" y="68" width="340" height="26" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1.2"/>
+  <rect id="c20dm-smembar" x="520" y="68" width="6" height="26" fill="#2f9e63"/>
+  <text id="c20dm-smemtxt" x="520" y="112" font-size="11" fill="#1a1f2e">S_b = 16·B = 4.00 KB，每 block 上限 227 KB（H100）</text>
+  <text id="c20dm-occtxt" x="520" y="132" font-size="11" fill="#5a6272">smem 限 57 block/SM，线程限 8 → 实际 8，occupancy 100%</text>
+
+  <rect x="520" y="152" width="90" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="5"/>
+  <text x="565" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">HBM 原子</text>
+  <line x1="612" y1="167" x2="646" y2="167" stroke="#2f9e63" stroke-width="1.6" marker-end="url(#c20f4a)"/>
+  <rect x="650" y="152" width="100" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="5"/>
+  <text x="700" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">smem tile</text>
+  <line x1="752" y1="167" x2="786" y2="167" stroke="#2f9e63" stroke-width="1.6" marker-end="url(#c20f4a)"/>
+  <rect x="790" y="152" width="70" height="30" fill="#fff" stroke="#2f9e63" stroke-width="1.1" rx="5"/>
+  <text x="825" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">T 线程</text>
+  <text id="c20dm-reusetxt" x="520" y="204" font-size="11" fill="#1f7a49">载入 1 遍 → T = 256 个线程复用</text>
+  <text id="c20dm-readtxt" x="520" y="224" font-size="11" fill="#1a1f2e">原子读取 M/T = 3907 遍（朴素 M = 1000000 遍）</text>
+  <text id="c20dm-redtxt" x="520" y="244" font-size="11" fill="#1f7a49">相对朴素访存降低 255.1×</text>
+
+  <text x="70" y="316" font-size="12" fill="#1a1f2e">③ AI 随 T 的变化（双对数轴）：脊线上方 = compute bound</text>
+  <g id="c20dm-ticks" font-size="11" fill="#5a6272">
+    <line x1="90" y1="505" x2="858" y2="505" stroke="#eef1f6" stroke-width="1"/>
+    <line x1="90" y1="450" x2="858" y2="450" stroke="#eef1f6" stroke-width="1"/>
+    <line x1="90" y1="395" x2="858" y2="395" stroke="#eef1f6" stroke-width="1"/>
+    <line x1="90" y1="340" x2="858" y2="340" stroke="#eef1f6" stroke-width="1"/>
+    <text x="84" y="564" text-anchor="end">0.1</text><text x="84" y="509" text-anchor="end">1</text>
+    <text x="84" y="454" text-anchor="end">10</text><text x="84" y="399" text-anchor="end">100</text>
+    <text x="84" y="344" text-anchor="end">1000</text>
+    <text x="90" y="576" text-anchor="middle">1</text><text x="242" y="576" text-anchor="middle">4</text>
+    <text x="394" y="576" text-anchor="middle">16</text><text x="546" y="576" text-anchor="middle">64</text>
+    <text x="698" y="576" text-anchor="middle">256</text><text x="850" y="576" text-anchor="middle">1024</text>
+  </g>
+  <line x1="90" y1="560" x2="858" y2="560" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c20f4b)"/>
+  <line x1="90" y1="560" x2="90" y2="336" stroke="#5a6272" stroke-width="1.3" marker-end="url(#c20f4b)"/>
+  <text x="94" y="334" font-size="11" fill="#5a6272">AI (FLOP/B)</text>
+  <text x="856" y="596" font-size="11" fill="#5a6272" text-anchor="end">每 block 网格点数 T（对数轴）</text>
+
+  <polyline id="c20dm-curve" fill="none" stroke="#2456c4" stroke-width="2.4" points="90.0,506.5 134.5,496.9 166.0,490.0 210.5,480.3 242.0,473.4 286.5,463.7 318.0,456.9 362.5,447.2 394.0,440.3 428.9,432.7 470.0,423.8 514.5,414.1 546.0,407.2 590.5,397.5 622.0,390.7 666.5,381.0 698.0,374.2 742.5,364.5 774.0,357.7 818.5,348.1 850.0,341.3"/>
+  <line id="c20dm-ridge" x1="90" y1="433.4" x2="858" y2="433.4" stroke="#e8862a" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text id="c20dm-ridgetxt" x="856" y="427" font-size="11" fill="#e8862a" text-anchor="end" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">脊点 20.0（H100 FP32）</text>
+  <circle id="c20dm-naivedot" cx="90" cy="506.5" r="5.5" fill="#5a6272"/>
+  <text id="c20dm-naivetxt" x="100" y="524" font-size="11" fill="#5a6272" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">朴素 T=1：AI=0.94</text>
+  <circle id="c20dm-dot" cx="698" cy="374.2" r="7" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="c20dm-dottxt" x="708" y="362" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">T=256 · AI=239</text>
+  <text id="c20dm-boundtxt" x="450" y="620" font-size="11" fill="#5a6272" text-anchor="middle">当前：compute bound，理论最短 22.388 ms 由算力决定</text>
+</svg>
+</div>
+<p class="cap"><b>图 20-4</b>｜动态三联图。上左橙格 = 「当前在 smem 里的那一个 tile × 那一个 block」，行列数随 T、B 变化（最多画 8 列 5 行，真实数量写在下方）。上右绿条 = \(S_b\) 占每 block smem 上限的比例，超限变红报警。下半红点 = 当前配置，灰点 = 朴素（T=1），橙虚线 = 所选 GPU 的 FP32 脊点。<b>把 T 从 1 拖到 1024，看红点穿过橙线</b>——那就是本章的全部故事。</p>
+
+<h3>12.1 七个预置在讲什么</h3>
+
+<table>
+<tr><th>预置（N=1e5, M=1e6, B=256, H100 除非另注）</th><th>预期观察</th></tr>
+<tr><td>naive T=1</td><td>AI=0.937，1600.02 GB，477.618 ms，memory bound；occupancy 仅 1.56%（每 block 1 线程，被 \(B_{sm}=32\) 卡住）</td></tr>
+<tr><td>T=256 典型</td><td>AI=239.19，6.2712 GB，22.388 ms，compute bound，occupancy 100%，降低 255.1×</td></tr>
+<tr><td>T=1024, B=512</td><td>AI=947.45，1.5832 GB；时间仍是 22.388 ms——<b>过脊点后再减访存不再缩短时间</b></td></tr>
+<tr><td>B=16384, T=256</td><td>\(S_b\)=256 KB &gt; 227 KB → 红色报警，驻留 block 0，无法启动。AI 照常显示（数学成立，工程跑不起来）</td></tr>
+<tr><td>N=M=1000, T=256</td><td>AI=178.6 看着漂亮，但只有 <b>4 个 block</b> / 132 个 SM → 利用率 3.0%；\(t_{\min}\)=0.224 µs 远小于启动开销。<b>喂不饱 GPU</b></td></tr>
+<tr><td>截断 r_cut=10</td><td>f=0.0041888，6.283 GFLOP，93.78 µs，比全对 tiled 快 238.7×；但 AI 从 239 掉到 136（§9.1 的分母效应）</td></tr>
+<tr><td>T=64, RTX 4090</td><td>AI=59.95 &lt; 脊点 81.94 → <b>仍 memory bound</b>，24.821 ms。同一份代码换张卡就翻车，须把 T 提到 128</td></tr>
+</table>
+
+<h3>12.2 JS 与 python 模型的对拍</h3>
+
+<p>demo 的 JS 与 §4.3 / §9.1 的 python 模型是<b>同一套公式的两次独立实现</b>。写入本页前用 node 对 12 组参数（含全部 7 个预置、超限 B、极小 N、极大 M、截断开/关、三代 GPU）逐字段比对 FLOPs、原子字节、总字节、AI、脊点、\(t_{\min}\)、bound 判定、smem、驻留 block 数、occupancy、降低倍数，全部一致（相对误差 &lt; 1e-12）。容易写歪的三处：<code>Math.ceil</code> 的取整位置、截断 f 的钳制、「naive 基准始终用 T=1 且不带截断」。</p>
+
+<h2 id="eng">13. 工程侧栏</h2>
+
+<div class="eng">
+
+<h3>13.1 AMBER / GROMACS / NAMD 的 GPU 非键力 kernel</h3>
+
+<p>三大 MD 软件的 GPU 非键力（范德华 + 短程静电）kernel，结构上就是<b>本章的 tiled all-pairs 加一层 cell list</b>：粒子按空间分桶，每个 block 负责一批目标粒子，循环载入邻近 cell 的源粒子 tile 到 smem，做截断内的对计算。长程静电交给 PME，其中 3D FFT 用 <b>cuFFT</b>。</p>
+
+<div class="infer">具体实现（cell 尺寸、Verlet list 更新频率、tile 形状、是否用 warp shuffle 替代 smem、力与能量的归约策略）<b>依软件与版本而异</b>。上面是结构层面的概括，不是对任何代码库的逐行描述。要落到实现请读源码：AMBER <code>pmemd.cuda</code>、GROMACS <code>nbnxm</code> CUDA kernel、NAMD <code>ComputeNonbondedCUDAKernel</code>。方法学出处见 Stone et al. 与 Darden / Essmann（§参考文献）。</div>
+
+<p>与本章的差别有三点：① MD 算<b>力</b>（\(-\nabla V\)，每对多一个 \(1/r^3\) 因子与三个分量），FLOP/对更高，AI 天然更好；② 力满足<b>牛顿第三定律</b>（\(F_{ij}=-F_{ji}\)），可只算一半对，但引入写冲突，需原子操作或私有副本（<a href="pmpp-c09-histogram.html">9 章</a>的同一套权衡）；③ MD 每步重算，启动与 list 重建开销摊到 \(10^9\) 步上，与本章「算一次图」的成本结构不同。</p>
+
+<h3>13.2 FlashAttention：同一个骨架，更难的版本</h3>
+
+<p>§11 已摊开同构关系。工程上记住：<b>KV block 就是原子 tile，Q block 就是网格点 block</b>。更难之处在于在线 softmax 引入跨 tile 状态（running max / running sum），以及 Tensor Core 把脊点抬到 295（H100 BF16）迫使 tile 更大、分块更深。仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>讲这条演进线，<a href="pmpp-c18-deep-learning.html">18 章</a>讲负载结构、<a href="pmpp-c23-advanced-matmul.html">23 章</a>讲三级 tile 与 wgmma。</p>
+
+<h3>13.3 N-body 引力：Barnes-Hut 树 vs 直接求和</h3>
+
+<p>引力 N-body 是同一类问题的另一支：\(F_j = \sum_i G m_i m_j (r_i-r_j)/\lVert r_i-r_j\rVert^3\)，也是 all-pairs，也有 \(1/r\) 奇点（同样需软化）。</p>
+
+<table>
+<tr><th>方法</th><th>复杂度</th><th>访存形态</th><th>GPU 友好度</th></tr>
+<tr><td>直接求和（本章骨架）</td><td>\(O(N^2)\)</td><td>规整、可预测、完美 tiling</td><td><b>高</b>：N 到几万时仍最快</td></tr>
+<tr><td>Barnes-Hut 八叉树</td><td>\(O(N\log N)\)</td><td>树遍历 = 指针追逐，每粒子路径不同</td><td><b>低</b>：warp 分歧 + 不可合并 + 负载倾斜</td></tr>
+<tr><td>Fast Multipole Method</td><td>\(O(N)\)</td><td>分层展开，规整度介于两者之间</td><td>中：实现复杂，常数大</td></tr>
+</table>
+
+<p>这是<b>算法复杂度与硬件友好度相互对抗</b>的经典案例：树方法把 \(O(N^2)\) 降到 \(O(N\log N)\)，却引入<a href="pmpp-c17-graph-traversal.html">17 章</a>的全部困难。所以 GPU N-body 的传统 wisdom 是<b>N 小于几万时直接求和往往更快</b>。</p>
+
+<div class="infer">「N 小于几万」是<b>量级经验</b>，不是可引用的精确阈值。真实交叉点随 GPU 代际、树遍历实现质量、软化与精度要求变化很大，必须实测。本章不给具体加速比，因为本机无 GPU，也未引用具体 benchmark 出处。</div>
+
+<h3>13.4 向量检索：query × corpus 的全对相似度</h3>
+
+<p>推荐系统与 RAG 的向量检索是 all-pairs 的又一化身：\(S_{jc}=q_j\cdot d_c\)，query 数 × 语料数。工业上不算全对，而用 <b>IVF</b>（先聚类再只扫候选簇）或 <b>HNSW</b>（分层可导航小世界图）截断候选集。</p>
+
+<div class="keypoint"><b>IVF 的「只扫 nprobe 个簇」与本章的「只算 \(r_{\text{cut}}\) 内的原子」是同一个思想</b>：用空间/语义局部性把 \(O(N\cdot M)\) 砍成 \(O(N\cdot M\cdot f)\)，代价是近似（漏掉真近邻 ↔ 漏掉截断外静电贡献）。HNSW 对应 Barnes-Hut——都把规则全对换成不规则图/树遍历，于是都掉进 17 章的坑。反过来，<b>brute-force 全对检索在 GPU 上就是一个 GEMM</b>，可直接吃 Tensor Core（23 章），corpus 装得进显存、query 批量够大时常比 ANN 索引更快且精确——与 §13.3 同一条经验。</div>
+
+<h3>13.5 本章用到的前面章节</h3>
+
+<p><a href="pmpp-c04-arch-scheduling.html">4 章</a>占用率四限制（§6.3 直接用）；<a href="pmpp-c05-memory-locality.html">5 章</a> tiling 与 bank conflict——本章 <code>sh[k]</code> 是 warp 内广播（所有线程读同一地址），<b>不产生 bank conflict</b>，改成每线程读不同原子就会；<a href="pmpp-c08-stencil.html">8 章</a>邻域复用与 halo 开销比——本章是「全量复用」，没有 halo，复用因子可推到 T=1024 而不付额外代价；<a href="pmpp-c18-deep-learning.html">18 章</a> / <a href="pmpp-c23-advanced-matmul.html">23 章</a> attention 与 GEMM 的同构骨架；<a href="pmpp-c09-histogram.html">9 章</a> / <a href="pmpp-c10-reduction.html">10 章</a>原子操作与归约（算力 \(\sum_j\) 反作用到原子、或做 split-N 并行时要用）；<a href="../misc/collective-communication.html">集合通信指南</a> / <a href="pmpp-c19-multi-gpu.html">19 章</a>——\(N\) 大到单卡装不下时原子数组分片多卡、各算部分和再 all-reduce，加法的可交换性让这件事变得平凡。</p>
+
+</div>
+
+<h2 id="check">14. 自查清单</h2>
+
+<ul class="checklist">
+  <li>写出静电势公式，说明本章省略了什么、为什么不影响性能结论。<span class="ans">→ \(V(R_j)=\sum_i q_i/\lVert R_j-r_i\rVert\)，省略 \(1/(4\pi\varepsilon_0)\)。全局常数因子，不改变 FLOPs、访存量、AI 或瓶颈判定，只改数值单位（§1）。</span></li>
+  <li>为什么它是 GPU 的理想负载？三条性质各配一个反面章节。<span class="ans">→ ① 输出独立（反例 11 章 scan）；② 每对工作量恒定、零分歧零倾斜（反例 15 章 CSR、17 章 BFS）；③ 输入小复用率高（反例 17 章邻接表）（§2）。</span></li>
+  <li>\(N=10^5, M=10^6\) 时朴素 kernel 的逻辑访存量、FLOPs、AI？H100 上两项各多久？<span class="ans">→ 1.6 TB（总 1600.02 GB）、1.5 TFLOP、AI=0.9375；访存项 477.618 ms，计算项 22.388 ms，比值 21.33（§3.2）。</span></li>
+  <li>tiling 后的访存量公式？复用因子是 T 还是 B？<span class="ans">→ \(B=16N\lceil M/T\rceil+20M\)。是 <b>T</b>；B 完全不在公式里，只影响 smem 占用与 sync 次数（§4.2）。</span></li>
+  <li>T=256 的 AI？跨过 H100 脊点了吗？临界 \(T^*\)？<span class="ans">→ 239.19 vs 脊点 20.0，高出 11.96 倍 → compute bound。\(T^*=21.34\)，T=32（一条 warp）即跨过；4090 的 \(T^*=87.50\)，需 T=128（§4.4）。</span></li>
+  <li>「477.6 ms」能当真实耗时预测吗？<span class="ans">→ 不能。warp 广播把 L1 请求降到 1.6 TB/32 = 50 GB；原子数组 1.6 MB 全装进 H100 的 50 MB L2，HBM 约 21.6 MB。477.6 ms 是「逻辑读取全落 HBM」的条件上界，真实瓶颈在 L2 带宽与 load 指令吞吐（§3.3）。</span></li>
+  <li>为什么必须加软化因子？\(\varepsilon=0.5\) 时重合点峰值？<span class="ans">→ \(1/r\) 在 \(r\to0\) 发散，格点命中原子得 inf/NaN 并污染整个输出。软化后重合处 \(=q/\varepsilon=2.0\)（§8.1）。</span></li>
+  <li>B 从 256 加到 4096 会减少全局访存吗？坏事是什么？<span class="ans">→ 一字节都不减。\(S_b\) 从 4 KB 涨到 64 KB，H100 smem 限驻留 block 从 57 掉到 3，T=256 时 occupancy 100% → 37.5%（§6.2/6.3）。</span></li>
+  <li>\(r_{\text{cut}}=10\) Å、\(L=100\) Å 保留多少比例？为什么截断后 AI 反而下降？<span class="ans">→ \(f=\frac{4}{3}\pi(10)^3/100^3=0.0041888\)（0.419%）。分母里网格点自身的 20 B 不随 f 缩小，f 小时它主导分母（§9.1）。</span></li>
+  <li>「原子 tile」「网格点 block」在 FlashAttention 里对应什么？最大结构差别？<span class="ans">→ 原子 tile ↔ KV block，网格点 block ↔ Q block。差别：在线 softmax 引入跨 tile 的 running max/sum 状态依赖；静电势是纯加法，tile 间完全可交换（§11）。</span></li>
+</ul>
+
+<h2 id="ex">15. 习题与参考答案</h2>
+
+<ol>
+  <li><b>复用因子与脊点门槛。</b>取 \(N=2\times10^5\) 原子、\(M=4\times10^6\) 网格点，每对 15 FLOP，每原子 16 B。<br>(a) 求朴素（T=1）的逻辑总字节与 AI。<br>(b) 求 H100 FP32 下使 AI 恰好等于脊点的 \(T^*\)。<br>(c) T=128 时求 block 数、原子字节、总字节、AI、理论最短时间与瓶颈类型。<br>(d) 换成 RTX 4090，T=128 够不够？若不够，最小的 32 的倍数 T 是多少？</li>
+  <li><b>smem 与占用率。</b>A100 SXM4（表 0-1：\(S_{sm}=164\) KB，\(T_{sm}=2048\)，\(R_{sm}=65536\)，\(B_{sm}=32\)），blockDim = T = 256，编译器给出 \(R_t=40\) 寄存器/线程。<br>(a) B=2048 时求 \(S_b\)、smem 限 / 线程限 / 寄存器限各自的驻留 block 数、实际驻留数与 occupancy。<br>(b) 把 B 降到 512，occupancy 变成多少？<br>(c) 这个改动减少了多少全局访存？</li>
+  <li><b>软化与数值范围。</b>一个 \(q=+1\) 的原子在原点，某网格点恰好与它重合（\(d^2=0\)）。<br>(a) \(\varepsilon=0\) 时 \(V\) 是多少？<br>(b) \(\varepsilon=0.1, 0.01, 0.001\) 时各是多少？<br>(c) 若某网格点上有 \(10^5\) 个这样的重合贡献（极端构造），\(\varepsilon=0.001\) 时 \(V\) 是多少？FP32 装得下吗？这说明了什么？</li>
+  <li><b>截断收益与 AI 反直觉。</b>\(N=10^5, M=10^6, L=100\) Å，T=256、B=256、H100，启用 cell list 截断。<br>(a) \(r_{\text{cut}}=12\) Å 时求保留比例 f、保留对数、FLOPs、总字节、AI、\(t_{\min}\)，以及相对全对 tiled（22.388 ms）的加速比。<br>(b) \(r_{\text{cut}}\) 加倍到 24 Å，f 与 \(t_{\min}\) 各变成多少？加速比还剩多少？<br>(c) 解释为什么 (b) 的 AI 比 (a) 高，但加速比却低得多。</li>
+  <li><b>口径诚实性练习。</b>§3.2 说朴素 kernel「访存是计算的 21.3 倍、严重 memory bound」，§3.3 又说「477.6 ms 不是真实耗时预测」。<br>(a) 这两句话矛盾吗？为什么不矛盾？<br>(b) 算出 warp 广播后的 L1 请求量与 L2 全命中时的 HBM 流量。<br>(c) N 至少多大，原子数组才超出 H100 的 L2？<br>(d) 给出一笔<b>完全不依赖缓存口径</b>的 tiling 收益账。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li><b>(a)</b> 原子 \(16\times2\text{e}5\times4\text{e}6=1.28\text{e}13\) B；网格点 \(16M=6.4\text{e}7\)，结果 \(4M=1.6\text{e}7\)。总字节 \(\mathbf{12.80008\ TB}\)。\(F=15\times8\text{e}11=1.2\text{e}13\) FLOP，AI \(=\mathbf{0.93749}\)。<br>
+  <b>(b)</b> 脊点 \(67\text{e}12/3350\text{e}9=20.0\)。忽略取整：\(T^*=1.28\text{e}13/(6\text{e}11-8\text{e}7)=\mathbf{21.336}\)。（与 §4.4 的 21.339 几乎相同——\(T^*\) 只依赖脊点与 \(20M\) 的相对大小，对 N、M 绝对值几乎不敏感。）<br>
+  <b>(c)</b> block 数 \(\lceil4\text{e}6/128\rceil=\mathbf{31250}\)；原子 \(\mathbf{100\ GB}\)；总 \(\mathbf{100.08\ GB}\)；AI \(=\mathbf{119.904}\)。计算项 179.104 ms，访存项 29.875 ms → \(t_{\min}=\mathbf{179.104\ ms}\)，<b>compute bound</b>。<br>
+  <b>(d)</b> 4090 脊点 \(82.6\text{e}12/1008\text{e}9=81.944\)。AI 与 GPU 无关，119.904 &gt; 81.94，<b>够</b>。与 §4.4 不冲突：那里 \(N=10^5,M=10^6\) 时 T=64 的 AI 只有 59.95 才不够。4090 临界 \(T^*=1.28\text{e}13/(1.2\text{e}13/81.944-8\text{e}7)=\mathbf{87.455}\)，最小 32 的倍数是 <b>96</b>。</li>
+
+  <li><b>(a)</b> \(S_b=16\times2048=32\) KB。A100 \(S_{sm}=164\times1024=167936\) B → smem 限 \(\lfloor167936/32768\rfloor=\mathbf{5}\)；线程限 \(\lfloor2048/256\rfloor=\mathbf{8}\)；寄存器限 \(\lfloor65536/(40\times256)\rfloor=\mathbf{6}\)；硬件 block 限 32。\(\min(5,8,6,32)=\mathbf{5}\)，occupancy \(5\times256/2048=\mathbf{62.5\%}\)。<br>
+  <b>(b)</b> B=512 → \(S_b=8\) KB，smem 限 20，\(\min(20,8,6,32)=\mathbf{6}\)（<b>寄存器限成为瓶颈</b>），occupancy \(\mathbf{75.0\%}\)。<br>
+  <b>(c)</b> <b>零。</b>\(16N\lceil M/T\rceil+20M\) 里没有 B。只提高 occupancy 并减少 tile 迭代与 sync，<b>不减任何字节</b>。B 是 occupancy 旋钮，T 是访存旋钮。</li>
+
+  <li><b>(a)</b> \(\varepsilon=0\)：\(V=1/\sqrt0=+\infty\)（FP32 得 <code>inf</code>；若 \(q=0\) 则 <code>NaN</code>）。<br>
+  <b>(b)</b> \(V=q/\varepsilon\)：\(0.1\to\mathbf{10}\)，\(0.01\to\mathbf{100}\)，\(0.001\to\mathbf{1000}\)。<br>
+  <b>(c)</b> \(10^5\times1000=\mathbf{10^8}\)。FP32 上限约 \(3.4\times10^{38}\)，<b>装得下</b>。但两点更重要：① 软化把发散变成<b>可控有限峰值</b> \(Nq/\varepsilon\)，可事先估算从而选 \(\varepsilon\)；② 真正的问题不是溢出而是<b>精度</b>——\(10^8\) 量级的值加上量级 1 的远场贡献时，FP32 只有约 7 位有效数字，远场被<b>完全吃掉</b>（吸收性舍入）。所以近距格点电势在 FP32 下本质不可信，可视化通常要对数缩放或钳制。</li>
+
+  <li><b>(a)</b> \(f=\frac{4}{3}\pi(12)^3/100^3=\mathbf{0.00723823}\)，保留对数 \(\mathbf{7.23823\text{e}8}\)，FLOPs \(\mathbf{10.857\ GFLOP}\)。block 数 3907，原子 \(16\times10^5\times3907\times f=\mathbf{45.248\ MB}\)，加 20 MB → 总 \(\mathbf{65.248\ MB}\)，AI \(=\mathbf{166.40}\)。计算项 162.05 µs，访存项 19.48 µs → \(t_{\min}=\mathbf{162.05\ \mu s}\)，compute bound，加速比 \(22388/162.05=\mathbf{138.2\times}\)。<br>
+  <b>(b)</b> \(r_{\text{cut}}\) 加倍 → f 乘 \(2^3=8\)：\(f=\mathbf{0.05790584}\)，FLOPs 86.859 GFLOP，原子 361.98 MB，总 381.98 MB，AI \(\mathbf{227.39}\)。计算项 1296.4 µs，访存项 114.0 µs → \(t_{\min}=\mathbf{1296.4\ \mu s}\)，加速比 \(\mathbf{17.27\times}\)。<br>
+  <b>(c)</b> 两个效应方向相反。<b>AI 升高</b>：f 变大让原子读取项重新主导分母，网格点那 20 MB 的拖后腿作用被稀释，AI 从 166 回升向 239。<b>加速比降低</b>：它衡量工作量减少倍数，f 乘 8 → 时间近似乘 8（162→1296 µs）。<b>AI 高不代表快，AI 只是「瓶颈类型」指标，不是「性能」指标。</b>AI=239 但 \(10^{11}\) 对的 kernel，比 AI=166 但 \(7\times10^8\) 对的慢 138 倍。这是 roofline 最常见的误读。</li>
+
+  <li><b>(a)</b> <b>不矛盾</b>，口径不同。§3.2 的 21.3 倍是<b>逻辑访存口径下 roofline 两项之比</b>，回答「该优化分子还是分母」；§3.3 指出该口径不等于 HBM 流量，故 477.6 ms 不能当耗时预测。前者是<b>方向性结论</b>（对折扣免疫，分子分母同除 32），后者是<b>绝对值警告</b>。<br>
+  <b>(b)</b> L1 请求量 \(1.6\text{e}12/32=\mathbf{50\ GB}\)（tiled 对应 \(6.2512\text{e}9/32=195.35\) MB，比值仍 256）。L2 全命中时 HBM \(\approx16N+20M=\mathbf{21.6\ MB}\)。<br>
+  <b>(c)</b> \(16N&gt;50\text{e}6\Rightarrow N&gt;\mathbf{3.125\times10^6}\)（A100 \(2.5\times10^6\)，4090 \(4.5\times10^6\)）。<br>
+  <b>(d)</b> <b>全局 load 指令条数</b>：朴素 \(NM/32=3.125\times10^9\) 条 warp-load；tiled T=256 为 \(N\lceil M/T\rceil/32=1.2209\times10^7\) 条，降到 <b>1/256</b>，其余变 smem load。只数指令、不涉缓存命中率假设，<b>无论 L2 装不装得下都成立</b>（§3.4）。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 20 章 Electrostatic potential map</b>（仅目录级对应，原书正文未获取；本章为原创中文教学，小节划分为本系列自拟）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Shared Memory、Compute Capabilities（每 SM / 每 block smem 上限、静态 48 KB 限制）、Fast Math 与 <code>rsqrtf</code> / <code>__frsqrt_rn</code> 精度表、<code>cudaFuncSetAttribute</code>。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — 访存优化、占用率与 ILP/TLP 权衡、<code>-Xptxas -v</code>。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a>。</li>
+  <li>Stone, J. E., Phillips, J. C., Freddolino, P. L., Hardy, D. J., Trabuco, L. G., Schulten, K. <i>Accelerating molecular modeling applications with graphics processors</i>. J. Comput. Chem. 2007 — GPU 分子模拟的早期系统性工作，静电势/非键力 kernel 的 tiling 结构。<a href="https://doi.org/10.1002/jcc.20829">doi:10.1002/jcc.20829</a>。</li>
+  <li>Darden, T., York, D., Pedersen, L. <i>Particle mesh Ewald: An N·log(N) method for Ewald sums in large systems</i>. J. Chem. Phys. 1993 — PME 原始论文。<a href="https://doi.org/10.1063/1.464397">doi:10.1063/1.464397</a>。续作：Essmann, U., Perera, L., Berkowitz, M. L., Darden, T., Lee, H., Pedersen, L. G. <i>A smooth particle mesh Ewald method</i>. J. Chem. Phys. 1995 — SPME，把电荷插值改成光滑 B 样条，是今天 AMBER/GROMACS/NAMD 默认 PME 的基础。<a href="https://doi.org/10.1063/1.470117">doi:10.1063/1.470117</a>。</li>
+  <li>Dao, T., Fu, D. Y., Ermon, S., Rudra, A., Ré, C. <i>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</i>. NeurIPS 2022 — §11 同构关系的另一方。<a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a>。</li>
+  <li>Barnes, J., Hut, P. <i>A hierarchical O(N log N) force-calculation algorithm</i>. Nature 1986 — §13.3 树方法出处。<a href="https://doi.org/10.1038/324446a0">doi:10.1038/324446a0</a>。</li>
+  <li>硬件数字：A100 / H100 / RTX 4090 官方 datasheet 与架构白皮书，本章一律转引<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>，不另行声明。</li>
+  <li>本仓库：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>、<a href="../misc/collective-communication.html">集合通信零基础指南</a>、<a href="../hub/gpu.html">GPU 主题 hub</a>。本系列：<a href="pmpp-t0-overview.html">第 0 篇</a>（记号 / 硬件表 / roofline 契约）、<a href="pmpp-c04-arch-scheduling.html">4</a>（占用率）、<a href="pmpp-c05-memory-locality.html">5</a>（tiling）、<a href="pmpp-c06-performance.html">6</a>（合并访存）、<a href="pmpp-c08-stencil.html">8</a>（邻域复用）、<a href="pmpp-c18-deep-learning.html">18</a>、<a href="pmpp-c23-advanced-matmul.html">23</a>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c21-thinking.html">第 21 章 Computational thinking</a>——本章走完了一个具体负载的完整优化弧，下一章退一步问方法论：面对一个陌生问题，怎么决定用任务并行、数据并行还是流水线？怎么在动手写 kernel 之前就估出 Amdahl 上限与 roofline 位置？本章的「先算账再改代码」正是那套思维的一次完整演练。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 20 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var HW = {
+    a100: { peak: 19.5e12, bw: 2039e9, sm: 108, ssm: 164 * 1024, sblk: 163 * 1024, tsm: 2048, bsm: 32, l2: 40e6, name: 'A100' },
+    h100: { peak: 67e12, bw: 3350e9, sm: 132, ssm: 228 * 1024, sblk: 227 * 1024, tsm: 2048, bsm: 32, l2: 50e6, name: 'H100' },
+    '4090': { peak: 82.6e12, bw: 1008e9, sm: 128, ssm: 100 * 1024, sblk: 99 * 1024, tsm: 1536, bsm: 24, l2: 72e6, name: 'RTX 4090' }
+  };
+  var FPP = 15, BOX = 100;
+  var PX0 = 90, PX1 = 850, PY0 = 560, PY1 = 340;
+  var MX = 70, MY = 68, MW = 380, MH = 176;
+  var LX = Math.log(1024) / Math.LN10;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function lg(x) { return Math.log(x) / Math.LN10; }
+
+  function fb(x) {
+    if (x >= 1e12) return (x / 1e12).toFixed(3) + ' TB';
+    if (x >= 1e9) return (x / 1e9).toFixed(3) + ' GB';
+    if (x >= 1e6) return (x / 1e6).toFixed(3) + ' MB';
+    if (x >= 1e3) return (x / 1e3).toFixed(2) + ' kB';
+    return x.toFixed(0) + ' B';
+  }
+  function ft(s) {
+    if (s >= 1) return s.toFixed(3) + ' s';
+    if (s >= 1e-3) return (s * 1e3).toFixed(3) + ' ms';
+    if (s >= 1e-6) return (s * 1e6).toFixed(3) + ' µs';
+    return (s * 1e9).toFixed(2) + ' ns';
+  }
+  function fn(x) {
+    if (x >= 1e12) return (x / 1e12).toFixed(3) + ' T';
+    if (x >= 1e9) return (x / 1e9).toFixed(3) + ' G';
+    if (x >= 1e6) return (x / 1e6).toFixed(3) + ' M';
+    if (x >= 1e3) return (x / 1e3).toFixed(2) + ' k';
+    return String(Math.round(x));
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function model(N, M, T, B, gpu, cut, rc) {
+    var h = HW[gpu];
+    var nb = Math.max(1, Math.ceil(M / T));
+    var f = cut ? Math.min(1, (4 / 3) * Math.PI * rc * rc * rc / (BOX * BOX * BOX)) : 1;
+    var F = FPP * N * M * f;
+    var A = 16 * N * nb * f;
+    var G = 16 * M, O = 4 * M;
+    var Bt = A + G + O;
+    var ai = F / Bt;
+    var ridge = h.peak / h.bw;
+    var tc = F / h.peak, tm = Bt / h.bw;
+    var naiveB = 16 * N * M + 20 * M;
+    var smem = 16 * B;
+    var bsmem = Math.floor(h.ssm / smem);
+    var bthr = Math.floor(h.tsm / T);
+    var bs = Math.min(bsmem, bthr, h.bsm);
+    return {
+      nb: nb, f: f, F: F, A: A, G: G, O: O, B: Bt, ai: ai, ridge: ridge, tc: tc, tm: tm,
+      t: Math.max(tc, tm), bound: (tc >= tm) ? 'compute' : 'memory',
+      naiveB: naiveB, red: naiveB / Bt, smem: smem, over: smem > h.sblk,
+      bsmem: bsmem, bthr: bthr, bs: bs, occ: bs * T / h.tsm,
+      tiles: Math.max(1, Math.ceil(N / B)), waves: nb / h.sm, h: h,
+      atomMB: 16 * N / 1e6, l2fits: (16 * N) <= h.l2
+    };
+  }
+
+  function params() {
+    var en = parseInt(g('c20s-n').value, 10);
+    var em = parseInt(g('c20s-m').value, 10);
+    var N = Math.round(Math.pow(10, en / 10));
+    var M = Math.round(Math.pow(10, em / 10));
+    var T = parseInt(g('c20s-t').value, 10);
+    var B = Math.pow(2, parseInt(g('c20s-b').value, 10));
+    var gpu = g('c20s-gpu').value;
+    var cut = (g('c20s-cut').value === 'on');
+    var rc = parseInt(g('c20s-rc').value, 10);
+    return { N: N, M: M, T: T, B: B, gpu: gpu, cut: cut, rc: rc, en: en, em: em };
+  }
+
+  function aiAt(T, N, M, f) {
+    var nb = Math.max(1, Math.ceil(M / T));
+    return (FPP * N * M * f) / (16 * N * nb * f + 20 * M);
+  }
+  function px(T) { return PX0 + (lg(Math.max(T, 1)) / LX) * (PX1 - PX0); }
+  function py(a, lo, hi) { return PY0 - ((lg(a) - lo) / (hi - lo)) * (PY0 - PY1); }
+
+  function render() {
+    var p = params();
+    var d = model(p.N, p.M, p.T, p.B, p.gpu, p.cut, p.rc);
+    var h = d.h;
+
+    txt('c20v-n', p.en % 10 === 0 ? '1e' + (p.en / 10) : '1e' + (p.en / 10).toFixed(1));
+    txt('c20v-m', p.em % 10 === 0 ? '1e' + (p.em / 10) : '1e' + (p.em / 10).toFixed(1));
+    txt('c20v-t', String(p.T));
+    txt('c20v-b', String(p.B));
+    txt('c20v-rc', p.cut ? String(p.rc) : p.rc + ' (未用)');
+
+    /* ---- 上左：对矩阵分块 ---- */
+    var nV = Math.min(8, d.nb), nH = Math.min(5, d.tiles);
+    var cw = MW / nV, ch = MH / nH, i, s = '';
+    for (i = 1; i < nV; i++) {
+      s += '<line x1="' + (MX + i * cw).toFixed(1) + '" y1="' + MY + '" x2="' + (MX + i * cw).toFixed(1) + '" y2="' + (MY + MH) + '"/>';
+    }
+    for (i = 1; i < nH; i++) {
+      s += '<line x1="' + MX + '" y1="' + (MY + i * ch).toFixed(1) + '" x2="' + (MX + MW) + '" y2="' + (MY + i * ch).toFixed(1) + '"/>';
+    }
+    g('c20dm-grid').innerHTML = s;
+    var hc = Math.min(1, nV - 1), hr = Math.min(1, nH - 1);
+    set('c20dm-tile', 'x', (MX + hc * cw).toFixed(1));
+    set('c20dm-tile', 'y', (MY + hr * ch).toFixed(1));
+    set('c20dm-tile', 'width', cw.toFixed(1));
+    set('c20dm-tile', 'height', ch.toFixed(1));
+    txt('c20dm-matnote', 'block 数 = ' + d.nb + '（示意画 ' + nV + ' 列）· tile 数 = ' + d.tiles + '（示意画 ' + nH + ' 行）');
+    txt('c20dm-tilelegend', '高亮格 = 一次载入 smem 的 B=' + p.B + ' 原子 × T=' + p.T + ' 网格点');
+
+    /* ---- 上右：smem 条与复用 ---- */
+    var frac = Math.min(1, d.smem / h.sblk);
+    set('c20dm-smembar', 'width', Math.max(1, 340 * frac).toFixed(1));
+    set('c20dm-smembar', 'fill', d.over ? '#b3261e' : (frac > 0.5 ? '#e8862a' : '#2f9e63'));
+    txt('c20dm-smemtxt', 'S_b = 16·B = ' + (d.smem / 1024).toFixed(2) + ' KB，每 block 上限 ' + (h.sblk / 1024).toFixed(0) + ' KB（' + h.name + '）');
+    txt('c20dm-occtxt', d.over
+      ? '超限！smem 限 0 block/SM → kernel 无法启动'
+      : 'smem 限 ' + d.bsmem + ' block/SM，线程限 ' + d.bthr + ' → 实际 ' + d.bs + '，occupancy ' + (d.occ * 100).toFixed(1) + '%');
+    txt('c20dm-reusetxt', '载入 1 遍 → T = ' + p.T + ' 个线程复用');
+    txt('c20dm-readtxt', '原子读取 ' + d.nb + ' 遍（朴素 M = ' + p.M + ' 遍）');
+    txt('c20dm-redtxt', '相对朴素访存降低 ' + d.red.toFixed(1) + '×');
+
+    /* ---- 下半：AI 曲线 ---- */
+    var aiN = aiAt(1, p.N, p.M, 1);
+    var lo = Math.min(-1, Math.floor(lg(Math.min(d.ai, aiN))));
+    var hi = Math.max(3, Math.ceil(lg(Math.max(d.ai, d.ridge))));
+    var ts = '', a, yy, xx, k;
+    for (k = lo; k <= hi; k++) {
+      a = Math.pow(10, k); yy = py(a, lo, hi);
+      ts += '<line x1="90" y1="' + yy.toFixed(1) + '" x2="858" y2="' + yy.toFixed(1) + '" stroke="#eef1f6" stroke-width="1"/>';
+      ts += '<text x="84" y="' + (yy + 4).toFixed(1) + '" text-anchor="end">' + (k < 0 ? a.toFixed(-k) : String(a)) + '</text>';
+    }
+    var xt = [1, 4, 16, 64, 256, 1024];
+    for (k = 0; k < xt.length; k++) {
+      xx = px(xt[k]);
+      ts += '<text x="' + xx.toFixed(1) + '" y="576" text-anchor="middle">' + xt[k] + '</text>';
+    }
+    g('c20dm-ticks').innerHTML = ts;
+
+    var pts = '', NT = 40, T;
+    for (k = 0; k <= NT; k++) {
+      T = Math.pow(1024, k / NT);
+      pts += px(T).toFixed(1) + ',' + py(aiAt(T, p.N, p.M, d.f), lo, hi).toFixed(1) + ' ';
+    }
+    set('c20dm-curve', 'points', pts);
+
+    var ry = py(d.ridge, lo, hi);
+    set('c20dm-ridge', 'y1', ry.toFixed(1)); set('c20dm-ridge', 'y2', ry.toFixed(1));
+    set('c20dm-ridgetxt', 'y', (ry - 6).toFixed(1));
+    txt('c20dm-ridgetxt', '脊点 ' + d.ridge.toFixed(2) + '（' + h.name + ' FP32）');
+
+    var nx = px(1), ny = py(aiN, lo, hi);
+    set('c20dm-naivedot', 'cx', nx.toFixed(1)); set('c20dm-naivedot', 'cy', ny.toFixed(1));
+    set('c20dm-naivetxt', 'x', (nx + 10).toFixed(1)); set('c20dm-naivetxt', 'y', (ny + 18).toFixed(1));
+    txt('c20dm-naivetxt', '朴素 T=1：AI=' + aiN.toFixed(3));
+
+    var cx = px(p.T), cy = py(d.ai, lo, hi);
+    set('c20dm-dot', 'cx', cx.toFixed(1)); set('c20dm-dot', 'cy', cy.toFixed(1));
+    var anchor = 'start', lx = cx + 10;
+    if (lx > 700) { anchor = 'end'; lx = cx - 10; }
+    set('c20dm-dottxt', 'x', lx.toFixed(1));
+    set('c20dm-dottxt', 'y', (cy - 12).toFixed(1));
+    set('c20dm-dottxt', 'text-anchor', anchor);
+    txt('c20dm-dottxt', 'T=' + p.T + ' · AI=' + d.ai.toFixed(1));
+
+    txt('c20dm-boundtxt', d.over
+      ? '当前配置 smem 超限，kernel 无法启动（下方数字仅为数学账）'
+      : '当前：' + d.bound + ' bound，理论最短 ' + ft(d.t) + ' 由' + (d.bound === 'compute' ? '算力' : '带宽') + '决定');
+
+    /* ---- 输出卡片 ---- */
+    var html = '';
+    html += card('总 FLOPs', fn(d.F), '15 FLOP/对 × ' + fn(p.N * p.M * d.f) + ' 对');
+    html += card('原子读取字节', fb(d.A), '16·N·ceil(M/T)' + (p.cut ? '·f' : '') + '，复用因子 T=' + p.T);
+    html += card('网格点 + 结果字节', fb(d.G + d.O), '16M 读坐标 + 4M 写电势，不随 T 缩小');
+    html += card('总字节', fb(d.B), '逻辑口径（§3.3 的两个折扣未计入）');
+    html += card('算术强度 AI', d.ai.toFixed(2), 'FLOP/B = 总 FLOPs / 总字节', d.ai >= d.ridge ? 'okv' : 'warnv');
+    html += card('脊点 ridge', d.ridge.toFixed(2), h.name + ' FP32：' + (h.peak / 1e12) + ' TFLOPS / ' + (h.bw / 1e9) + ' GB/s');
+    html += card('瓶颈判定', d.bound + ' bound', '计算项 ' + ft(d.tc) + ' vs 访存项 ' + ft(d.tm), d.bound === 'compute' ? 'okv' : 'warnv');
+    html += card('smem 占用 S_b', (d.smem / 1024).toFixed(2) + ' KB', d.over ? '超过每 block 上限 ' + (h.sblk / 1024).toFixed(0) + ' KB，启动失败' : '上限 ' + (h.sblk / 1024).toFixed(0) + ' KB，占 ' + (frac * 100).toFixed(1) + '%', d.over ? 'warnv' : 'okv');
+    html += card('理论最短时间', ft(d.t), 'max(F/峰值, B/带宽)，非实测');
+    html += card('相对朴素访存降低', d.red.toFixed(1) + '×', '朴素基准 = T=1 且无截断 = ' + fb(d.naiveB));
+    html += card('block 数 / SM 数', d.nb + ' / ' + h.sm, '每 SM 驻留 ' + d.bs + ' → ' + d.waves.toFixed(2) + ' 波', d.nb < h.sm ? 'warnv' : '');
+    html += card('原子数组 vs L2', d.atomMB.toFixed(2) + ' MB / ' + (h.l2 / 1e6).toFixed(0) + ' MB', d.l2fits ? 'L2 装得下 → HBM 账不适用，瓶颈在 L2/指令吞吐' : '超出 L2 → 逻辑账接近真实 HBM 账', d.l2fits ? 'warnv' : 'okv');
+    g('c20dm-out').innerHTML = html;
+
+    var note;
+    if (d.over) {
+      note = 'B = ' + p.B + ' 需要 ' + (d.smem / 1024).toFixed(0) + ' KB smem，超过 ' + h.name + ' 每 block 的 ' + (h.sblk / 1024).toFixed(0) + ' KB 上限，kernel 无法启动。把 B 拖回 256（4 KB）即可。注意 B 不影响访存量，这个报警与 AI 无关，纯粹是容量约束（§6.1）。';
+    } else if (d.nb < h.sm) {
+      note = '只有 ' + d.nb + ' 个 block，而 ' + h.name + ' 有 ' + h.sm + ' 个 SM——大部分 SM 空闲，GPU 喂不饱。AI 再高也没用：t_min = ' + ft(d.t) + ' 远小于一次 kernel 启动开销（微秒量级）。解法是增大 M 或减小 T，而不是继续优化访存。';
+    } else if (d.bound === 'memory') {
+      note = 'AI = ' + d.ai.toFixed(2) + ' 低于脊点 ' + d.ridge.toFixed(2) + '，带宽先耗尽。提高算力（换卡、提占用率、Tensor Core）几乎无效，必须增大 T。把 T 往右拖，看红点何时穿过橙线：临界 T* ≈ ' + (16 * p.N * p.M / (d.F / d.ridge - 20 * p.M)).toFixed(1) + '。';
+    } else {
+      note = 'AI = ' + d.ai.toFixed(2) + ' 已高于脊点 ' + d.ridge.toFixed(2) + '，瓶颈翻到算力侧，t_min = ' + ft(d.t) + ' 由 F/峰值 决定。继续增大 T 仍减字节，但不再缩短时间——这就是「过脊点后减访存无用」。下一步是 §7 coarsening 与 §8 快速数学，去逼近算力峰值。';
+    }
+    if (p.cut) { note += ' 截断开：r_cut = ' + p.rc + ' Å，f = ' + d.f.toFixed(6) + '（L = 100 Å）。AI 可能反而下降，因为格点自身的 20 B 不随 f 缩小（§9.1）。'; }
+    if (d.l2fits && !d.over) { note += ' 另：原子数组仅 ' + d.atomMB.toFixed(2) + ' MB，装得进 ' + h.name + ' 的 ' + (h.l2 / 1e6).toFixed(0) + ' MB L2，故本页字节数是逻辑口径而非 HBM 实测流量（§3.3）。'; }
+    txt('c20dm-note', note);
+  }
+
+  var PRE = {
+    naive: [50, 60, 1, 8, 'h100', 'off', 10],
+    t256: [50, 60, 256, 8, 'h100', 'off', 10],
+    t1024: [50, 60, 1024, 9, 'h100', 'off', 10],
+    bigb: [50, 60, 256, 14, 'h100', 'off', 10],
+    small: [30, 30, 256, 8, 'h100', 'off', 10],
+    cut: [50, 60, 256, 8, 'h100', 'on', 10],
+    r4090: [50, 60, 64, 8, '4090', 'off', 10]
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (!v) return;
+      g('c20s-n').value = v[0]; g('c20s-m').value = v[1];
+      g('c20s-t').value = v[2]; g('c20s-b').value = v[3];
+      g('c20s-gpu').value = v[4]; g('c20s-cut').value = v[5];
+      g('c20s-rc').value = v[6];
+      render();
+    });
+  }
+  var ids = ['c20s-n', 'c20s-m', 'c20s-t', 'c20s-b', 'c20s-rc'];
+  for (var q = 0; q < ids.length; q++) g(ids[q]).addEventListener('input', render);
+  g('c20s-gpu').addEventListener('change', render);
+  g('c20s-cut').addEventListener('change', render);
+
+  render();
+})();
+</script>
+</body>
+</html>

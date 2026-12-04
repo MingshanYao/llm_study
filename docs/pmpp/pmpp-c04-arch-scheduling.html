@@ -1,0 +1,1391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 4 章：Compute architecture and scheduling——占用率怎么算，延迟怎么被掩盖</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 4 章：Compute architecture and scheduling——占用率怎么算，延迟怎么被掩盖</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c03-grids-data.html">← 3 网格与数据</a>
+  <a class="here">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a class="here">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 4 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 4 章 Compute architecture and scheduling</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 的 \(R_{sm}, S_{sm}, T_{sm}, W_{sm}, B_{sm}\) 是本章每一个数字的唯一来源）、<a href="pmpp-c01-introduction.html#throughput">第 1 章 §3 吞吐 vs 延迟</a>、<a href="pmpp-c03-grids-data.html">第 3 章</a>的 grid/block/thread 索引。会写 C 即可。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>分组 A 的<b>定量核心</b>。第 1 章说「GPU 用海量线程掩盖延迟」，本章把它变成<b>可算的账</b>：给定 threads/block、regs/thread、smem/block，占用率是多少？给定访存延迟，需要多少就绪 warp？第 5 章的 tile 尺寸、第 6 章的性能排查、第 23 章的 GEMM 配置，全部要回到本章的四上限公式。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 认清两级单位——<b>block 是调度与资源分配单位</b>（落到某 SM 就驻留到结束，不迁移），<b>warp 是硬件执行单位</b>（32 线程一起发射）；② 理解 SIMT 与 SIMD 的差别，以及「硬件允许分歧」为什么是有代价的宽容；③ 掌握 GPU 掩盖延迟的手段——<b>零开销换 warp</b>，会算 \(N \ge L/I\)；④ <b>把占用率算对</b>：四个资源上限取 min，再换算成 warp 比例，附一个可拖的计算器；⑤ 记住两个陷阱：<b>分配有粒度</b>、<b>占用率高 ≠ 快</b>（ILP 是另一条腿）；⑥ 会算 <b>wave quantization / tail effect</b>——grid 不是「一波容量」整数倍时，最后一波把利用率砍半。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#sm">SM 里有什么：block 是调度单位，warp 是执行单位</a></li>
+  <li><a href="#simt">SIMT 不是 SIMD</a></li>
+  <li><a href="#sched">零开销 warp 切换：延迟隐藏的账 \(N \ge L/I\)</a></li>
+  <li><a href="#occ">占用率：四个资源上限取 min</a></li>
+  <li><a href="#traps">两个陷阱：分配粒度、「高占用率 ≠ 快」</a></li>
+  <li><a href="#div">控制分歧与 <code>__syncthreads()</code></a></li>
+  <li><a href="#wave">wave quantization 与 tail effect</a></li>
+  <li><a href="#demo">交互 demo：占用率四上限 + 波次装箱</a></li>
+  <li><a href="#eng">工程侧栏：架构差异、发射率模型、读真实占用率</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="sm">1. SM 里有什么：block 是调度单位，warp 是执行单位</h2>
+
+<p>第 3 章的 <code>blockIdx.x * blockDim.x + threadIdx.x</code> 是<b>编程视角</b>：一个平坦的线程数组。本章换成<b>硬件视角</b>：这些线程落在哪里、谁在什么时候发射它们、资源怎么分。两个视角的落差，就是「索引写对了但 kernel 很慢」的来源。</p>
+
+<div class="keypoint"><b>一句话：</b>GPU 把线程分成三级，但<b>只有两级是硬件真实存在的</b>——<b>block</b>（资源分配与调度单位）和 <b>warp</b>（32 线程，指令发射单位）。<b>thread 只是编程与寻址单位</b>，硬件从不单独调度一个线程。</div>
+
+<h3>1.1 SM 的零件清单，以及每个零件为什么存在</h3>
+
+<p>SM 是 GPU 里唯一「能独立干活」的单元。A100 有 108 个 SM（<a href="pmpp-t0-overview.html#hw">表 0-1</a>），它们之间<b>不共享寄存器、不共享共享内存</b>，只共享 L2 和显存。下表按「零件 → 数量 → 为什么存在」组织。</p>
+
+<table>
+<tr><th>零件</th><th>A100 每 SM</th><th>为什么存在</th></tr>
+<tr><td>FP32 CUDA core（lane）</td><td>64</td><td>算术吞吐的来源。数量多、单个弱、没有分支预测——负载是数据并行，不需要猜下一步</td></tr>
+<tr><td>Tensor Core</td><td>4（第 3 代）</td><td>把「小矩阵乘加」固化成一条指令，用面积换矩阵吞吐。第 18、23 章的主角</td></tr>
+<tr><td>寄存器堆</td><td>65536 × 32-bit = 256 KB</td><td><b>所有驻留线程的状态都活在这里</b>，这是零开销切换的物质基础：换 warp 不必保存/恢复上下文</td></tr>
+<tr><td>L1 + 共享内存合并池</td><td>192 KB（smem 上限 \(S_{sm}\) = 164 KB）</td><td>smem 是<b>程序员显式管理的 scratchpad</b>，L1 是硬件自动缓存，两者抢同一块 SRAM（第 5 章）</td></tr>
+<tr><td>warp 调度器</td><td>4</td><td>每周期从本分区的就绪 warp 里挑一条发射。4 个调度器 = 每周期最多 4 条 warp 指令（§9.2）</td></tr>
+<tr><td>LSU / SFU</td><td>每分区一组</td><td>LSU 把 warp 的 32 个地址合并成尽量少的内存事务（第 6 章）；SFU 算 <code>sin/cos/exp2/rsqrt</code>，吞吐远低于 FP32 lane，所以 softmax 里的 <code>expf</code> 不免费</td></tr>
+<tr><td>warp 槽 / block 槽</td><td>\(W_{sm}\) = 64，\(B_{sm}\) = 32</td><td><b>硬上限</b>，与 kernel 用多少资源无关。小 block 先撞这条墙（§4 的 ④）</td></tr>
+</table>
+
+<div class="infer">「每分区一组 LSU/SFU」是结构性描述，条数各代不同，不据此算吞吐账。寄存器堆按 4 分区均分（每分区 16384 × 32-bit）是<b>结构示意</b>：编程模型只保证 SM 级总量 \(R_{sm}\) = 65536，分区级切分不构成契约，block 可能被拆到多个分区。图 4-1 按均分画只为好看。</div>
+
+<h3>1.2 block 落到 SM 上：一次性、整块、不迁移</h3>
+
+<p>kernel 启动后，GigaThread 引擎把 block 逐个分给还有空位的 SM。三条规则，每条都直接决定你该怎么写 kernel：</p>
+
+<ol>
+  <li><b>整块分配。</b>一个 block 的全部线程必须落在<b>同一个 SM</b>。这就是 <code>__shared__</code> 与 <code>__syncthreads()</code> 作用域是 block 的原因——它们物理上就在一块 SRAM、一个调度域里。</li>
+  <li><b>资源一次性预留。</b>按「每线程寄存器 × 线程数」和「每 block smem」<b>整块扣掉</b>。哪怕前半段只用 20 个寄存器、后半段才用 96 个，硬件也按峰值 96 预留全程。</li>
+  <li><b>驻留到结束，不迁移。</b>block 落到某 SM 后不会被搬走，也不会被抢占换出。所以<b>长尾 block 会一直占着资源</b>直到自己跑完——这是 §7 tail effect 的物理根源。</li>
+</ol>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SM 内部结构：四个处理分区各含 warp 调度器、FP32 lane 与 Tensor Core，底部为共享的 LSU/SFU、L1+smem 池与寄存器堆；左侧 grid 的 block 整块分配到 SM">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c04f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 内部结构与 block → SM 的分配（以 A100 / sm_80 为例）</text>
+
+  <text x="30" y="64" font-size="12" font-weight="bold" fill="#1a1f2e">grid 里的 block（调度单位）</text>
+  <rect x="30" y="76" width="120" height="32" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="4"/>
+  <text x="40" y="97" font-size="11" fill="#1a1f2e">block 0 · 256 线程</text>
+  <rect x="30" y="114" width="120" height="32" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1" rx="4"/>
+  <text x="40" y="135" font-size="11" fill="#1a1f2e">block 1 · 256 线程</text>
+  <line x1="152" y1="113" x2="246" y2="113" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c04f1a)"/>
+  <text x="160" y="95" font-size="11" fill="#5a6272">整块分配</text>
+  <text x="160" y="108" font-size="11" fill="#5a6272">（一次性）</text>
+  <text x="30" y="180" font-size="11" fill="#5a6272">block 内线程共享 smem，</text>
+  <text x="30" y="198" font-size="11" fill="#5a6272">可用 __syncthreads() 协作。</text>
+
+  <rect x="250" y="52" width="620" height="290" fill="#ffffff" stroke="#2456c4" stroke-width="1.6" rx="8"/>
+  <text x="262" y="74" font-size="13" font-weight="bold" fill="#163a86">SM（Streaming Multiprocessor）</text>
+  <text x="858" y="74" font-size="11" fill="#5a6272" text-anchor="end">108 个 SM · 每 SM 4 个处理分区</text>
+
+  <rect x="262" y="86" width="290" height="88" fill="#fafbfd" stroke="#c9d4ea" stroke-width="1.1" rx="6"/>
+  <text x="272" y="106" font-size="12" font-weight="bold" fill="#1a1f2e">分区 0（sub-core）· warp 槽 ≤ 16</text>
+  <text x="272" y="132" font-size="11" fill="#2a3040">warp 调度器：每周期选 1 条就绪 warp</text>
+  <text x="272" y="156" font-size="11" fill="#2a3040">16× FP32 lane · 1× Tensor Core（第 3 代）</text>
+
+  <rect x="568" y="86" width="290" height="88" fill="#fafbfd" stroke="#c9d4ea" stroke-width="1.1" rx="6"/>
+  <text x="578" y="106" font-size="12" font-weight="bold" fill="#1a1f2e">分区 1（sub-core）· warp 槽 ≤ 16</text>
+  <text x="578" y="132" font-size="11" fill="#2a3040">warp 调度器：每周期选 1 条就绪 warp</text>
+  <text x="578" y="156" font-size="11" fill="#2a3040">16× FP32 lane · 1× Tensor Core（第 3 代）</text>
+
+  <rect x="262" y="186" width="290" height="88" fill="#fafbfd" stroke="#c9d4ea" stroke-width="1.1" rx="6"/>
+  <text x="272" y="206" font-size="12" font-weight="bold" fill="#1a1f2e">分区 2（sub-core）· warp 槽 ≤ 16</text>
+  <text x="272" y="232" font-size="11" fill="#2a3040">warp 调度器：每周期选 1 条就绪 warp</text>
+  <text x="272" y="256" font-size="11" fill="#2a3040">16× FP32 lane · 1× Tensor Core（第 3 代）</text>
+
+  <rect x="568" y="186" width="290" height="88" fill="#fafbfd" stroke="#c9d4ea" stroke-width="1.1" rx="6"/>
+  <text x="578" y="206" font-size="12" font-weight="bold" fill="#1a1f2e">分区 3（sub-core）· warp 槽 ≤ 16</text>
+  <text x="578" y="232" font-size="11" fill="#2a3040">warp 调度器：每周期选 1 条就绪 warp</text>
+  <text x="578" y="256" font-size="11" fill="#2a3040">16× FP32 lane · 1× Tensor Core（第 3 代）</text>
+
+  <rect x="262" y="286" width="596" height="48" fill="#eef3fc" stroke="#c9d4ea" stroke-width="1.1" rx="6"/>
+  <text x="274" y="306" font-size="12" font-weight="bold" fill="#163a86">全 SM 共享：LSU · SFU · L1 + 共享内存合并池 192 KB（smem 上限 S_sm = 164 KB）</text>
+  <text x="274" y="326" font-size="11" fill="#2a3040">寄存器堆 65536×32-bit = 256 KB，按 4 分区均分（每分区 16384，结构示意）</text>
+
+  <text x="30" y="372" font-size="11" fill="#5a6272">block = 调度与资源分配单位（落到 SM 就驻留到结束，不迁移）；warp = 硬件执行单位（32 线程）；thread = 编程与寻址单位</text>
+</svg>
+</div>
+<p class="cap"><b>图 4-1</b>｜SM 内部结构与 block → SM 的分配。<b>看两件事</b>：① 一个 block 只进一个 SM，所以 smem 与 <code>__syncthreads()</code> 的作用域天然是 block；② 寄存器堆（256 KB）比 L1+smem 池（192 KB）还大——GPU 把 SRAM 优先花在「保存线程状态」而非「缓存数据」，这正是零开销切换的本钱。「每 SM 64 warp」实际是「每分区 16 warp」。数量取自表 0-1，分区级均分为结构示意。</p>
+
+<h3>1.3 block 被切成 warp：切法是固定的</h3>
+
+<p>block 落到 SM 后，按 <code>threadIdx</code> 的<b>线性化编号</b>每 32 个切一条 warp。线性化顺序是 x 最快、y 次之、z 最慢：</p>
+
+<div class="formula">
+\[ \mathrm{tid}_{\text{linear}} = threadIdx.x + threadIdx.y \cdot blockDim.x + threadIdx.z \cdot blockDim.x \cdot blockDim.y,\qquad \mathrm{warpId} = \big\lfloor \mathrm{tid}_{\text{linear}} / 32 \big\rfloor,\qquad \mathrm{laneId} = \mathrm{tid}_{\text{linear}} \bmod 32 \]
+</div>
+
+<ul>
+  <li><b>2D block 的 warp 是「横着切」的。</b><code>blockDim = (32, 8)</code> 时一条 warp 恰好是同一行的 32 个线程，对第 3 章的行主序访存是好消息；<code>blockDim = (16, 16)</code> 时一条 warp 跨两行（每行 16 个），行主序下变成两段不连续地址，合并访存被破坏。<b>block 形状是访存问题，不是审美问题。</b></li>
+  <li><b>线程数不是 32 的倍数会浪费 lane。</b><code>blockDim = 100</code> → 4 条 warp，最后一条只有 4 个活跃 lane（4/32 = 12.5%）。所以 threads/block 一律取 32 的倍数（常见 128 / 256 / 512）。</li>
+</ul>
+
+<div class="trap">「每 SM 最大线程数 \(T_{sm}\)」和「每 block 最大线程数」是<b>两个不同的上限</b>。表 0-1：\(T_{sm}\) 在 A100/H100 是 2048、4090 是 1536；<b>每 block 上限三代都是 1024</b>。所以「4090 每 SM 1536 线程」<b>不能</b>写成 <code>blockDim = 1536</code>——那会启动失败。正确做法是 3 个 512 线程的 block（或 6 个 256），demo 的「4090 上限」预置就是这么配的。</div>
+
+<h2 id="simt">2. SIMT 不是 SIMD：每线程有自己的寄存器和地址</h2>
+
+<p>很多材料把 GPU 的执行模型叫「SIMD」。这不准确，而且会让你形成错误的性能直觉。正确的名字是 <b>SIMT（Single Instruction, Multiple Threads）</b>：一条指令驱动 32 个<b>看起来独立</b>的线程。</p>
+
+<h3>2.1 差别在哪：一张表</h3>
+
+<table>
+<tr><th>维度</th><th>SIMD（CPU 的 AVX-512）</th><th>SIMT（GPU 的 warp）</th></tr>
+<tr><td>一条指令操作什么</td><td>一个<b>宽向量寄存器</b>（512 bit = 16 float）</td><td>32 个线程各自的<b>标量寄存器</b>（32 份独立 32-bit）</td></tr>
+<tr><td>地址怎么来</td><td>一个基址 + 固定 stride；随机地址要显式 gather/scatter</td><td><b>每线程自己算地址</b>，可完全随机，硬件负责合并</td></tr>
+<tr><td>分支怎么办</td><td>不支持。手工 mask/pack 或标量回退</td><td><b>硬件支持分歧</b>：两条路都走一遍，用活跃掩码关掉不参与的 lane</td></tr>
+<tr><td>宽度是否暴露</td><td>显式：写 intrinsics 或指望编译器自动向量化</td><td>隐式：你写标量代码，硬件自动打包成 warp</td></tr>
+<tr><td>典型失败模式</td><td>忘记对齐、尾部处理、向量化失败静默回退</td><td><b>控制分歧</b>（§6）+ <b>非合并访存</b>（第 6 章）；inactive lane 照样消耗整个 warp 的发射周期</td></tr>
+</table>
+
+<div class="keypoint"><b>SIMT 的本质是「硬件自动向量化的标量编程模型」。</b>你按单线程写代码，硬件把 32 个线程捆成一条指令发。好处是编程简单、地址灵活；代价是<b>这 32 个线程必须步调一致</b>——一旦要走不同的路，硬件只能把两条路串行各走一遍。<b>宽容不是免费的。</b></div>
+
+<h3>2.2 一个具体的对照</h3>
+
+<p>下面两段做同一件事：把偶数下标的元素翻倍。第一段是你实际会写的 CUDA，第二段把分支搬进索引：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc / 无 NVIDIA GPU，未编译未运行。
+// SIMT 写法：你写的是「一个线程干什么」，硬件把 32 个线程捆成一条 warp 指令。
+__global__ void double_even_simt(float* x, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) {                 // 边界守卫：只有最后一个 block 的尾部 warp 会分歧
+        if (i % 2 == 0) {        // 分歧！同一 warp 里 16 条 lane 走 if，16 条走 else
+            x[i] = x[i] * 2.0f;  // 这条指令发射时，奇数 lane 被掩码关掉，但周期照花
+        }
+    }
+}
+// 等价的「无分歧」写法：让每个线程处理两个连续元素，分支消失，访存也更规整。
+__global__ void double_even_nodiv(float* x, int n) {
+    int i = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    if (i + 1 &lt; n) {
+        x[i]     = x[i]     * 2.0f;   // 偶数下标
+        // x[i+1] 保持不变：不需要分支，因为「哪个元素该翻倍」已经编进索引里了
+    }
+}
+</code></pre>
+
+<p class="cap">两段都是<b>教学简化示意</b>，未编译未运行。要点不在语法，而在<b>把分支搬进索引</b>这个通用手法：分歧的根源是「同一 warp 内不同 lane 要做不同的事」，重新划分工作让每条 warp 的 32 lane 做<b>同一类</b>事，分歧就消失了。第 10 章归约、第 14 章过滤都是它的应用。</p>
+
+<div class="infer">Volta（sm_70）起引入「独立线程调度」：每条线程有自己的 PC 与调用栈，分歧路径可交错推进，也避免了旧架构上 warp 内自旋锁可能死锁的问题。但<b>发射仍以 warp 为单位</b>，分歧总工作量（两条路径之和）没有减少。本系列算分歧代价一律按「两条路径串行相加」计——保守且够用；具体交错行为依架构与编译器而定。</div>
+
+<h2 id="sched">3. 零开销 warp 切换：延迟隐藏的账</h2>
+
+<h3>3.1 CPU 与 GPU 掩盖延迟的两条路</h3>
+
+<p>一条 load 从发出到数据可用，中间有一段<b>无法压缩</b>的等待。CPU 和 GPU 的解法完全不同：</p>
+
+<table>
+<tr><th>手段</th><th>CPU 怎么做</th><th>GPU 怎么做</th></tr>
+<tr><td>缩短等待本身</td><td>大 L1/L2/L3 缓存，尽量让 load 命中片上</td><td>L1 很小（与 smem 抢池），L2 也不大（表 0-1：40/50/72 MB 全 GPU 共享）；<b>不指望命中</b></td></tr>
+<tr><td>在等待里找别的事</td><td><b>乱序执行</b>：几百条指令的重排窗口 + 分支预测 + 寄存器重命名</td><td><b>换 warp</b>：这条 warp 在等，调度器立刻挑另一条就绪 warp 发射</td></tr>
+<tr><td>切换成本</td><td>SMT 只有 2–4 份架构状态；线程切换要保存/恢复上下文（数百到数千周期）</td><td><b>零</b>：64 条 warp 的状态<b>全部同时活在寄存器堆里</b>，换 warp 只是换一个索引。晶体管因此花在算术单元 + 寄存器堆，而不是控制逻辑 + 缓存</td></tr>
+</table>
+
+<p>「零开销」不是修辞：GPU 的 2048 个驻留线程<b>每一个的寄存器都一直通着电</b>，调度器只需一个 warp 编号就能在下一周期发射另一条 warp。代价是那块 256 KB 寄存器堆——它比 L1+smem 池还大（图 4-1）。<b>GPU 用「空间」换掉了 CPU 的「时间」。</b></p>
+
+<h3>3.2 把「需要多少 warp」算出来</h3>
+
+<p>设两个量，口径必须写清楚，否则公式会用错：</p>
+
+<ul>
+  <li>\(L\)：一条 warp 从<b>发出访存</b>到<b>能发射依赖它的下一条指令</b>之间的等待周期数。</li>
+  <li>\(I\)：<b>发射口</b>平均每条指令的间隔周期数。单个 warp 调度器每周期最多发 1 条 → \(I = 1\)；若某类指令占住功能单元 2 周期（A100 的 FP32 分区只有 16 lane，一条 32-lane warp 指令要发 2 拍）→ \(I = 2\)。</li>
+</ul>
+
+<p>推导只有两步：① 在 \(L\) 周期的等待窗口里，发射口为了不空转需要发出 \(L/I\) 条指令；② 而<b>每条 warp 在这个窗口里只能贡献 1 条</b>——它发完那条 load 就在等数据。所以需要</p>
+
+<div class="formula">
+\[ N_{\text{ready}} \;\ge\; \frac{L}{I} \]
+</div>
+
+<p>如果每条线程能同时挂 \(k\) 个<b>互相独立</b>的在途访存（§5.2 的 ILP 手法），那么一条 warp 在窗口里能贡献 \(k\) 条，需求降到</p>
+
+<div class="formula">
+\[ N_{\text{ready}} \;\ge\; \frac{L}{I \cdot k} \]
+</div>
+
+<div class="infer">\(L\) <b>依架构与访问层级而异</b>：L1 命中几十周期量级，L2 一两百，HBM 数百，TLB miss 更长。本章为把账算干净，统一取 <b>\(L = 400\) 周期</b>作为「HBM 访问」的教学假设、<b>FFMA 依赖延迟 4 周期</b>作为算术假设。这两个数<b>不是官方规格</b>，用途是演示<b>数量级与方法</b>，不是预测你的 kernel。真实延迟请用 Nsight Compute 的 memory workload 分析测。</div>
+
+<h4>账一：访存延迟（\(L = 400\)，\(I = 1\)）</h4>
+
+<table>
+<tr><th>每线程在途独立访存数 \(k\)</th><th>需要就绪 warp \(L/(I\cdot k)\)</th><th>占 \(W_{sm}\)=64 的比例</th><th>A100 上可行吗</th></tr>
+<tr><td>1</td><td>400</td><td>625%</td><td><b>不可能</b>，硬上限只有 64</td></tr>
+<tr><td>4</td><td>100</td><td>156.25%</td><td><b>不可能</b></td></tr>
+<tr><td>8</td><td>50</td><td>78.12%</td><td>可行（但寄存器压力会很大）</td></tr>
+<tr><td>16</td><td>25</td><td>39.06%</td><td>可行</td></tr>
+</table>
+
+<div class="keypoint"><b>本章最重要的反直觉结论：</b>HBM 延迟<b>不可能只靠占用率掩盖</b>。\(L=400\)、\(I=1\) 时需要 400 条就绪 warp，硬件只给你 64 条。所以访存主导的 kernel 必须靠<b>每线程多个在途请求</b>（memory-level parallelism）——这正是 §5.2「低占用率也能打满带宽」的数学根据，也是「把占用率拉到 100%」经常无效的原因。</div>
+
+<h4>账二：算术依赖延迟（\(L = 4\)）</h4>
+
+<p>算术就不一样了。A100 每分区 16 条 FP32 lane，一条 32-lane warp 指令占 2 周期 → \(I = 2\) → 每分区需 \(4/2 = 2\) 条就绪 warp → 每 SM \(2 \times 4 = 8\) 条 → <b>8/64 = 12.5% 占用率</b>就够填满 FP32 流水线。H100/4090 每分区 32 lane → \(I = 1\) → 每分区 4 条 → 每 SM 16 条 → A100/H100 上是 25%、4090 上是 33.3%。完整的简化模型与口径限制见 <a href="#eng">§9.2</a>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="八条 warp 交错发射的时间线：每条 warp 发一条 load 后等待 8 周期，调度器每周期从另一条 warp 取指，发射口无空转">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">warp 切换掩盖访存延迟：L = 8、I = 1 → 需要 8 条就绪 warp</text>
+  <text x="170" y="48" font-size="11" fill="#5a6272">每条 warp 发一条 load 后等 8 周期；调度器每周期换另一条 warp 取指（零开销切换）</text>
+  <text x="160" y="79" font-size="11" fill="#5a6272" text-anchor="end">w0</text>
+  <rect x="170" y="66" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="205" y="79" font-size="11" fill="#1f7a49" text-anchor="middle">LD</text>
+  <rect x="240" y="66" width="490" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="248" y="79" font-size="11" fill="#5a6272">等待数据（7 周期）</text>
+  <rect x="730" y="66" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="765" y="79" font-size="11" fill="#1f7a49" text-anchor="middle">LD</text>
+  <text x="160" y="103" font-size="11" fill="#5a6272" text-anchor="end">w1</text>
+  <rect x="240" y="90" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="310" y="90" width="490" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="127" font-size="11" fill="#5a6272" text-anchor="end">w2</text>
+  <rect x="310" y="114" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="380" y="114" width="420" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="151" font-size="11" fill="#5a6272" text-anchor="end">w3</text>
+  <rect x="380" y="138" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="450" y="138" width="350" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="175" font-size="11" fill="#5a6272" text-anchor="end">w4</text>
+  <rect x="450" y="162" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="520" y="162" width="280" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="199" font-size="11" fill="#5a6272" text-anchor="end">w5</text>
+  <rect x="520" y="186" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="590" y="186" width="210" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="223" font-size="11" fill="#5a6272" text-anchor="end">w6</text>
+  <rect x="590" y="210" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="660" y="210" width="140" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="247" font-size="11" fill="#5a6272" text-anchor="end">w7</text>
+  <rect x="660" y="234" width="70" height="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <rect x="730" y="234" width="70" height="18" fill="#e8ebf1" stroke="#c9d0da" stroke-width="1"/>
+  <text x="160" y="288" font-size="11" font-weight="bold" fill="#1a1f2e" text-anchor="end">发射口</text>
+  <rect x="170" y="272" width="630" height="22" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="485" y="288" font-size="11" fill="#1f7a49" text-anchor="middle">w0 → w1 → w2 → w3 → w4 → w5 → w6 → w7 → w0（每周期都有指令可发，无空拍）</text>
+  <text x="170" y="316" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="310" y="316" font-size="11" fill="#5a6272" text-anchor="middle">2</text>
+  <text x="450" y="316" font-size="11" fill="#5a6272" text-anchor="middle">4</text>
+  <text x="590" y="316" font-size="11" fill="#5a6272" text-anchor="middle">6</text>
+  <text x="730" y="316" font-size="11" fill="#5a6272" text-anchor="middle">8</text>
+  <text x="170" y="340" font-size="11" fill="#5a6272">周期 t（教学用小整数 L = 8；真实 HBM 延迟是数百周期，比例关系不变）</text>
+  <text x="40" y="366" font-size="11" fill="#5a6272">绿 = 正在发射；灰 = 在等数据（不可发射）；空白 = 已就绪但还没轮到。t=8 时 w0 数据刚好回来，无缝接上。</text>
+  <text x="40" y="388" font-size="11" fill="#5a6272">若只有 4 条 warp：t=4..7 发射口空转，利用率 4/8 = 50%。这就是「占用率」要买的东西。</text>
+</svg>
+</div>
+<p class="cap"><b>图 4-2</b>｜warp 切换掩盖访存延迟的时间线。为便于纸上数清，这里把 \(L\) 缩到 <b>8 周期</b>（真实 HBM 是数百周期，比例关系不变）。每条 warp 发一条 <code>LD</code> 后等 7 周期，调度器在这 7 周期里依次发射 w1…w7；t=8 时 w0 的数据刚好回来，无缝接上。<b>发射口那一行没有一个空格</b>——延迟还在，只是没有人在等它。</p>
+
+<h2 id="occ">4. 占用率：四个资源上限取 min</h2>
+
+<h3>4.1 定义</h3>
+
+<div class="formula">
+\[ \text{occupancy} \;=\; \frac{\text{该 SM 上实际驻留的 warp 数}}{W_{sm}} \]
+</div>
+
+<p>\(W_{sm}\) 取自表 0-1：A100/H100 = 64，4090 = 48。分母是<b>硬件上限</b>，不是「你启动了多少线程」。grid 有 100 万个 block 也不影响占用率——它是<b>单个 SM 的稳态密度</b>。</p>
+
+<h3>4.2 四个上限，缺一不可</h3>
+
+<p>一个 SM 能同时驻留多少 block？四条约束<b>各自</b>给出一个上限，实际值取<b>最小</b>：</p>
+
+<div class="formula">
+\[ \text{blocks}_{sm} \;=\; \min\Bigg( \underbrace{\Big\lfloor \frac{R_{sm}}{R_t \cdot T_b} \Big\rfloor}_{\text{① 寄存器}},\; \underbrace{\Big\lfloor \frac{S_{sm}}{S_b} \Big\rfloor}_{\text{② 共享内存}},\; \underbrace{\Big\lfloor \frac{T_{sm}}{T_b} \Big\rfloor}_{\text{③ 线程数}},\; \underbrace{B_{sm}}_{\text{④ 硬上限}} \Bigg) \]
+</div>
+
+<div class="formula">
+\[ \text{驻留线程} = \text{blocks}_{sm} \cdot T_b,\qquad \text{驻留 warp} = \frac{\text{blocks}_{sm} \cdot T_b}{32},\qquad \text{occupancy} = \frac{\text{驻留 warp}}{W_{sm}} \]
+</div>
+
+<table>
+<tr><th>上限</th><th>为什么会撞墙</th><th>撞墙时怎么办</th></tr>
+<tr><td>① 寄存器</td><td>kernel 复杂、循环展开、中间变量多 → 编译器分配更多寄存器</td><td>减 <code>threads/block</code>、简化 kernel、<code>__launch_bounds__</code> / <code>-maxrregcount</code>（§9.4）</td></tr>
+<tr><td>② 共享内存</td><td>tile 开太大。第 5 章的 tiling 直接受这条约束</td><td>缩小 tile、动态 smem 按需申请、减少双缓冲级数</td></tr>
+<tr><td>③ 线程数</td><td>block 太大（1024 线程时 A100 只能驻留 2 个）</td><td>减小 block；4090 的 \(T_{sm}\) 只有 1536</td></tr>
+<tr><td>④ block 硬上限</td><td>block 太小（32 线程时 ①③ 都很大，但硬上限先撞）</td><td>增大 block；这条墙<b>无法</b>用省资源绕过</td></tr>
+</table>
+
+<div class="trap">\(S_b = 0\)（不用共享内存）时 ② 是<b>无穷大</b>而不是 0——「不申请」意味着这条约束不存在，不是「只能驻留 0 个 block」。代码里要用 <code>if (smem &gt; 0)</code> 分支，否则除零。本章 demo 与 python 镜像都按这个口径实现。</div>
+
+<h3>4.3 手算两个基准值（A100，256 线程/block）</h3>
+
+<p>这两个值是本章的<b>锚点</b>，后面所有讨论都拿它们对照。请先在纸上算一遍再看答案。</p>
+
+<h4>情形 A：regs/thread = 96</h4>
+<ol>
+  <li>每 block 寄存器 = \(96 \times 256 = 24576\) → ① \(\lfloor 65536 / 24576 \rfloor = \lfloor 2.667 \rfloor = \mathbf{2}\)。</li>
+  <li>② 不用 smem → 无穷大；③ \(\lfloor 2048/256 \rfloor = 8\)；④ \(B_{sm} = 32\)。</li>
+  <li>\(\min(2, \infty, 8, 32) = \mathbf{2}\) 个 block/SM → 驻留线程 \(2 \times 256 = 512\) → 驻留 warp \(512/32 = 16\)。</li>
+  <li>occupancy \(= 16/64 = \mathbf{25\%}\)。<b>瓶颈是寄存器。</b></li>
+</ol>
+
+<h4>情形 B：regs/thread = 64</h4>
+<ol>
+  <li>每 block 寄存器 = \(64 \times 256 = 16384\)。</li>
+  <li>① \(\lfloor 65536 / 16384 \rfloor = \mathbf{4}\) 个 block（正好整除，一点不浪费）。</li>
+  <li>② 无穷大；③ 8；④ 32 → \(\min = \mathbf{4}\) → 1024 线程 → 32 warp → \(32/64 = \mathbf{50\%}\)。</li>
+</ol>
+
+<div class="keypoint"><b>regs/thread 从 96 降到 64（降 33%），占用率从 25% 翻到 50%。</b>因为取 <code>floor</code>，资源用量的<b>小幅</b>变化可能跨过整数边界，带来占用率<b>阶跃</b>。反过来从 64 涨到 65 就可能让 4 个 block 掉成 3 个（§5.1 的粒度会让阶跃更复杂）。</div>
+
+<h3>4.4 静态示例：四上限条形图</h3>
+
+<p>再加一条 smem 约束，看瓶颈怎么换人。A100、256 线程/block、96 regs/thread、<b>48 KB smem/block</b>（硬件口径 1 KB = 1024 B，所以 \(S_{sm}\) = 167936 B、\(S_b\) = 49152 B）。四条约束的算式直接标在图里：</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="四个资源上限的条形图：寄存器 2、共享内存 3、线程数 8、block 硬上限 32，最小值 2 为瓶颈">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="14" font-weight="bold" fill="#1a1f2e" text-anchor="middle">四个资源上限取 min（A100：256 线程/block，96 regs/thread，48 KB smem/block）</text>
+  <text x="200" y="52" font-size="11" fill="#5a6272">每 SM 可驻留 block 数（16 px = 1 block，满刻度 32）</text>
+
+  <text x="190" y="82" font-size="12" fill="#1a1f2e" text-anchor="end">① 寄存器上限</text>
+  <rect x="200" y="64" width="32" height="26" fill="#f6c9c4" stroke="#b3261e" stroke-width="1.4" rx="3"/>
+  <text x="720" y="82" font-size="12" fill="#1a1f2e">2 blocks</text>
+  <text x="800" y="82" font-size="12" font-weight="bold" fill="#b3261e">◀ 瓶颈</text>
+  <text x="200" y="106" font-size="11" fill="#5a6272">① floor(65536 / (96 × 256)) = floor(65536 / 24576) = 2</text>
+
+  <text x="190" y="138" font-size="12" fill="#1a1f2e" text-anchor="end">② 共享内存上限</text>
+  <rect x="200" y="120" width="48" height="26" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="720" y="138" font-size="12" fill="#1a1f2e">3 blocks</text>
+  <text x="200" y="162" font-size="11" fill="#5a6272">② floor(167936 / 49152) = 3（164 KB / 48 KB）</text>
+
+  <text x="190" y="194" font-size="12" fill="#1a1f2e" text-anchor="end">③ 线程数上限</text>
+  <rect x="200" y="176" width="128" height="26" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="720" y="194" font-size="12" fill="#1a1f2e">8 blocks</text>
+  <text x="200" y="218" font-size="11" fill="#5a6272">③ floor(2048 / 256) = 8</text>
+
+  <text x="190" y="250" font-size="12" fill="#1a1f2e" text-anchor="end">④ block 硬上限</text>
+  <rect x="200" y="232" width="512" height="26" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="720" y="250" font-size="12" fill="#1a1f2e">32 blocks</text>
+  <text x="200" y="274" font-size="11" fill="#5a6272">④ B_sm = 32，硬上限，与 kernel 资源无关</text>
+
+  <text x="40" y="300" font-size="12" font-weight="bold" fill="#163a86">min(2, 3, 8, 32) = 2 blocks/SM → 512 线程 → 16 warp → 16/64 = 25% 占用率</text>
+</svg>
+</div>
+<p class="cap"><b>图 4-3</b>｜四上限取 min 的静态条形图。条长正比于该约束允许的 block 数，<b>最短的那条就是瓶颈</b>（红色）；③④ 的条很长却毫无用处——木桶原理的硬件版。regs/thread 从 96 降到 64，① 从 2 长到 4，瓶颈仍在寄存器；再降到 48，① 变 5，② 的 3 成了新瓶颈。<b>优化要对着最短的板使劲。</b></p>
+
+<h3>4.5 python3 镜像与实跑输出</h3>
+
+<p>下面是本章 demo <b>同一套公式</b>的 python 版本，也是所有手算值的独立复核。只依赖表 0-1 的常数，不需要 GPU。</p>
+
+<pre><code class="language-python">import math
+# 常数全部取自第 0 篇表 0-1（S 用硬件口径 KB = 1024 B）
+HW = {"a100": dict(R=65536, S=164*1024, T=2048, W=64, B=32, SM=108),
+      "h100": dict(R=65536, S=228*1024, T=2048, W=64, B=32, SM=132),
+      "4090": dict(R=65536, S=100*1024, T=1536, W=48, B=24, SM=128)}
+
+def occupancy(gpu, tb, regs, smem_kb):
+    h = HW[gpu]
+    cap_r = h["R"] // (regs * tb)                                # ① 寄存器
+    cap_s = h["S"] // (smem_kb * 1024) if smem_kb else math.inf   # ② 共享内存
+    cap_t = h["T"] // tb                                         # ③ 线程数
+    n = min(cap_r, cap_s, cap_t, h["B"])                         # ④ 硬上限
+    warps = n * tb // 32
+    return cap_r, cap_s, cap_t, h["B"], n, warps, round(warps / h["W"] * 100, 2)
+
+for regs in (96, 64): print(regs, occupancy("a100", 256, regs, 0))  # §4.3 锚点
+print("smem48", occupancy("a100", 256, 48, 48))   # 图 4-3 换成 48 regs
+print("full  ", occupancy("a100", 1024, 32, 0))
+print("4090  ", occupancy("4090", 512, 32, 0))
+print("bsm   ", occupancy("a100", 32, 32, 0))     # 撞 ④ 硬上限
+print("gran33", math.ceil(33/8)*8, occupancy("a100", 256, 40, 0))  # §5.1 粒度
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2 环境，本机实跑，逐字粘贴；元组顺序为 ①②③④、blocks、warps、occupancy%）：<br>
+96 (2, inf, 8, 32, 2, 16, 25.0)<br>
+64 (4, inf, 8, 32, 4, 32, 50.0)<br>
+smem48 (5, 3, 8, 32, 3, 24, 37.5)<br>
+full   (2, inf, 2, 32, 2, 64, 100.0)<br>
+4090   (4, inf, 3, 24, 3, 48, 100.0)<br>
+bsm    (64, inf, 64, 32, 32, 32, 50.0)<br>
+gran33 40 (6, inf, 8, 32, 6, 48, 75.0)<br>
+两个锚点 <b>25% / 50%</b> 与手算一致；<code>bsm</code> 一行显示 32 线程的小 block 把 ①③ 都推到 64，却被 ④ 的 32 卡住，最终只有 50%。</p>
+
+<h2 id="traps">5. 占用率的两个陷阱</h2>
+
+<h3>5.1 陷阱一：分配有粒度，公式只是近似</h3>
+
+<p>§4 的公式假设寄存器可以<b>按 1 个为单位</b>任意切分。真实硬件不是这样：寄存器以<b>warp 为粒度</b>分配，每 warp 用量要<b>向上取整到一个分配单位</b>；smem 同样有分配单位，每 block 还可能有固定的驱动保留量。于是「regs/thread × threads」算出的需求是<b>下界</b>，真实占用率<b>更低或相等</b>。</p>
+
+<div class="infer">粒度数值<b>依计算能力与 CUDA 版本而异</b>，以官方 <a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html">CUDA C++ Programming Guide</a> 的 Compute Capabilities 附录为准。本系列采用一组<b>教学假设</b>（非实测）：寄存器分配单位 = 256 个/warp（每线程粒度 8）、smem 分配单位 = 128 B、每 block 另有约 1 KB 驱动保留。下面算例只说明「粒度会让占用率阶跃」这个<b>定性结论</b>。</div>
+
+<p>按「每线程粒度 8」算一个反例：A100、256 线程/block、<b>regs/thread = 33</b>。</p>
+
+<table>
+<tr><th>口径</th><th>每线程寄存器</th><th>每 block 寄存器</th><th>① 上限</th><th>驻留 warp</th><th>occupancy</th></tr>
+<tr><td>§4 的朴素公式</td><td>33</td><td>8448</td><td>floor(65536/8448) = 7</td><td>56</td><td><b>87.5%</b></td></tr>
+<tr><td>按粒度 8 向上取整</td><td>40</td><td>10240</td><td>floor(65536/10240) = 6</td><td>48</td><td><b>75.0%</b></td></tr>
+</table>
+
+<p>差 12.5 个百分点，且<b>方向确定</b>：朴素公式只会高估。本章两个锚点 96 和 64 都是 8 的整数倍，粒度不改变结果——这也是它们能当锚点的原因。</p>
+
+<div class="trap">别把本章公式的输出当成「真实占用率」，它是<b>理论上界的一阶近似</b>。要拿准确值只有两条路：① 运行时调 <code>cudaOccupancyMaxActiveBlocksPerMultiprocessor</code>（内部用了真实粒度表）；② 编译时看 <code>nvcc -Xptxas -v</code> 报出的 registers/smem，再喂给官方 Occupancy Calculator。demo <b>刻意不做粒度修正</b>——粒度值本身是推断，混进交互工具会让你误以为那是精确值。</div>
+
+<h3>5.2 陷阱二：占用率高 ≠ 快</h3>
+
+<p>占用率买到的是「<b>就绪 warp 的供给量</b>」，只是掩盖延迟的<b>手段之一</b>。另一条腿是 <b>ILP</b>：让<b>同一条线程</b>内部有多条互不依赖的指令同时在飞。§3.2 的 \(N \ge L/(I \cdot k)\) 里 \(k\) 就是这条腿——<b>\(N\) 与 \(k\) 相乘</b>，少一条 warp 可以用多一个在途请求补回来。</p>
+
+<h4>反例的构造思路</h4>
+
+<p>朴素向量加法每线程读 1 个 a、1 个 b，写 1 个 c，只有 <b>1 个</b>在途访存（\(k=1\)），发完 load 就只能等，要打满带宽必须堆 warp。改造版每线程处理 <b>4 个</b>元素，并且<b>把 8 条 load 全部先发出、再统一使用</b>：每条线程 8 个独立在途请求（\(k=8\)）。寄存器用量上升、占用率下降，但<b>带宽利用率反而上升</b>。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc / 无 NVIDIA GPU，未编译未运行。
+// 每线程处理 4 个元素，8 条 load 彼此独立 -> 每线程 8 个在途访存请求（k=8）。
+// __launch_bounds__(256, 4)：block=256 线程、希望每 SM 至少驻留 4 个 block，
+// 编译器据此把每线程寄存器压到 <= floor(65536 / (256*4)) = 64（忽略粒度，见 §5.1）。
+__global__ __launch_bounds__(256, 4)
+void vecadd_ilp4(const float* __restrict__ a, const float* __restrict__ b,
+                 float* __restrict__ c, int n) {
+    int base = (blockIdx.x * blockDim.x + threadIdx.x) * 4;
+    // 边界守卫略（见第 3 章）：假设 n 是 4 的倍数，只展示 ILP 结构。
+    float a0 = a[base + 0], a1 = a[base + 1];   // 关键：8 条独立 load 先全部发出
+    float a2 = a[base + 2], a3 = a[base + 3];
+    float b0 = b[base + 0], b1 = b[base + 1];
+    float b2 = b[base + 2], b3 = b[base + 3];
+    c[base + 0] = a0 + b0;                      // 到这里才第一次「用」数据
+    c[base + 1] = a1 + b1;
+    c[base + 2] = a2 + b2;
+    c[base + 3] = a3 + b3;
+}
+// 对照：朴素版每线程 1 个元素，k=1，发完 load 立刻就要用 -> 只能靠 warp 数掩盖延迟。
+__global__ void vecadd_naive(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) c[i] = a[i] + b[i];
+}
+</code></pre>
+
+<p class="cap">两段均为<b>教学简化示意</b>，未编译未运行，<b>不声称任何实测加速比</b>。<code>__restrict__</code> 帮编译器确认 a/b/c 不别名，从而敢把 load 提前；<code>__launch_bounds__</code> 第二参数是「每 SM 最少 block 数」（§9.4）。这个手法叫 <i>thread coarsening</i> / <i>ILP unrolling</i>，Volkov 在 GTC 2010 的 <i>Better Performance at Lower Occupancy</i> 里系统讲过（见参考文献）。</p>
+
+<h4>把反例算成账：Little's law</h4>
+
+<p>「打满带宽」有一个不依赖占用率的判据。带宽 × 延迟 = <b>必须同时在途的字节数</b>（Little's law）：</p>
+
+<div class="formula">
+\[ \text{在途字节} \;\ge\; \beta \times \frac{L}{f} \]
+</div>
+
+<p>取 A100：\(\beta = 2039\,\text{GB/s}\)（表 0-2），\(L = 400\) 周期（推断值），\(f = 1.41\,\text{GHz}\)（第 0 篇 §4.3 用的 boost 时钟）。延迟时间 \(= 400 / 1.41\text{e}9 = 283.69\,\text{ns}\)；全 GPU 需在途 \(2039\text{e}9 \times 283.69\text{e}{-9} = 578440\,\text{B} \approx 564.9\,\text{KB}\)；摊到 108 个 SM，每 SM 需 <b>5355.9 B ≈ 5.23 KB</b> 在途。</p>
+
+<p>而「在途字节」= 驻留 warp × 32 lane × 每 lane 在途请求数 × 每请求字节数。FP32 每请求 4 B：</p>
+
+<table>
+<tr><th>驻留 warp/SM</th><th>occupancy</th><th>每线程在途请求 \(k\)</th><th>在途字节/SM</th><th>占需求（5355.9 B）</th><th>能打满带宽吗</th></tr>
+<tr><td>16</td><td>25%</td><td>1</td><td>2048 B = 2.0 KB</td><td><b>38.2%</b></td><td>不能，带宽只用掉四成</td></tr>
+<tr><td>16</td><td>25%</td><td>4</td><td>8192 B = 8.0 KB</td><td><b>153.0%</b></td><td><b>能</b>（还有余量）</td></tr>
+<tr><td>64</td><td>100%</td><td>1</td><td>8192 B = 8.0 KB</td><td>153.0%</td><td>能</td></tr>
+</table>
+
+<div class="trap"><b>「占用率 100% 就一定快」是错的：16 warp × ILP 4 = 64 warp × ILP 1。</b>两者提供完全相同的内存级并行度（8192 B 在途），但前者占用率只有 25%、寄存器更省、smem 可以开更大。<b>「把占用率拉到 100%」和「把 ILP 拉到 4」是同一件事的两种做法</b>，后者往往更便宜。只盯占用率数字、不看 \(k\)，就会把优化力气花错地方——这就是「低占用率也能打满带宽」的完整论证。</div>
+
+<div class="infer">\(L=400\) 周期是<b>教学假设</b>、\(f=1.41\,\text{GHz}\) 是规格取值，都不是实测；真实 HBM 延迟随访问模式（TLB / row buffer / channel 均衡）显著变化，「5355.9 B」只是<b>数量级估计</b>。模型还假设每个在途请求独占一个内存事务，忽略了合并访存——真实需求应按<b>事务数 × 事务大小</b>算（第 6 章的 32 B sector / 128 B cache line 口径）。本表只说明方法与结论方向。</div>
+
+<h4>python3 复核</h4>
+
+<pre><code class="language-python">import math
+L, I = 400, 1                      # L 为推断值（HBM 教学假设），I=1 表示发射口每周期 1 条
+for k in (1, 4, 8, 16):
+    need = L / (I * k)
+    print(k, need, round(need / 64 * 100, 2), need &lt;= 64)
+
+f, bw, nsm = 1.41e9, 2039e9, 108   # 表 0-2 带宽 + 第 0 篇 §4.3 的 boost 时钟
+need_sm = bw * (L / f) / nsm       # Little's law，摊到每 SM
+print("need_per_SM", round(need_sm, 1), "bytes =", round(need_sm / 1024, 3), "KB")
+for warps, ilp in ((16, 1), (16, 4), (64, 1)):
+    inflight = warps * 32 * 4 * ilp
+    print(warps, ilp, inflight, round(inflight / need_sm * 100, 1))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴）：<br>
+1 400.0 625.0 False<br>
+4 100.0 156.25 False<br>
+8 50.0 78.12 True<br>
+16 25.0 39.06 True<br>
+need_per_SM 5355.9 bytes = 5.23 KB<br>
+16 1 2048 38.2<br>
+16 4 8192 153.0<br>
+64 1 8192 153.0<br>
+前四行：\(k\)、需要就绪 warp 数、占 \(W_{sm}\)=64 的百分比、A100 上是否可行。后三行：warp 数、ILP、在途字节、占每 SM 需求的百分比。</p>
+
+<h3>5.3 那到底该追求多少占用率？</h3>
+
+<p>没有普适答案，但有可操作的判断顺序：</p>
+
+<ol>
+  <li><b>先判断瓶颈类型</b>（用第 0 篇的 roofline 计算器）。算力瓶颈的 kernel（GEMM、卷积）通常<b>不需要</b>高占用率——它要的是 Tensor Core 喂得饱、smem 带宽够、寄存器够放累加器；第 23 章的高性能 GEMM 经常跑在 25%–50%。</li>
+  <li><b>带宽瓶颈</b>看「在途字节」够不够（§5.2 的表），而不是看占用率数字。够了就别再堆 warp。</li>
+  <li><b>延迟瓶颈且 ILP 提不上去</b>（指针追逐、依赖链长的 scan）才真需要高占用率，这时它是唯一的腿。</li>
+  <li><b>任何情况下</b>别让占用率掉到「每 SM 只有 1–2 条 warp」——那时连算术流水线都填不满（§3.2 账二：至少 8–16 条）。</li>
+</ol>
+
+<h2 id="div">6. 控制分歧与 <code>__syncthreads()</code></h2>
+
+<h3>6.1 分歧的代价 = 两条路径之和</h3>
+
+<p>warp 是发射单位，一条指令只能有一个 PC。32 条 lane 要走不同的路时，硬件<b>先带活跃掩码走 A 路（B 路 lane 被关掉但周期照花），再走 B 路</b>。所以</p>
+
+<div class="formula">
+\[ \text{分歧 warp 的指令开销} = \text{A 路指令数} + \text{B 路指令数} \quad(\text{而不是 } \max) \]
+</div>
+
+<p>关键区分：<b>分歧是 warp 内的事</b>。不同 warp 走不同路径<b>不叫分歧</b>，没有额外代价——它们本来就独立发射。</p>
+
+<table>
+<tr><th>写法（block = 256 = 8 warp）</th><th>同一 warp 内 32 lane 的取值</th><th>是否分歧</th></tr>
+<tr><td><code>if (threadIdx.x &lt; 16)</code></td><td>lane 0–15 真、16–31 假（<b>每条 warp 都一样</b>）</td><td><b>分歧</b>：条件 warp 内不统一，8 条 warp 全部两条路都走</td></tr>
+<tr><td><code>if (threadIdx.x / 32 == 0)</code></td><td>warp 0 全真，warp 1–7 全假</td><td><b>不分歧</b>：条件在每条 warp 内统一，各走自己那条路</td></tr>
+<tr><td><code>if (threadIdx.x % 2 == 0)</code></td><td>16 真 16 假，交错</td><td><b>分歧</b>，且活跃 lane 只有 50%</td></tr>
+<tr><td><code>if (i &lt; n)</code>（边界守卫）</td><td>只有<b>最后一个</b> block 的尾部 warp 可能不统一；<code>blockIdx.x</code> 级条件则整个 block 统一</td><td>通常不分歧，所以边界守卫几乎免费，别为「消除分歧」把它删掉</td></tr>
+</table>
+
+<h4>手算：两种写法的指令账</h4>
+
+<p>设 A 路 10 条指令、B 路 6 条，block = 256（8 warp）：</p>
+
+<ul>
+  <li><b>warp 内分歧</b>（<code>threadIdx.x &lt; 16</code>）：每条 warp 走 A+B = 16 条 → 8 × 16 = <b>128 条</b>，且每条路径只有 <b>50% lane 活跃</b>。</li>
+  <li><b>warp 间一致</b>（<code>threadIdx.x / 32 == 0</code>）：warp 0 走 A（10 条），warp 1–7 各走 B（6 条）→ 10 + 7×6 = <b>52 条</b>，<b>100% lane 活跃</b>。</li>
+  <li>比值 128/52 = <b>2.4615</b>。同样的活，分歧版多花 2.46 倍发射槽。</li>
+</ul>
+
+<h3>6.2 这直接决定第 10 章归约怎么写</h3>
+
+<p>树形归约两种经典写法，差别<b>只在活跃线程的编号规则</b>，性能差好几倍。下面均为<b>教学简化示意</b>（未编译未运行），block = 256：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc / 无 NVIDIA GPU，未编译未运行。block = 256。
+// 版本 A：交错活跃线程 —— 每轮都有 warp 内分歧，活跃 lane 越来越稀。
+__global__ void reduce_divergent(const float* in, float* out) {
+    __shared__ float s[256];
+    int t = threadIdx.x;
+    s[t] = in[blockIdx.x * blockDim.x + t];
+    __syncthreads();
+    for (int stride = 1; stride &lt; blockDim.x; stride *= 2) {
+        if (t % (2 * stride) == 0)          // stride=1 时偶数 lane 活跃（16/32）
+            s[t] += s[t + stride];          // stride=16 时每 warp 只有 lane 0 活跃（1/32）
+        __syncthreads();                    // 屏障在 if 之外 —— 正确
+    }
+    if (t == 0) out[blockIdx.x] = s[0];
+}
+
+// 版本 B：连续活跃线程 —— stride >= 32 时整条 warp 同进同出，无分歧。
+__global__ void reduce_uniform(const float* in, float* out) {
+    __shared__ float s[256];                // 以下 4 行与版本 A 相同
+    int t = threadIdx.x;
+    s[t] = in[blockIdx.x * blockDim.x + t];
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride &gt;= 32; stride /= 2) {
+        if (t &lt; stride)                     // t&lt;128 / 64 / 32：整条 warp 统一
+            s[t] += s[t + stride];
+        __syncthreads();
+    }
+    // s[0..31] 各含 8 个元素之和（8*32=256）。最后一条 warp 用 shuffle 收尾：
+    if (t &lt; 32) {                           // 只有 warp 0 进入，warp 内统一
+        float v = s[t];
+        for (int off = 16; off &gt; 0; off /= 2)
+            v += __shfl_down_sync(0xffffffff, v, off);
+        if (t == 0) out[blockIdx.x] = v;
+    }
+}
+
+// 错误示范（片段）：__syncthreads() 放进分歧分支 -> 死锁。
+    if (t &lt; 16) {                  // 只有 warp 0 的一半 lane 进入
+        __syncthreads();           // block 内其余 240 个线程永远到不了这个屏障
+        s[t] += s[t + 16];
+    }
+</code></pre>
+
+<p>把两版的<b>加法指令</b>发射账数清楚（只数加法，不数 load/store/循环控制）：</p>
+
+<table>
+<tr><th>版本</th><th>轮次（stride）</th><th>每轮活跃 lane</th><th>每轮发射的 warp 数</th><th>合计 warp 指令</th><th>有效加法</th><th>lane 利用率</th></tr>
+<tr><td>A 交错</td><td>1,2,4,8,16 → 32,64,128</td><td>128,64,32,16,8 → 4,2,1</td><td>8,8,8,8,8 → 4,2,1</td><td><b>47</b></td><td>255</td><td><b>16.95%</b></td></tr>
+<tr><td>B 连续</td><td>128,64,32（smem）→ 16,8,4,2,1（shuffle）</td><td>128,64,32 → 32（每步）</td><td>4,2,1 → 1（每步）</td><td>7 + 5 = <b>12</b></td><td>224 + 31 = 255</td><td><b>100%</b> / 19.38%</td></tr>
+</table>
+
+<p>两版做的<b>有效加法完全一样</b>（255 次 = 256 个元素归约成 1 个），但 A 发射 <b>47</b> 条、B 只发射 <b>12</b> 条 → <b>3.917 倍</b>。A 还要执行 8 次 <code>__syncthreads()</code>，B 只要 3 次。<b>这就是第 10 章「归约怎么写」的全部内容</b>：让活跃线程编号<b>连续</b>而非<b>交错</b>。</p>
+
+<h3>6.3 <code>__syncthreads()</code> 是 block 内屏障，不是 grid 内</h3>
+
+<ul>
+  <li><b>作用域</b>：只同步<b>同一个 block</b>。不同 block 之间没有屏障语义——它们可能在不同 SM、不同时间启动，甚至<b>还没被分配</b>（grid 大于硬件容量时分波执行，§7）。</li>
+  <li><b>语义</b>：block 内<b>所有</b>线程都必须到达同一屏障点，且到达前的 smem/global 写对到达后的读可见。少任何一个线程 → <b>挂死</b>。所以放进 warp 内分歧的分支是<b>错误</b>（上面的死锁片段），建议一律放在分支外。</li>
+  <li><b>想要 grid 级同步</b>：只能靠 kernel 边界、cooperative groups 的 <code>grid.sync()</code>（要求 cooperative launch 且 grid 能一次性全部驻留），或原子 + 自旋（危险）。第 11 章 scan、第 22 章 cluster 会回到这个问题。</li>
+</ul>
+
+<div class="trap">「warp 内 32 lane 天然同步，所以不需要 <code>__syncthreads()</code>」——Volta 之前基本成立，Volta 起有独立线程调度，<b>不再保证</b>。warp 内协作请显式用 <code>__syncwarp()</code> 或带 <code>_sync</code> 后缀的 shuffle/ballot（如上面的 <code>__shfl_down_sync(0xffffffff, ...)</code>）并传对掩码。省掉同步原语换来的「性能」在 sm_70+ 上是<b>正确性 bug</b>。</div>
+
+<h4>python3 复核（分歧账 + 归约账）</h4>
+
+<pre><code class="language-python"># §6.1：A 路 10 条、B 路 6 条，block=256（8 warp）
+div, uni = 8 * (10 + 6), 10 + 7 * 6      # 分歧：每 warp 走两条路 / 一致：warp0 走 A
+print(div, uni, round(div / uni, 4))
+
+# §6.2：数加法指令的 warp 发射数（A: t%(2*stride)==0；B: t&lt;stride）
+tb = 256
+def count(pred, strides):
+    w = a = 0
+    for s in strides:
+        act = [t for t in range(tb) if pred(t, s)]
+        w += len(set(t // 32 for t in act)); a += len(act)
+    return w, a
+tot_a, adds_a = count(lambda t, s: t % (2*s) == 0, [1,2,4,8,16,32,64,128])
+tot_b, adds_b = count(lambda t, s: t &lt; s, [128,64,32])
+sh = sh_adds = 0; off = 16               # B 的 shuffle 收尾
+while off &gt; 0: sh += 1; sh_adds += off; off //= 2
+print("A", tot_a, adds_a, round(adds_a/(tot_a*32)*100, 2))
+print("B", tot_b, adds_b, round(adds_b/(tot_b*32)*100, 2), "| shuffle", sh, sh_adds)
+print("B total", tot_b+sh, "ratio", round(tot_a/(tot_b+sh), 3))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴）：<br>
+128 52 2.4615<br>
+A 47 255 16.95<br>
+B 7 224 100.0 | shuffle 5 31<br>
+B total 12 ratio 3.917<br>
+与上表逐格一致：分歧 128 vs 一致 52（2.4615×）；归约 A 版 47 条 / 16.95% lane 利用率，B 版 7+5=12 条 / smem 阶段 100%，比值 3.917。</p>
+
+<h2 id="wave">7. wave quantization 与 tail effect</h2>
+
+<p>占用率讲的是「一个 SM 上同时驻留多少 block」。但 grid 通常有几千上万个 block，硬件装不下，只能<b>分波</b>执行。这一节算<b>波与波之间</b>的浪费——它和占用率是<b>两个独立的折扣</b>，会相乘。</p>
+
+<h3>7.1 一波容量与波数</h3>
+
+<div class="formula">
+\[ C = \text{blocks}_{sm} \times N_{SM},\qquad \text{waves} = \Big\lceil \frac{G}{C} \Big\rceil,\qquad \eta_{\text{tail}} = \frac{G}{\text{waves} \times C} \]
+</div>
+
+<p>\(G\) 是 grid 的 block 数，\(N_{SM}\) 取自表 0-1（108 / 132 / 128）。\(\eta_{\text{tail}}\) 是「把整个 kernel 的执行时间摊平后，硬件槽位的平均利用率」。</p>
+
+<div class="infer">模型假设：① 所有 block 执行时间<b>相等</b>；② 一波跑完才开下一波（实际硬件是<b>滑动窗口</b>：某 block 一结束就立刻补一个新的进来）。所以 \(\eta_{\text{tail}}\) 是<b>保守下界</b>，真实利用率通常更高，尤其当 block 时长方差大时；但对「所有 block 干一样多的活、kernel 很短」的常见情形（elementwise、归约第一段）估计相当接近。它的价值是告诉你<b>grid 尺寸该怎么选</b>，不是预测绝对时间。</div>
+
+<h3>7.2 手算：A100，grid = 220</h3>
+
+<p>沿用 §4.3 情形 A 的配置（256 线程/block、96 regs/thread）→ \(\text{blocks}_{sm} = 2\)。</p>
+
+<ol>
+  <li>一波容量 \(C = 2 \times 108 = \mathbf{216}\) → \(\text{waves} = \lceil 220/216 \rceil = \mathbf{2}\)。</li>
+  <li>第一波跑 216 个，第二波只剩 \(220 - 216 = \mathbf{4}\) 个 block，落在 4 个 SM 上，另外 <b>104 个 SM 完全空闲</b>（4/108 = 3.70%）。</li>
+  <li>\(\eta_{\text{tail}} = 220 / (2 \times 216) = 220/432 = \mathbf{50.93\%}\)。</li>
+</ol>
+
+<div class="keypoint"><b>多写 4 个 block（220 vs 216，工作量只多 1.85%），执行时间却翻倍。</b>这就是 tail effect 的残酷之处：代价不是按工作量比例算的，而是按<b>波数</b>算的。grid 尺寸落在「一波容量整数倍 + 一点点」是最差的位置。</div>
+
+<h3>7.3 一张表看清锯齿</h3>
+
+<p>A100、\(C = 216\)，扫几个 grid 尺寸：</p>
+
+<table>
+<tr><th>grid \(G\)</th><th>波数</th><th>末波 block 数</th><th>\(\eta_{\text{tail}}\)</th><th>点评</th></tr>
+<tr><td>216</td><td>1</td><td>216</td><td><b>100.00%</b></td><td>正好一波，完美</td></tr>
+<tr><td>217</td><td>2</td><td>1</td><td><b>50.23%</b></td><td>多 1 个 block，时间翻倍，最差位置</td></tr>
+<tr><td>220</td><td>2</td><td>4</td><td><b>50.93%</b></td><td>本节手算例</td></tr>
+<tr><td>433</td><td>3</td><td>1</td><td><b>66.82%</b></td><td>又是「整数倍 + 1」；432 则两波都满 = 100%</td></tr>
+<tr><td>1024</td><td>5</td><td>160</td><td><b>94.81%</b></td><td>波数多了，末波浪费被摊薄</td></tr>
+</table>
+
+<p>规律：<b>波数越多，tail 的相对伤害越小</b>（\(G \gg C\) 时 \(\eta_{\text{tail}} \to 1\)）。所以 tail effect 主要伤害<b>小 grid</b>——而小 grid 恰恰是 LLM decode、小 batch 推理、归约/scan 最后几段的常态。</p>
+
+<h3>7.4 三种解法</h3>
+
+<ol>
+  <li><b>把 grid 凑成 \(C\) 的整数倍。</b>需知道 \(\text{blocks}_{sm}\)（<code>cudaOccupancyMaxActiveBlocksPerMultiprocessor</code>）与 \(N_{SM}\)（<code>cudaDeviceGetAttribute</code>）。缺点：问题规模不一定允许。</li>
+  <li><b>grid-stride loop + persistent kernel。</b>启动<b>正好</b> \(C\) 个 block，每个 block 循环处理多个数据块。波数恒为 1，tail 消失，block 数与问题规模解耦。第 5、6 章反复用这个骨架。</li>
+  <li><b>让 block 更小、更多。</b>\(C\) 变大后同样 \(G\) 的波数变少、末波占比变小。但会撞 §4 的 ④ 硬上限，且小 block 的 smem 复用效率更低——是权衡，不是免费午餐。</li>
+</ol>
+
+<h4>python3 复核</h4>
+
+<pre><code class="language-python">import math
+C = 108 * 2                      # A100：108 SM × 2 block/SM（§4.3 情形 A）
+for grid in (216, 217, 220, 432, 433, 1024):
+    w = math.ceil(grid / C)
+    print(grid, w, grid - (w - 1) * C, round(grid / (w * C) * 100, 2))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；列为 grid、波数、末波 block 数、tail 利用率%）：<br>
+216 1 216 100.0<br>
+217 2 1 50.23<br>
+220 2 4 50.93<br>
+432 2 216 100.0<br>
+433 3 1 66.82<br>
+1024 5 160 94.81<br>
+六个 grid 的波数与 tail 利用率与 §7.3 表一致（432 即表中「两波都满 = 100%」），手算锚点 <b>220/(2×216) = 50.93%</b> 复核通过。</p>
+
+<h2 id="demo">8. 交互 demo：占用率四上限 + 波次装箱</h2>
+
+<p>本章的账本工具，原型与第 0 篇 roofline 计算器一致（<b>滑块 → SVG 变换</b>）。拖三个滑块 + 选 GPU，四条 bar 实时重算，<b>最短的那条变红并标「瓶颈」</b>；下方给出占用率读数与 <code>grid = 1024</code> 的波数、tail 利用率。硬件常数取自 <a href="pmpp-t0-overview.html#hw">表 0-1</a>，公式与 §4.5 的 python 镜像<b>逐字一致</b>（已用 node 对拍，见页尾说明）。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c04p-reg" data-p="reg">寄存器瓶颈 256线程/96regs</button>
+    <button type="button" id="c04p-loose" data-p="loose">寄存器宽松 256/64</button>
+    <button type="button" id="c04p-smem" data-p="smem">smem 瓶颈 256/48regs/48KB</button>
+    <button type="button" id="c04p-full" data-p="full">满占用 1024/32regs/0KB</button>
+    <button type="button" id="c04p-4090" data-p="p4090">4090 上限 1536 驻留线程</button>
+    <button type="button" id="c04p-bsm" data-p="bsm">撞 B_sm 硬上限 32线程</button>
+  </div>
+  <div class="ctl">
+    <label>GPU
+      <select id="c04s-gpu">
+        <option value="a100" selected>A100 SXM4 80GB</option>
+        <option value="h100">H100 SXM5 80GB</option>
+        <option value="4090">RTX 4090</option>
+      </select>
+    </label>
+    <label for="c04s-threads">threads/block
+      <input id="c04s-threads" type="range" min="32" max="1024" step="32" value="256">
+      <span class="val" id="c04v-threads">256</span>
+    </label>
+    <label for="c04s-regs">regs/thread
+      <input id="c04s-regs" type="range" min="16" max="255" step="1" value="96">
+      <span class="val" id="c04v-regs">96</span>
+    </label>
+    <label for="c04s-smem">smem/block (KB)
+      <input id="c04s-smem" type="range" min="0" max="96" step="1" value="0">
+      <span class="val" id="c04v-smem">0</span>
+    </label>
+  </div>
+  <div class="out-grid" id="c04dm-out"></div>
+  <p class="dnote" id="c04dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c04dm-svg" viewBox="0 0 900 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="占用率四上限条形图与 grid=1024 的波次装箱图，随滑块实时重算">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">占用率四上限与波次装箱（拖滑块实时重算）</text>
+  <text id="c04dm-sub" x="40" y="48" font-size="11" fill="#5a6272">A100 SXM4 80GB · 256 线程/block · 96 regs/thread · 0 KB smem/block</text>
+  <text x="190" y="70" font-size="11" fill="#5a6272">每 SM 可驻留 block 数（刻度 0–32，超出截断）</text>
+
+  <text x="182" y="101" font-size="12" fill="#1a1f2e" text-anchor="end">① 寄存器上限</text>
+  <rect id="c04dm-barR" x="190" y="82" width="32.5" height="28" fill="#f6c9c4" stroke="#b3261e" stroke-width="1.4" rx="3"/>
+  <text id="c04dm-valR" x="720" y="101" font-size="12" fill="#1a1f2e">2</text>
+  <text id="c04dm-badgeR" x="782" y="101" font-size="12" font-weight="bold" fill="#b3261e">瓶颈</text>
+
+  <text x="182" y="147" font-size="12" fill="#1a1f2e" text-anchor="end">② 共享内存上限</text>
+  <rect id="c04dm-barS" x="190" y="128" width="520" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text id="c04dm-valS" x="720" y="147" font-size="12" fill="#1a1f2e">不限</text>
+  <text id="c04dm-badgeS" x="782" y="147" font-size="12" fill="#5a6272">余量 ∞</text>
+
+  <text x="182" y="193" font-size="12" fill="#1a1f2e" text-anchor="end">③ 线程数上限</text>
+  <rect id="c04dm-barT" x="190" y="174" width="130" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text id="c04dm-valT" x="720" y="193" font-size="12" fill="#1a1f2e">8</text>
+  <text id="c04dm-badgeT" x="782" y="193" font-size="12" fill="#5a6272">余量 4.0×</text>
+
+  <text x="182" y="239" font-size="12" fill="#1a1f2e" text-anchor="end">④ block 硬上限 B_sm</text>
+  <rect id="c04dm-barB" x="190" y="220" width="520" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text id="c04dm-valB" x="720" y="239" font-size="12" fill="#1a1f2e">32</text>
+  <text id="c04dm-badgeB" x="782" y="239" font-size="12" fill="#5a6272">余量 16.0×</text>
+
+  <text x="182" y="285" font-size="12" fill="#1a1f2e" text-anchor="end">占用率</text>
+  <rect x="190" y="270" width="520" height="22" fill="#eef3fc" stroke="#c9d4ea" stroke-width="1" rx="3"/>
+  <rect id="c04dm-occbar" x="190" y="270" width="130" height="22" fill="#e8862a" rx="3"/>
+  <text id="c04dm-occval" x="720" y="286" font-size="12" font-weight="bold" fill="#1a1f2e">25.0%</text>
+  <text id="c04dm-occhint" x="782" y="286" font-size="11" fill="#5a6272">16 / 64 warp</text>
+
+  <text id="c04dm-wavehdr" x="40" y="322" font-size="12" font-weight="bold" fill="#163a86">grid = 1024 blocks 的波次装箱</text>
+  <rect x="190" y="332" width="520" height="24" fill="#f0f2f6" stroke="#d8dde6" stroke-width="1" rx="3"/>
+  <rect id="c04dm-wavegood" x="190" y="332" width="492.6" height="24" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="3"/>
+  <rect id="c04dm-wavewaste" x="682.6" y="332" width="27.4" height="24" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.1" rx="3"/>
+  <text id="c04dm-wavegoodtxt" x="190" y="376" font-size="11" fill="#1f7a49">有效 1024 block（94.8%）</text>
+  <text id="c04dm-wavewastetxt" x="710" y="376" font-size="11" fill="#e8862a" text-anchor="end">空转 56 block</text>
+  <text id="c04dm-wavetxt" x="190" y="398" font-size="11" fill="#5a6272">波数 = ceil(1024 / 216) = 5，末波 160 block（末波容量 216）</text>
+  <text x="40" y="424" font-size="11" fill="#5a6272">口径：block 分配到 SM 后驻留到结束；波次模型假设各 block 等长（推断）</text>
+</svg>
+</div>
+<p class="cap"><b>图 4-4</b>｜动态占用率与波次装箱。上半四条 bar 是 §4.2 的四个上限，<b>红色那条是瓶颈</b>（并列最小时同时标红，如「满占用」预置里 ①③ 都是 2）。bar 刻度上限固定 32（三代 \(B_{sm}\) 的最大值），超出截断但读数给真实值。中间绿/橙条是占用率。下半把 <code>grid = 1024</code> 装进「波数 × 一波容量」个槽位：绿色是真正干活的 block，橙色是<b>末波空转的槽位</b>。</p>
+
+<h3>8.1 六个预置的账，先手算再对</h3>
+
+<table>
+<tr><th>预置</th><th>GPU / \(T_b\) / \(R_t\) / \(S_b\)</th><th>①②③④</th><th>blocks/SM</th><th>occupancy</th><th>一波容量 \(C\)</th><th>grid=1024 波数</th><th>\(\eta_{\text{tail}}\)</th></tr>
+<tr><td>寄存器瓶颈</td><td>A100 / 256 / 96 / 0</td><td>2, ∞, 8, 32</td><td>2</td><td><b>25%</b>（16 warp）</td><td>216</td><td>5</td><td>94.81%</td></tr>
+<tr><td>寄存器宽松</td><td>A100 / 256 / 64 / 0</td><td>4, ∞, 8, 32</td><td>4</td><td><b>50%</b>（32 warp）</td><td>432</td><td>3</td><td>79.01%</td></tr>
+<tr><td>smem 瓶颈</td><td>A100 / 256 / 48 / 48 KB</td><td>5, 3, 8, 32</td><td>3</td><td><b>37.5%</b>（24 warp）</td><td>324</td><td>4</td><td>79.01%</td></tr>
+<tr><td>满占用</td><td>A100 / 1024 / 32 / 0</td><td>2, ∞, 2, 32</td><td>2</td><td><b>100%</b>（64 warp）</td><td>216</td><td>5</td><td>94.81%</td></tr>
+<tr><td>4090 上限</td><td>4090 / 512 / 32 / 0</td><td>4, ∞, 3, 24</td><td>3</td><td><b>100%</b>（48 warp）</td><td>384</td><td>3</td><td>88.89%</td></tr>
+<tr><td>撞 B_sm</td><td>A100 / 32 / 32 / 0</td><td>64, ∞, 64, 32</td><td>32</td><td><b>50%</b>（32 warp）</td><td>3456</td><td>1</td><td>29.63%</td></tr>
+</table>
+
+<p>两个值得停下来看的点：</p>
+
+<ul>
+  <li><b>「满占用」和「寄存器瓶颈」occupancy 差 4 倍，但 \(\eta_{\text{tail}}\) 一模一样（94.81%）。</b>两者 \(\text{blocks}_{sm}\) 都是 2 → 一波容量都是 216。<b>占用率和 tail 是两个独立的折扣</b>：前者管「一波里每个 SM 塞多满」，后者管「最后一波塞多满」，总效率是两者相乘。</li>
+  <li><b>「4090 上限」预置的 threads/block 是 512，不是 1536。</b>1536 是 \(T_{sm}\)（每 SM 上限），每 block 上限恒为 1024（§1.3 陷阱）。3 个 512 线程的 block 恰好凑满 1536 → 48 warp → 100%。而「撞 B_sm」预置反过来：32 线程的小 block 让 ①③ 都算出 64，却被 ④ 的 32 卡死，SM 上只有 1024 线程（上限的一半），grid 侧一波容量却高达 3456，1024 个 block 只填了 29.6%——<b>两头都亏</b>。</li>
+</ul>
+
+<div class="trap">demo 的 smem 滑块上限 96 KB 是<b>教学取值</b>，不是硬件上限：表 0-1 的 \(S_{sm}\) 是 A100 164 / H100 228 / 4090 100 KB，而<b>单个 block</b> 能申请的上限还要减去驱动保留量，且超过 48 KB 时必须用动态 smem 并显式调 <code>cudaFuncSetAttribute</code> opt-in。demo 不做这些修正，只演示 §4.2 的朴素公式（原因见 §5.1）。</div>
+
+<h2 id="eng">9. 工程侧栏：Ampere/Hopper 差异、发射率模型、怎么读真实占用率</h2>
+
+<div class="eng">
+
+<h3>9.1 Ampere / Hopper / Ada 的 SM 差异（全部取自表 0-1）</h3>
+
+<p>只列与<b>本章调度账</b>直接相关的行，完整表见 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4</a>。</p>
+
+<table>
+<tr><th>参数</th><th>A100 SXM4（sm_80）</th><th>H100 SXM5（sm_90）</th><th>RTX 4090（sm_89）</th><th>对调度/占用率的影响</th></tr>
+<tr><td>SM 数 \(N_{SM}\)</td><td>108</td><td>132</td><td>128</td><td>决定一波容量 \(C\)，进而决定 tail（§7）</td></tr>
+<tr><td>FP32 lane / SM</td><td>64</td><td>128</td><td>128</td><td>每分区 16 → 32 lane，FP32 warp 指令的 \(I\) 从 2 变 1（§9.2）</td></tr>
+<tr><td>Tensor Core</td><td>第 3 代</td><td>第 4 代</td><td>第 4 代</td><td>Hopper 引入 <b>wgmma</b>（warpgroup 级），操作数可直接来自 smem</td></tr>
+<tr><td>\(S_{sm}\)</td><td>164 KB</td><td>228 KB</td><td>100 KB</td><td>Hopper 的 ② 上限宽松 39%；4090 最紧</td></tr>
+<tr><td>\(T_{sm}\) / \(W_{sm}\)</td><td>2048 / 64</td><td>2048 / 64</td><td><b>1536 / 48</b></td><td>4090 分母小，同样驻留 warp 数占用率<b>更高</b>——跨卡比百分比要小心</td></tr>
+<tr><td>\(B_{sm}\)</td><td>32</td><td>32</td><td><b>24</b></td><td>4090 更容易撞 ④ 硬上限</td></tr>
+</table>
+
+<div class="infer"><b>Hopper 的 wgmma 是 warpgroup 级指令：一个 warpgroup = 4 条 warp = 128 条线程</b>，协同发出一条矩阵乘加，累加器分布在这 128 条线程的寄存器里。因此 Hopper 上的高性能 GEMM/attention kernel，<code>threads/block</code> 通常取 <b>128 的倍数</b>（128 / 256 / 384），让整数个 warpgroup 恰好填满一个 block，不出现「半个 warpgroup」的浪费。这是<b>工程实践推断</b>而非硬件强制（硬件允许任意 32 倍数），但它解释了为什么 CUTLASS 3.x 的 Hopper kernel 配置里 CTA 线程数几乎都是 128 的倍数。第 23 章拆开讲 warpgroup / warp / instruction 三级 tile。</div>
+
+<h3>9.2 从「4 个 warp 调度器」反推需要多少就绪 warp</h3>
+
+<p>三代硬件每 SM 都是 <b>4 个 warp 调度器</b>，每个每周期最多发 <b>1 条</b> warp 指令。把这条结构常数与 FP32 lane 数结合就能反推「打满 FP32 需要多少就绪 warp」：① lane/SM ÷ 4 = lane/分区（A100 是 16，H100/4090 是 32）；② 一条 warp 指令有 32 lane，分区只有 16 lane 时要占 <b>2 周期</b>（\(I=2\)），32 lane 时占 1 周期；③ 取 FFMA 依赖延迟 \(L=4\)（推断值），按 \(N \ge L/I\) 得每分区需求；④ 乘 4 个分区、除以 \(W_{sm}\)。</p>
+
+<table>
+<tr><th>GPU</th><th>lane / SM</th><th>lane / 分区</th><th>\(I\)</th><th>每分区需就绪 warp</th><th>每 SM 需</th><th>occupancy</th></tr>
+<tr><td>A100</td><td>64</td><td>16</td><td>2</td><td>2</td><td><b>8</b></td><td>8/64 = <b>12.5%</b></td></tr>
+<tr><td>H100</td><td>128</td><td>32</td><td>1</td><td>4</td><td><b>16</b></td><td>16/64 = <b>25%</b></td></tr>
+<tr><td>RTX 4090</td><td>128</td><td>32</td><td>1</td><td>4</td><td><b>16</b></td><td>16/48 = <b>33.3%</b></td></tr>
+</table>
+
+<div class="infer">这是<b>高度简化的模型</b>：① 只算 FP32 FFMA，忽略 INT32/LSU/SFU/Tensor Core 抢发射口；② 假设<b>纯依赖链</b>，线程内有 ILP 时需求按 \(k\) 倍下降；③ \(L=4\) 是教学假设；④ 忽略 bank 冲突与指令缓存 miss。<b>本表不用于反推峰值 FLOPS</b>——全系列一律采用表 0-1 的官方峰值。用途是数量级直觉：打满 FP32 只需 8–16 条就绪 warp，远低于 64 条上限，「占用率 100%」对算力瓶颈 kernel 几乎总是过剩。</div>
+
+<h3>9.3 真实工程里怎么读占用率</h3>
+
+<h4>第一步：编译期看资源用量</h4>
+
+<pre><code class="language-bash"># 教学示意命令：本机（darwin/arm64）无 nvcc，未执行。
+nvcc -arch=sm_80 -Xptxas -v -c my_kernel.cu -o my_kernel.o
+# -Xptxas -v 让后端报告每个 kernel 的资源用量；看 spill 详情再加 -Xptxas -warn-spills
+</code></pre>
+
+<pre><code class="language-plaintext"># 示意输出格式（非本机实测，数值为教学构造，用于说明怎么读）：
+ptxas info    : Compiling entry function '_Z12vecadd_ilp4PKfS0_Pfi' for 'sm_80'
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, 384 bytes cmem[0]
+</code></pre>
+
+<p>怎么读这两组数：</p>
+
+<ul>
+  <li><b>Used 40 registers</b>：这就是 §4 公式里的 \(R_t\)。A100、256 线程/block → \(\lfloor 65536/(40 \times 256) \rfloor = 6\) 个 block → 48 warp → 75%。<b>40 是 8 的倍数</b>，所以 §5.1 的粒度修正在此例不改变结果。</li>
+  <li><b>spill stores / loads</b>：寄存器不够时编译器把变量溢出到 <b>local memory</b>——它物理上在<b>显存</b>里（经 L1/L2 缓存）。<b>非零 spill 是红灯</b>：你以为省了寄存器提高了占用率，实际把访存量加上去了，常常净亏；<code>__launch_bounds__</code> 用过头就会这样。<b>stack frame</b> 非零同理，通常意味着无法内联的调用或动态索引的局部数组。</li>
+</ul>
+
+<h4>第二步：运行时问 driver</h4>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 CUDA 工具链，未编译未运行。
+// 拿「真实占用率」的正确方式：driver 内部用了真实的分配粒度表。
+int blocks_per_sm = 0;
+cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+    &amp;blocks_per_sm, my_kernel, /*blockSize=*/256, /*dynamicSMem=*/0);
+int sm_count = 0;
+cudaDeviceGetAttribute(&amp;sm_count, cudaDevAttrMultiProcessorCount, 0);
+int wave_capacity = blocks_per_sm * sm_count;   // §7 的 C
+// grid 取 wave_capacity 的整数倍，或启动 wave_capacity 个 block 配 grid-stride loop（§7.4）。
+</code></pre>
+
+<h4>第三步：Nsight Compute 的两个占用率不是一回事</h4>
+
+<table>
+<tr><th>指标</th><th>含义</th><th>受什么影响</th><th>怎么用</th></tr>
+<tr><td><b>Theoretical Occupancy</b></td><td>按寄存器/smem/block 尺寸算出的<b>稳态上限</b>，即 §4 公式（含粒度修正）</td><td>只受编译产物与 launch 配置影响，<b>与运行时行为无关</b></td><td>判断「配置是否合理」；改 <code>__launch_bounds__</code> / tile 后看它变没变</td></tr>
+<tr><td><b>Achieved Occupancy</b></td><td>执行期间<b>实际平均</b>活跃 warp / \(W_{sm}\)，按周期加权</td><td>额外受 <b>tail</b>（§7）、<b>block 时长方差</b>、<b>分歧</b>（§6）、启动/收尾斜坡影响</td><td>判断「跑起来有没有浪费」；它 ≤ Theoretical</td></tr>
+</table>
+
+<div class="keypoint"><b>Achieved 明显低于 Theoretical，几乎总是 tail 或负载不均。</b>例如 §7.2 的 grid=220：Theoretical 是 25%（每 SM 2 block × 8 warp = 16 warp），但第二波只有 4 个 SM 在干活，按时间加权的 Achieved 会掉到约一半。<b>这时去调寄存器是完全错误的方向</b>——该调的是 grid 尺寸（§7.4）。Nsight Compute 把这两个数并排给出，先看它们的<b>差</b>，再看绝对值。</div>
+
+<h3>9.4 <code>__launch_bounds__</code>：反向约束寄存器分配</h3>
+
+<p>正常流程是「编译器决定寄存器用量 → 占用率被动确定」。<code>__launch_bounds__</code> 把因果<b>反过来</b>：你先声明想要的驻留密度，编译器据此<b>限制</b>寄存器分配。</p>
+
+<pre><code class="language-cpp">// 教学简化示意，未编译未运行。
+__global__ __launch_bounds__(256, 4)   // maxThreadsPerBlock=256, minBlocksPerMultiprocessor=4
+void my_kernel(/* ... */) { /* ... */ }
+// 寄存器预算上限 = floor(65536 / (256*4)) = 64
+// 于是占用率被「保证」到至少 4 block/SM = 32 warp = 50%（A100，忽略粒度）
+// 只给第一参数 __launch_bounds__(1024)：只约束 block 尺寸，不约束驻留密度。
+</code></pre>
+
+<table>
+<tr><th>参数</th><th>含义</th><th>编译器据此做什么</th><th>风险</th></tr>
+<tr><td><code>maxThreadsPerBlock</code></td><td>承诺启动时 block 不超过这个尺寸</td><td>允许按更小的 block 优化寄存器分配</td><td>实际启动更大 block → <b>启动失败</b></td></tr>
+<tr><td><code>minBlocksPerMultiprocessor</code></td><td>希望每 SM 至少驻留这么多 block</td><td>把每线程寄存器压到 \(\lfloor R_{sm}/(T_b \cdot \text{minBlocks}) \rfloor\) 以内</td><td>压过头 → <b>spill 到显存</b>，占用率上去了但访存量爆炸，净亏</td></tr>
+</table>
+
+<p>编译选项 <code>-maxrregcount=N</code> 也能限寄存器，但它对<b>所有</b> kernel 生效、粒度太粗，会误伤本来不缺寄存器的 kernel——优先用 per-kernel 的 <code>__launch_bounds__</code>。</p>
+
+<p><b>使用顺序</b>：① 先不加约束编译，看 <code>-Xptxas -v</code> 的 registers 与 spill；② 用 §4 公式算占用率，判断瓶颈是不是寄存器；③ 若是，<b>逐步</b>收紧 <code>minBlocksPerMultiprocessor</code>（2 → 3 → 4），每次检查 spill；④ 一旦 spill 出现就<b>退回去</b>，改用 §5.2 的 ILP 或第 5 章的 tiling。<b>不要一步到位追求 100%</b>。</p>
+
+<h3>9.5 接续阅读</h3>
+
+<ul>
+  <li><a href="pmpp-c05-memory-locality.html">第 5 章 Memory architecture and data locality</a> 与 <a href="pmpp-c06-performance.html">第 6 章 Performance considerations</a>：前者让 ② 上限（smem）变成主角——tile 尺寸怎么选、bank conflict 怎么来；后者给出 32 B sector / 128 B cache line 口径，把 §5.2 的「在途字节」修正成「在途事务」。</li>
+  <li><a href="pmpp-c10-reduction.html">第 10 章 Reduction</a> 与 <a href="pmpp-c23-advanced-matmul.html">第 23 章 Advanced matmul</a>：前者把 §6.2 的两版归约展开成完整骨架；后者讲 warpgroup（128 线程）级 wgmma、三级 tile、以及为什么高性能 GEMM 故意跑在低占用率。</li>
+  <li>仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 报告</a>（Shape 三元组如何把四个上限变成模板参数）、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a> 与 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>（真实 attention kernel 的 occupancy / ILP / smem 取舍）。</li>
+</ul>
+
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>block 和 warp 分别是什么单位？为什么 <code>__shared__</code> 的作用域是 block？<span class="ans">→ block 是<b>调度与资源分配</b>单位（整块落到一个 SM、一次性预留、驻留到结束不迁移）；warp 是<b>硬件执行</b>单位（32 线程一起发射）。smem 物理上就在单个 SM 的 SRAM 里（§1.2）。</span></li>
+  <li>SIMT 与 SIMD 的核心差别？「硬件允许分歧」的代价？<span class="ans">→ SIMD 操作一个宽向量寄存器；SIMT 操作 32 个各有独立寄存器与地址的线程。代价是分歧时两条路径<b>串行相加</b>（不是 max），inactive lane 照样消耗发射周期（§2、§6.1）。</span></li>
+  <li>写出四上限公式，并给出 A100、256 线程/block、96 regs/thread 的结果。<span class="ans">→ \(\min(\lfloor R_{sm}/(R_t T_b)\rfloor, \lfloor S_{sm}/S_b\rfloor, \lfloor T_{sm}/T_b\rfloor, B_{sm})\)；代入 \(\min(2,\infty,8,32)=2\) block → 512 线程 → 16 warp → <b>25%</b>，瓶颈是寄存器（§4.3）。</span></li>
+  <li>\(L=400\)、\(I=1\) 时需要多少就绪 warp？A100 给得起吗？<span class="ans">→ \(400\) 条，而 \(W_{sm}=64\)，<b>给不起</b>。必须靠每线程多个在途请求：\(N \ge L/(I\cdot k)\)，\(k=8\) 时降到 50 条（§3.2）。</span></li>
+  <li>「占用率 100% 一定比 25% 快」错在哪？给一个定量反例。<span class="ans">→ 另一条腿是 ILP。A100 上 16 warp × ILP 4 与 64 warp × ILP 1 都提供 8192 B 在途，都超过 Little's law 门槛 5355.9 B/SM，<b>带宽达成率相同</b>，但前者占用率只有 25%（§5.2）。</span></li>
+  <li><code>threadIdx.x &lt; 16</code> 与 <code>threadIdx.x / 32 == 0</code> 哪个分歧？<span class="ans">→ 前者<b>分歧</b>（每条 warp 内 16 真 16 假）；后者<b>不分歧</b>（warp 0 全真、其余全假）。分歧是 warp 内的事（§6.1）。</span></li>
+  <li><code>__syncthreads()</code> 放进分歧分支会怎样？grid 级同步怎么办？<span class="ans">→ 其余线程永远到不了屏障 → <b>挂死</b>。grid 级只能靠 kernel 边界、cooperative groups 的 <code>grid.sync()</code>（要求 grid 能全部驻留），或原子操作（§6.3）。</span></li>
+  <li>A100、每 SM 驻留 2 block，grid = 220 的 tail 利用率？怎么修？<span class="ans">→ \(C=216\)，波数 2，末波 4 block，\(\eta = 220/432 = \mathbf{50.93\%}\)。修法：grid 凑成 216 的整数倍、persistent kernel + grid-stride loop、或减小 block 让 \(C\) 变大（§7）。</span></li>
+  <li>Theoretical 与 Achieved Occupancy 差很多，往哪查？<span class="ans">→ 查 <b>tail 与负载不均</b>，不是查寄存器（§9.3）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>四上限手算（H100）。</b>H100 SXM5，<code>threads/block = 512</code>。<br>
+    (a) regs/thread = 80、smem/block = 64 KB，求四个上限、blocks/SM、驻留 warp、occupancy，并指出瓶颈。<br>
+    (b) 把 regs/thread 降到 64，其余不变，occupancy 变成多少？瓶颈换人了吗？<br>
+    (c) 要让 occupancy 达到 100%，regs/thread 最多能是多少（smem 降到 32 KB）？</li>
+  <li><b>tail effect（RTX 4090）。</b>4090，<code>threads/block = 256</code>、regs/thread = 40、不用 smem。<br>
+    (a) 求 blocks/SM 与 occupancy。<br>
+    (b) 求一波容量 \(C\)。<br>
+    (c) grid = 1000 时的波数、末波 block 数、\(\eta_{\text{tail}}\)。<br>
+    (d) 给出<b>两个</b>不同的 grid 值使 \(\eta_{\text{tail}} = 100\%\)，并说明「把 grid 从 1000 改成 768」是赚还是亏（假设每 block 工作量不变，总工作量随 grid 线性变化）。</li>
+  <li><b>延迟隐藏与 ILP。</b>设某 kernel 的访存延迟 \(L = 600\) 周期，发射口 \(I = 1\)。<br>
+    (a) 每线程 1 个在途请求时需要多少就绪 warp？A100（\(W_{sm}=64\)）上可行吗？<br>
+    (b) 若占用率拉到 100%（64 warp）、每线程仍只有 1 个在途请求，能掩盖延迟的百分之几？<br>
+    (c) 要完全掩盖，每线程至少需要几个独立在途请求？<br>
+    (d) 用 Little's law 复核 (c)：A100 带宽 2039 GB/s、时钟 1.41 GHz、108 SM，每 SM 需在途多少字节？64 warp × 32 lane × 4 B × \(k\) 是否够？</li>
+  <li><b>分歧账。</b>block = 128 线程（4 条 warp），A 路 20 条指令、B 路 4 条指令。<br>
+    (a) 写 <code>if (threadIdx.x % 32 &lt; 8)</code>：每条 warp 有多少 lane 走 A？总 warp 指令数是多少？A 路的 lane 利用率？<br>
+    (b) 改写成 warp 间一致的形式（只让 warp 0 走 A），总 warp 指令数是多少？比值？<br>
+    (c) 若把 A 路改成「每线程处理 4 个元素、用索引代替分支」（§2.2 手法），分歧还在吗？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>H100：\(R_{sm}=65536\)、\(S_{sm}=233472\,\text{B}\)、\(T_{sm}=2048\)、\(W_{sm}=64\)、\(B_{sm}=32\)。<br>
+    <b>(a)</b> ① \(80\times512=40960\) → \(\lfloor 65536/40960\rfloor=\mathbf{1}\)；② \(\lfloor 233472/65536\rfloor=\lfloor 3.5625\rfloor=\mathbf{3}\)；③ \(\lfloor 2048/512\rfloor=\mathbf{4}\)；④ \(\mathbf{32}\)。\(\min=\mathbf{1}\) block → 512 线程 → 16 warp → <b>25%</b>。<b>瓶颈：寄存器</b>。<br>
+    <b>(b)</b> regs=64 → 每 block 32768 → ①=2。\(\min(2,3,4,32)=2\) → 1024 线程 → 32 warp → <b>50%</b>。瓶颈仍是 ①（2 &lt; 3）。<br>
+    <b>(c)</b> smem=32768 B → ②=\(\lfloor 7.125\rfloor=7\)。100% 需 64 warp = 2048 线程 = 4 个 block，即四个上限都 ≥ 4：③=4、④=32、②=7 已满足；需 \(\lfloor 65536/(R_t\times512)\rfloor\ge4\) → \(R_t\le\mathbf{32}\)。验证：regs=32 → ①=4，\(\min(4,7,4,32)=4\) → 64 warp → <b>100%</b>。注意 (b) 里把 ② 从 3 放宽到 7 对 min 毫无影响——<b>对着长板使劲没用</b>（图 4-3）。</li>
+  <li>4090：\(R_{sm}=65536\)、\(T_{sm}=1536\)、\(W_{sm}=48\)、\(B_{sm}=24\)、\(N_{SM}=128\)。<br>
+    <b>(a)</b> ① \(40\times256=10240\) → \(\lfloor 6.4\rfloor=\mathbf{6}\)；② ∞；③ \(\lfloor 1536/256\rfloor=\mathbf{6}\)；④ 24。\(\min=\mathbf{6}\) → 1536 线程 → 48 warp → <b>100%</b>，<b>① 与 ③ 并列瓶颈</b>。<br>
+    <b>(b)</b> \(C=6\times128=\mathbf{768}\)。<br>
+    <b>(c)</b> \(\lceil 1000/768\rceil=\mathbf{2}\) 波；末波 \(1000-768=\mathbf{232}\)；\(\eta=1000/1536=\mathbf{65.10\%}\)。<br>
+    <b>(d)</b> \(G=768\) 或 \(1536\)（任意 768 的整数倍）。<b>把 1000 改成 768 是亏的</b>：利用率升到 100%，但总工作量少了 23.2%（232/1000），那 232 个 block 的活必须另找地方做。persistent kernel 启动 768 个 block + grid-stride loop 也仍是 2 轮，第二轮 536 个 block 空转。真正收益来自「凑成 768 的整数倍<b>且总工作量不变</b>（调整每 block 元素数）」。陷阱：<b>\(\eta_{\text{tail}}\) 是槽位利用率，不是加速比</b>。</li>
+  <li><b>(a)</b> \(N\ge600/(1\times1)=\mathbf{600}\) 条 warp。A100 上限 64 → <b>不可行</b>（差 9.375 倍）。<br>
+    <b>(b)</b> 600 周期里发射口只发出 64 条，满负荷应发 600 条 → 掩盖 \(64/600=\mathbf{10.67\%}\)。<b>口径提醒</b>：\(I=1\) 是「发射口每周期能发 1 条」，\(L=600\) 是「warp 发完 load 后等 600 周期」，别把两者搞反。<br>
+    <b>(c)</b> \(600/k\le64\) → \(k\ge9.375\) → \(\mathbf{k=10}\)。此时需 60 条 warp ≤ 64，占用率 93.75% 即可完全掩盖。<br>
+    <b>(d)</b> 延迟 \(600/1.41\text{e}9=425.53\,\text{ns}\)；全 GPU 需在途 \(2039\text{e}9\times425.53\text{e}{-9}=867660\,\text{B}\)；每 SM \(867660/108=\mathbf{8033.9\,B}\approx7.85\,\text{KB}\)。供给 \(64\times32\times4\times k=8192k\) B，\(\ge8033.9\) → \(k\ge0.981\) → <b>\(k=1\) 就够</b>。<br>
+    <b>为什么 (c) 要 10、(d) 说 1 就够？</b>口径不同：(c) 要求<b>发射口</b>不空转，(d) 只要求<b>带宽</b>不闲置。访存主导的 kernel 发射口本来就不必每周期发指令，只要数据管道是满的——<b>该优化的是带宽达成率，不是发射口利用率</b>。</li>
+  <li><b>(a)</b> block=128 → 4 条 warp。<code>threadIdx.x % 32 &lt; 8</code> 在<b>每条</b> warp 内都是 lane 0–7 真 → 每 warp <b>8 lane 走 A</b>（<b>25%</b> 利用率），<b>分歧</b>。每 warp 走 A+B=24 条 → 总 \(4\times24=\mathbf{96}\) 条。<br>
+    <b>(b)</b> <code>threadIdx.x / 32 == 0</code> → warp 0 走 A（20 条，100% lane 活跃），warp 1–3 各走 B（4 条）→ \(20+3\times4=\mathbf{32}\) 条。比值 \(96/32=\mathbf{3.0}\)。<br>
+    <b>(c)</b> <b>分歧消失</b>：把「哪些元素走 A」编进索引，warp 内 32 lane 执行<b>同一串</b>指令、只是地址不同——这正是 SIMT 相对 SIMD 的优势，也是 §2.2 与第 10、14 章的通用手法。代价是寄存器用量上升，可能压低占用率（§5.2 的权衡）。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 4 章 Compute architecture and scheduling</b>（仅目录级对应，原书正文未获取，本章为原创中文教学，小节划分为本系列自拟）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Compute Capabilities 附录（硬件上限与分配粒度）、Occupancy Calculator、<code>cudaOccupancyMaxActiveBlocksPerMultiprocessor</code>、<code>__launch_bounds__</code>、warp 同步原语。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html">Programming Guide</a>。</li>
+  <li>NVIDIA 架构白皮书与产品规格：<i>A100 Tensor Core GPU Architecture Whitepaper</i>（SM 四分区、每分区 16 FP32 lane、第 3 代 Tensor Core、192 KB L1+smem 池，<a href="https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf">PDF</a>）；<i>H100 Tensor Core GPU Architecture Whitepaper</i>（第 4 代 Tensor Core、<b>wgmma（warpgroup 级，4 warp = 128 线程）</b>、228 KB smem，<a href="https://resources.nvidia.com/en-us-tensor-core">Hopper 架构资源页</a>）；<i>Ada GPU Architecture Whitepaper</i> 与 RTX 4090 规格（每 SM 128 FP32 lane、\(T_{sm}=1536\)、\(B_{sm}=24\)、100 KB smem，<a href="https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/">产品页</a>）。</li>
+  <li>NVIDIA. <i>Nsight Compute Documentation</i> — Theoretical vs Achieved Occupancy、Launch Statistics、Memory Workload Analysis。<a href="https://docs.nvidia.com/nsight-compute/NsightCompute/index.html">docs.nvidia.com/nsight-compute</a>。</li>
+  <li>Volkov, V. <i>Better Performance at Lower Occupancy</i>. GTC 2010 — §5.2「低占用率 + 高 ILP 也能打满带宽」的经典出处。<a href="https://www.nvidia.com/content/GTC-2010/pdfs/2238_GTC2010.pdf">GTC 2010 PDF</a>。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 / 0-2，本章全部硬件数字的单一来源）、<a href="pmpp-c01-introduction.html">第 1 章</a>、<a href="pmpp-c03-grids-data.html">第 3 章</a>、<a href="pmpp-c05-memory-locality.html">第 5 章</a>、<a href="pmpp-c06-performance.html">第 6 章</a>、<a href="pmpp-c10-reduction.html">第 10 章</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</li>
+  <li>本仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL</a>、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode</a>、<a href="../hub/gpu.html">GPU 主题枢纽</a>。</li>
+  <li><b>数值复核口径：</b>本章全部算术（两个锚点、六个预置、粒度反例、Little's law 表、分歧与归约账、tail 表、发射率表、习题 1–4）均由 python3 独立复核，实跑输出逐字贴在对应片段下方的 <code>.cap</code> 里；demo 的 JS 模型与 §4.5 的 python 模型已用 node 对拍多组参数（含 0 block 的启动失败边界），结果完全一致。<b>本机无 nvcc、无 NVIDIA GPU，所有 CUDA 代码未编译未运行，不声称任何实测加速比。</b></li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c05-memory-locality.html">第 5 章 Memory architecture and data locality</a>——本章的 ② 上限（共享内存）在那里变成主角：tiling 为什么能减少访存、tile 尺寸怎么选才能既省带宽又不撞占用率墙、bank conflict 怎么来又怎么消。配一个「tile 尺寸 → 访存量与 bank conflict」的滑块 demo。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 4 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  /*MODEL-BEGIN*/
+  var HW = {
+    a100: { name: 'A100 SXM4 80GB', R: 65536, S: 164 * 1024, T: 2048, W: 64, B: 32, SM: 108 },
+    h100: { name: 'H100 SXM5 80GB', R: 65536, S: 228 * 1024, T: 2048, W: 64, B: 32, SM: 132 },
+    '4090': { name: 'RTX 4090', R: 65536, S: 100 * 1024, T: 1536, W: 48, B: 24, SM: 128 }
+  };
+  function c04model(gpu, tb, regs, smemKB, grid) {
+    var h = HW[gpu];
+    var needRegs = regs * tb;
+    var needSmem = smemKB * 1024;
+    var capR = Math.floor(h.R / needRegs);
+    var capS = needSmem > 0 ? Math.floor(h.S / needSmem) : Infinity;
+    var capT = Math.floor(h.T / tb);
+    var capB = h.B;
+    var blocks = Math.min(capR, capS, capT, capB);
+    var threads = blocks * tb;
+    var warps = threads / 32;
+    var occ = warps / h.W;
+    var waveCap = blocks * h.SM;
+    var waves = waveCap > 0 ? Math.ceil(grid / waveCap) : 0;
+    var last = waves > 0 ? grid - (waves - 1) * waveCap : 0;
+    var tailUtil = waves > 0 ? grid / (waves * waveCap) : 0;
+    return { h: h, capR: capR, capS: capS, capT: capT, capB: capB, blocks: blocks,
+             threads: threads, warps: warps, occ: occ, waveCap: waveCap, waves: waves,
+             last: last, tailUtil: tailUtil, needRegs: needRegs, needSmem: needSmem };
+  }
+  /*MODEL-END*/
+
+  var GRID = 1024, BARX = 190, BARW = 520, SCALE = 32;
+  var ROWS = [
+    { key: 'capR', bar: 'c04dm-barR', val: 'c04dm-valR', badge: 'c04dm-badgeR', name: '寄存器' },
+    { key: 'capS', bar: 'c04dm-barS', val: 'c04dm-valS', badge: 'c04dm-badgeS', name: '共享内存' },
+    { key: 'capT', bar: 'c04dm-barT', val: 'c04dm-valT', badge: 'c04dm-badgeT', name: '线程数' },
+    { key: 'capB', bar: 'c04dm-barB', val: 'c04dm-valB', badge: 'c04dm-badgeB', name: 'block 硬上限' }
+  ];
+  var PRE = {
+    reg: ['a100', 256, 96, 0],
+    loose: ['a100', 256, 64, 0],
+    smem: ['a100', 256, 48, 48],
+    full: ['a100', 1024, 32, 0],
+    p4090: ['4090', 512, 32, 0],
+    bsm: ['a100', 32, 32, 0]
+  };
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function barWidth(v) {
+    var c = v > SCALE ? SCALE : v;
+    if (!(c > 0)) return 0;
+    return c / SCALE * BARW;
+  }
+
+  function render() {
+    var gpu = g('c04s-gpu').value;
+    var tb = parseInt(g('c04s-threads').value, 10);
+    var regs = parseInt(g('c04s-regs').value, 10);
+    var smem = parseInt(g('c04s-smem').value, 10);
+    var m = c04model(gpu, tb, regs, smem, GRID);
+
+    txt('c04v-threads', String(tb));
+    txt('c04v-regs', String(regs));
+    txt('c04v-smem', String(smem));
+    txt('c04dm-sub', m.h.name + ' · ' + tb + ' 线程/block · ' + regs + ' regs/thread · ' + smem + ' KB smem/block');
+
+    var i, r, cap, w, isMin;
+    for (i = 0; i < ROWS.length; i++) {
+      r = ROWS[i];
+      cap = m[r.key];
+      w = barWidth(cap);
+      isMin = (cap === m.blocks);
+      set(r.bar, 'width', w.toFixed(1));
+      set(r.bar, 'fill', isMin ? '#f6c9c4' : '#dfe6f6');
+      set(r.bar, 'stroke', isMin ? '#b3261e' : '#2456c4');
+      set(r.bar, 'stroke-width', isMin ? '1.4' : '1.2');
+      txt(r.val, cap === Infinity ? '不限' : String(cap));
+      if (isMin) {
+        txt(r.badge, '瓶颈');
+        set(r.badge, 'fill', '#b3261e');
+        set(r.badge, 'font-weight', 'bold');
+      } else {
+        txt(r.badge, m.blocks > 0 ? ('余量 ' + (cap === Infinity ? '∞' : (cap / m.blocks).toFixed(1) + '×')) : '—');
+        set(r.badge, 'fill', '#5a6272');
+        set(r.badge, 'font-weight', 'normal');
+      }
+    }
+
+    var occW = m.occ * BARW;
+    set('c04dm-occbar', 'width', occW.toFixed(1));
+    set('c04dm-occbar', 'fill', m.occ >= 0.5 ? '#2f9e63' : '#e8862a');
+    txt('c04dm-occval', (m.occ * 100).toFixed(1) + '%');
+    txt('c04dm-occhint', m.warps + ' / ' + m.h.W + ' warp');
+
+    if (m.blocks > 0) {
+      var total = m.waves * m.waveCap;
+      var goodW = BARW * GRID / total;
+      set('c04dm-wavegood', 'width', goodW.toFixed(1));
+      set('c04dm-wavewaste', 'x', (BARX + goodW).toFixed(1));
+      set('c04dm-wavewaste', 'width', (BARW - goodW).toFixed(1));
+      txt('c04dm-wavegoodtxt', '有效 ' + GRID + ' block（' + (m.tailUtil * 100).toFixed(1) + '%）');
+      txt('c04dm-wavewastetxt', '空转 ' + (total - GRID) + ' block');
+      txt('c04dm-wavetxt', '波数 = ceil(' + GRID + ' / ' + m.waveCap + ') = ' + m.waves + '，末波 ' + m.last + ' block（末波容量 ' + m.waveCap + '）');
+    } else {
+      set('c04dm-wavegood', 'width', '0');
+      set('c04dm-wavewaste', 'x', String(BARX));
+      set('c04dm-wavewaste', 'width', String(BARW));
+      txt('c04dm-wavegoodtxt', '无法启动：0 block/SM');
+      txt('c04dm-wavewastetxt', '资源超限');
+      txt('c04dm-wavetxt', '每 block 需 ' + m.needRegs + ' 寄存器（R_sm = ' + m.h.R + '）或 smem 超 S_sm');
+    }
+
+    var bn = [], j;
+    for (j = 0; j < ROWS.length; j++) if (m[ROWS[j].key] === m.blocks) bn.push(ROWS[j].name);
+    var html = '';
+    html += card('可驻留 block / SM', String(m.blocks), '四上限取 min：' + m.capR + ' / ' + (m.capS === Infinity ? '∞' : m.capS) + ' / ' + m.capT + ' / ' + m.capB, m.blocks === 0 ? 'warnv' : '');
+    html += card('驻留线程 / SM', String(m.threads), '上限 T_sm = ' + m.h.T, m.threads === m.h.T ? 'okv' : '');
+    html += card('驻留 warp / SM', String(m.warps), '上限 W_sm = ' + m.h.W);
+    html += card('占用率', (m.occ * 100).toFixed(1) + '%', m.warps + ' / ' + m.h.W + ' warp', m.occ >= 0.5 ? 'okv' : 'warnv');
+    html += card('一波容量 C', String(m.waveCap), m.blocks + ' block/SM × ' + m.h.SM + ' SM');
+    html += card('grid=1024 的波数', m.blocks > 0 ? String(m.waves) : '—', 'ceil(1024 / C)');
+    html += card('末波 block 数', m.blocks > 0 ? String(m.last) : '—', m.blocks > 0 ? ('末波容量 ' + m.waveCap) : '无法启动');
+    html += card('tail 利用率', m.blocks > 0 ? (m.tailUtil * 100).toFixed(2) + '%' : '—', '1024 / (波数 × C)', m.blocks > 0 && m.tailUtil < 0.7 ? 'warnv' : 'okv');
+    g('c04dm-out').innerHTML = html;
+
+    var note;
+    if (m.blocks === 0) {
+      note = '启动失败：每 block 需 ' + m.needRegs + ' 个寄存器，超过 R_sm = ' + m.h.R + '（或 smem 超 S_sm）。把 regs/thread 或 threads/block 调小。真实程序里这会返回 cudaErrorInvalidValue，而不是慢。';
+    } else if (bn.length > 1) {
+      note = '并列瓶颈：' + bn.join(' 与 ') + ' 同时取到最小值 ' + m.blocks + '，只放宽其中一条没有收益。占用率 ' + (m.occ * 100).toFixed(1) + '% 与 tail ' + (m.tailUtil * 100).toFixed(2) + '% 是两个独立折扣，总效率约为两者相乘。';
+    } else {
+      note = '瓶颈是「' + bn[0] + '」，它把每 SM 的 block 数压到 ' + m.blocks + '。';
+      if (m.capR === m.blocks) note += ' 每 block 用掉 ' + m.needRegs + ' 个寄存器（R_sm = ' + m.h.R + '）。把 regs/thread 往下拖，观察占用率的阶跃——floor 会让小幅变化跨过整数边界。';
+      else if (m.capS === m.blocks) note += ' 每 block 申请 ' + smem + ' KB，S_sm = ' + (m.h.S / 1024) + ' KB。缩小 tile 或减少双缓冲级数能放宽这条（第 5 章）。';
+      else if (m.capT === m.blocks) note += ' threads/block = ' + tb + ' 太大，T_sm = ' + m.h.T + ' 只装得下 ' + m.capT + ' 个。减小 block 试试。';
+      else note += ' B_sm = ' + m.h.B + ' 是硬上限，与资源无关。block 太小（' + tb + ' 线程）时先撞这条墙，唯一解法是增大 block。';
+      note += ' 另：占用率高不等于快，见 §5.2。';
+    }
+    txt('c04dm-note', note);
+  }
+
+  g('c04s-gpu').addEventListener('change', render);
+  g('c04s-threads').addEventListener('input', render);
+  g('c04s-regs').addEventListener('input', render);
+  g('c04s-smem').addEventListener('input', render);
+
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (!v) return;
+      g('c04s-gpu').value = v[0];
+      g('c04s-threads').value = String(v[1]);
+      g('c04s-regs').value = String(v[2]);
+      g('c04s-smem').value = String(v[3]);
+      render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

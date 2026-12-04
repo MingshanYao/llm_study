@@ -1,0 +1,1167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 12 章：Merge——co-rank 二分把归并从串行模拟里解放出来</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 12 章：Merge——co-rank 二分把归并从串行模拟里解放出来</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c11-scan.html">← 11 前缀和</a>
+  <a class="here">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a class="here">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 12 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 12 章 Merge</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §3 记号表（<code>co-rank</code> 一行）与 §4 硬件常数表；<a href="pmpp-c10-reduction.html">第 10 章</a>的树形分解思想；<a href="pmpp-c11-scan.html">第 11 章</a>的 work-efficient 概念。会写 C 的二分查找即可。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>并行模式 B 组第 6 篇。归并是「顺序依赖看似不可拆」的典型负载，本章的武器——<b>用二分直接算出划分点（co-rank），把输出切成等长独立段</b>——是第 13 章排序收尾、第 15 章有序索引合并、外部排序与 sort-merge join 的公共地基。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 说清归并为什么<b>看似串行</b>——输出第 \(k\) 个元素依赖前 \(k-1\) 个的选择结果；② 给出破局点 <b>co-rank</b>：直接算出「输出前 \(k\) 个里有多少来自 A、多少来自 B」，把顺序模拟换成一次二分；③ 用 <b>merge path 格路图</b>建立几何直觉：co-rank 就是单调格路与对角线 \(i+j=k\) 的唯一交点；④ 完整手算 \(A=[1,3,5,7,9]\)、\(B=[2,4,6,8,10]\) 在 \(k=5,3,7\) 的二分过程（python3 复核），给出 <b>P 段并行归并 kernel</b>（教学简化示意）；⑤ 算清<b>负载均衡账</b>：\(m=n=2^{20}\)、\(P=1024\) 时二分开销只占总比较数约 1%；⑥ 处理<b>动态输入</b>：\(m \gg n\) 的瘦长归并为什么该换策略；⑦ 多路归并（k-way）的复杂度与 GPU 适用性。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#serial">归并为什么看似串行</a></li>
+  <li><a href="#corank">co-rank：定义、不变量与哨兵口径</a></li>
+  <li><a href="#path">merge path：把归并画成一条格路</a></li>
+  <li><a href="#bisect">二分求 co-rank：完整手算</a></li>
+  <li><a href="#parallel">P 段并行分解与 CUDA kernel</a></li>
+  <li><a href="#balance">负载均衡的定量账</a></li>
+  <li><a href="#dynamic">动态输入识别：瘦长归并</a></li>
+  <li><a href="#kway">多路归并（k-way）</a></li>
+  <li><a href="#demo">交互 demo：co-rank 二分步进器</a></li>
+  <li><a href="#eng">工程侧栏：merge path 落在哪些真实系统里</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="serial">1. 归并为什么看似串行</h2>
+
+<p>归并（merge）的任务：两个<b>已排序</b>数组 \(A\)（长 \(m\)）与 \(B\)（长 \(n\)），输出一个有序数组 \(C\)（长 \(m+n\)），包含两者的全部元素。串行算法是教科书级的双指针：</p>
+
+<pre><code class="language-cpp">// 串行归并（教学简化示意）：每一步都依赖上一步的结果
+int i = 0, j = 0, k = 0;
+while (i &lt; m &amp;&amp; j &lt; n) {
+  if (A[i] &lt;= B[j]) C[k++] = A[i++];   // 平局时 A 优先（本章统一口径）
+  else              C[k++] = B[j++];
+}
+while (i &lt; m) C[k++] = A[i++];
+while (j &lt; n) C[k++] = B[j++];</code></pre>
+
+<p>问题出在哪？<b>输出第 \(k\) 个元素是谁，取决于前 \(k-1\) 步各自选了 A 还是 B。</b>指针 <code>i</code>、<code>j</code> 的当前位置是全部历史选择的累积结果——这是一条长度为 \(m+n\) 的串行依赖链。对照第 10 章归约（依赖可重排成树）和第 11 章 scan（依赖是幺半群结合律可折叠），归并的依赖既不是树也不是结合运算，<b>看起来</b>无从下手。</p>
+
+<p>一个直觉的「伪并行」方案：让每个输出位置 \(k\) 独立二分求出「\(C[k]\) 来自 A 还是 B、来自哪个下标」。这确实可行（A 中元素 <code>A[i]</code> 在 C 里的秩 = \(i\) + B 中小于它的元素个数，一次二分可得），但总工作量是 \(O((m+n)\log\min(m,n))\)——每个元素都付一次二分，<b>不是 work-efficient</b>（第 11 章的口径：总工作量应与串行算法同阶）。</p>
+
+<div class="keypoint"><b>破局点：</b>如果我能直接算出「输出前 \(k\) 个元素里，有多少来自 A、多少来自 B」，就<b>不需要顺序模拟</b>。这个 \((i,j)\) 对就是 <b>co-rank</b>。一旦有了它，输出轴上任意一段 \([k_0,k_1)\) 的输入来源就完全确定，段与段之间零依赖——归并立刻变成 embarrassingly parallel。</div>
+
+<h2 id="corank">2. co-rank：定义、不变量与哨兵口径</h2>
+
+<h3>2.1 定义</h3>
+
+<p>给定目标秩 \(k \in [0, m+n]\)，co-rank 是满足下面三个条件的一对下标 \((i,j)\)：</p>
+
+<div class="formula">
+\[ \operatorname{co-rank}(k) = (i,j), \qquad i+j=k, \qquad A[i-1] \le B[j], \qquad B[j-1] < A[i] \]
+</div>
+
+<p>边界用 ±∞ 哨兵补齐，让公式在 \(i=0,m\) 与 \(j=0,n\) 处也成立：</p>
+
+<table>
+<tr><th>记号</th><th>取值</th><th>作用</th></tr>
+<tr><td><code>A[-1]</code>、<code>B[-1]</code></td><td>\(-\infty\)</td><td>「还没取任何元素」时，条件①/②的左端自动成立</td></tr>
+<tr><td><code>A[m]</code>、<code>B[n]</code></td><td>\(+\infty\)</td><td>「已取完」时，条件①/②的右端自动成立</td></tr>
+</table>
+
+<p><b>不变量的含义</b>：A 的前 \(i\) 个与 B 的前 \(j\) 个，恰好构成 merged 序列的前 \(k\) 个。为什么这两个比较就够了？直觉上：条件① \(A[i-1] \le B[j]\) 保证「A 已取部分的最后一个不大于 B 未取部分的第一个」，条件② \(B[j-1] < A[i]\) 保证「B 已取部分的最后一个小于 A 未取部分的第一个」。两条合起来，<b>已取集合的每个元素都不大于未取集合的每个元素</b>（已取内部、未取内部各自有序是前提），所以已取集合正是全局最小的 \(k\) 个。又因为两个输入各自有序，「全局最小的 \(k\) 个」在每个输入里必然是<b>前缀</b>——这就唯一确定了 \((i,j)\)。</p>
+
+<h3>2.2 严格 / 非严格不等号：稳定性的口径</h3>
+
+<p>注意两个条件的不等号<b>不对称</b>：①是 \(\le\)，②是 \(<\)。这不是笔误，它规定了<b>重复元素平局时 A 优先</b>：若 \(A[i-1] = B[j]\)，条件①仍成立，划分点会把 A 的这个元素划进前 \(k\) 个、把 B 的同值元素留在后面。于是 merged 序列里同值元素保持「A 的在前、B 的在后」——这就是<b>稳定性</b>（对带 key 的归并，等价于保持原始相对顺序）。若把口径反过来（①用 \(<\)、②用 \(\le\)），得到的是 B 优先的另一个合法划分。<b>两种口径都对，但必须全程一致</b>。</p>
+
+<div class="trap">co-rank 的平局口径必须与段内串行归并的平局口径<b>一致</b>。本章 co-rank 用「①≤、②&lt;」（A 优先），段内归并就必须写 <code>if (A[i] &lt;= B[j])</code>。如果划分用 A 优先、段内归并却用 B 优先（<code>&lt;</code>），段边界两侧会把同一个重复元素<b>各取一次或各漏一次</b>，输出长度对但内容错。这是手写 merge path 最常见的正确性 bug。</div>
+
+<p>小整数验证（python3 实际运行，输出见 §4.3 的镜像片段）：\(A=[1,3,3,5]\)、\(B=[3,3,4]\)，merged = \([1,3,3,3,3,4,5]\)。\(k=3\) 时 co-rank = \((3,0)\)——前 3 个全来自 A（两个 3 都是 A 的）；\(k=4\) 时 \((3,1)\)——第 4 个才轮到 B 的 3。极端地，\(A=[3]\times 6\)、\(B=[3]\times 4\)、\(k=5\) 时 co-rank = \((5,0)\)：A 优先口径把前 5 个全判给 A。</p>
+
+<h2 id="path">3. merge path：把归并画成一条格路</h2>
+
+<p>把 A 放下标横轴（\(i\) = 已从 A 取的个数）、B 放下标纵轴（\(j\) = 已从 B 取的个数）。串行归并的每一步要么向右（取 A）、要么向上（取 B），于是整个归并过程是网格上从 \((0,0)\) 到 \((m,n)\) 的一条<b>单调格路</b>，共 \(m+n\) 步。这条路径叫 <b>merge path</b>（Green、McColl、Bader，ICS 2012 提出的可视化框架）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="merge path 网格图：A 横轴 B 纵轴，格路与对角线 i+j=5 交于 (3,2)">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">merge path：A=[1,3,5,7,9] 横轴，B=[2,4,6,8,10] 纵轴</text>
+  <text x="450" y="48" font-size="11" fill="#5a6272" text-anchor="middle">向右一步 = 取 A 的下一个元素；向上一步 = 取 B 的下一个元素</text>
+
+  <g stroke="#e3e7ee" stroke-width="1">
+    <line x1="150" y1="110" x2="150" y2="430"/><line x1="214" y1="110" x2="214" y2="430"/>
+    <line x1="278" y1="110" x2="278" y2="430"/><line x1="342" y1="110" x2="342" y2="430"/>
+    <line x1="406" y1="110" x2="406" y2="430"/><line x1="470" y1="110" x2="470" y2="430"/>
+    <line x1="150" y1="430" x2="470" y2="430"/><line x1="150" y1="366" x2="470" y2="366"/>
+    <line x1="150" y1="302" x2="470" y2="302"/><line x1="150" y1="238" x2="470" y2="238"/>
+    <line x1="150" y1="174" x2="470" y2="174"/><line x1="150" y1="110" x2="470" y2="110"/>
+  </g>
+
+  <text x="182" y="452" font-size="12" fill="#163a86" text-anchor="middle">1</text>
+  <text x="246" y="452" font-size="12" fill="#163a86" text-anchor="middle">3</text>
+  <text x="310" y="452" font-size="12" fill="#163a86" text-anchor="middle">5</text>
+  <text x="374" y="452" font-size="12" fill="#163a86" text-anchor="middle">7</text>
+  <text x="438" y="452" font-size="12" fill="#163a86" text-anchor="middle">9</text>
+  <text x="150" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=0</text>
+  <text x="214" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=1</text>
+  <text x="278" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=2</text>
+  <text x="342" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=3</text>
+  <text x="406" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=4</text>
+  <text x="470" y="470" font-size="11" fill="#8a91a0" text-anchor="middle">i=5</text>
+  <text x="310" y="492" font-size="12" fill="#5a6272" text-anchor="middle">横轴：A 的元素（i = 已取个数）</text>
+
+  <text x="138" y="402" font-size="12" fill="#163a86" text-anchor="end">2</text>
+  <text x="138" y="338" font-size="12" fill="#163a86" text-anchor="end">4</text>
+  <text x="138" y="274" font-size="12" fill="#163a86" text-anchor="end">6</text>
+  <text x="138" y="210" font-size="12" fill="#163a86" text-anchor="end">8</text>
+  <text x="138" y="146" font-size="12" fill="#163a86" text-anchor="end">10</text>
+  <text x="104" y="434" font-size="11" fill="#8a91a0" text-anchor="end">j=0</text>
+  <text x="104" y="370" font-size="11" fill="#8a91a0" text-anchor="end">j=1</text>
+  <text x="104" y="306" font-size="11" fill="#8a91a0" text-anchor="end">j=2</text>
+  <text x="104" y="242" font-size="11" fill="#8a91a0" text-anchor="end">j=3</text>
+  <text x="104" y="178" font-size="11" fill="#8a91a0" text-anchor="end">j=4</text>
+  <text x="104" y="114" font-size="11" fill="#8a91a0" text-anchor="end">j=5</text>
+  <text x="150" y="98" font-size="12" fill="#5a6272">纵轴：B 的元素（j = 已取个数）</text>
+
+  <polyline points="150,430 214,430 214,366 278,366 278,302 342,302 342,238 406,238 406,174 470,174 470,110" fill="none" stroke="#2456c4" stroke-width="2.5" opacity="0.35"/>
+  <polyline points="150,430 214,430 214,366 278,366 278,302 342,302" fill="none" stroke="#2f9e63" stroke-width="3.5"/>
+  <line x1="150" y1="110" x2="470" y2="430" stroke="#e8862a" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="478" y="436" font-size="12" fill="#e8862a">i+j=5</text>
+  <circle cx="342" cy="302" r="7" fill="#b3261e" stroke="#fff" stroke-width="1.5"/>
+  <text x="354" y="294" font-size="13" font-weight="bold" fill="#b3261e">co-rank(5)=(3,2)</text>
+
+  <text x="540" y="140" font-size="13" fill="#2a3040">格路从 (0,0) 走到 (5,5)，</text>
+  <text x="540" y="166" font-size="13" fill="#2a3040">每步 i+j 恰好加 1，</text>
+  <text x="540" y="192" font-size="13" fill="#2a3040">所以与每条对角线 i+j=k</text>
+  <text x="540" y="218" font-size="13" fill="#2a3040">恰好相交一次。</text>
+  <text x="540" y="256" font-size="13" fill="#2a3040">交点 (3,2) 的含义：</text>
+  <text x="540" y="282" font-size="13" fill="#2a3040">输出的前 5 个元素 =</text>
+  <text x="540" y="308" font-size="13" fill="#2a3040">A 的前 3 个 [1,3,5]</text>
+  <text x="540" y="334" font-size="13" fill="#2a3040">+ B 的前 2 个 [2,4]</text>
+  <text x="540" y="360" font-size="13" fill="#2a3040">= [1,2,3,4,5]。</text>
+  <text x="540" y="420" font-size="12" fill="#2f9e63">绿 = 前 k 步（归属已定）</text>
+  <text x="540" y="444" font-size="12" fill="#2456c4">灰蓝 = 其余步</text>
+  <text x="540" y="468" font-size="12" fill="#e8862a">橙虚线 = 对角线 i+j=k</text>
+</svg>
+</div>
+<p class="cap"><b>图 12-1</b>｜merge path 网格图（本章最重要的一张图）。格路完全由两个输入数组决定，与怎么并行无关；对角线 \(i+j=k\) 上的每个格点都是一个「前 \(k\) 个输出的候选划分」，而格路与对角线的<b>唯一交点</b>就是满足不变量的那个划分。交点唯一的原因：格路每步 \(i+j\) 加 1，从 0 单调走到 \(m+n\)，每个 \(k\) 恰好经过一次。口径：本图用 A 优先平局规则，元素互异时平局规则不影响路径。</p>
+
+<p>这张图把 §2 的代数不变量翻译成了几何：<b>对角线左上方的格点</b>「A 取多了」（条件①失败），<b>右下方的格点</b>「A 取少了」（条件②失败），交点恰好卡在两个失败区域之间。这也直接解释了为什么能用二分——沿对角线移动时，条件①的真假从「真」单调翻到「假」，条件②反之。</p>
+
+<div class="keypoint"><b>一句话记住本章：</b>co-rank(k) = merge path 与对角线 \(i+j=k\) 的交点。求交点不需要走路径，只需要在对角线上二分。</div>
+
+<h2 id="bisect">4. 二分求 co-rank：完整手算</h2>
+
+<h3>4.1 搜索区间与单调性</h3>
+
+<p>搜索变量取 \(i\)，\(j=k-i\) 随之确定。\(i\) 的合法范围由 \(0 \le i \le m\) 与 \(0 \le j \le n\) 夹出来：</p>
+
+<div class="formula">
+\[ i \in \big[\max(0,\, k-n),\ \min(k,\, m)\big] \]
+</div>
+
+<p>区间宽度至多 \(\min(m,n)+1\)。沿 \(i\) 增大方向：\(A[i-1]\) 不减、\(B[k-i]\) 不增，所以条件① \(A[i-1] \le B[k-i]\) 的真假是<b>先真后假</b>；对称地条件②<b>先假后真</b>。两个单调谓词夹出唯一命中点——标准二分：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：co-rank 二分（A 优先口径），O(log(min(m,n)+1))
+__device__ int co_rank(int k, const int* A, int m, const int* B, int n) {
+  int lo = max(0, k - n), hi = min(k, m);
+  while (lo &lt;= hi) {
+    int i = (lo + hi) / 2, j = k - i;
+    int Ai_1 = (i == 0) ? INT_MIN : A[i-1];   // -∞ 哨兵
+    int Bj   = (j == n) ? INT_MAX : B[j];     // +∞ 哨兵
+    int Bj_1 = (j == 0) ? INT_MIN : B[j-1];
+    int Ai   = (i == m) ? INT_MAX : A[i];
+    if (Ai_1 &lt;= Bj &amp;&amp; Bj_1 &lt; Ai) return i;    // 不变量成立，命中
+    if (Ai_1 &gt; Bj) hi = i - 1;                // ①假：A 取多了，往左
+    else           lo = i + 1;                // ②假：A 取少了，往右
+  }
+  return lo;  // 合法输入下不会走到这里
+}</code></pre>
+
+<p>两个条件不可能同时失败：若 \(A[i-1] > B[j]\) 且 \(B[j-1] \ge A[i]\)，结合两输入有序会得到 \(A[i-1] > B[j] \ge B[j-1] \ge A[i] > A[i-1]\)，矛盾。所以每步只需看①：①假往左，①真（此时②必假）往右。复杂度 \(O(\log(\min(m,n)+1))\)，与 \(k\) 无关。</p>
+
+<h3>4.2 手算：A=[1,3,5,7,9]，B=[2,4,6,8,10]，k=5</h3>
+
+<p>\(m=n=5\)，初始区间 \(i \in [\max(0,5-5), \min(5,5)] = [0,5]\)。逐步二分（下表每一步都由 python3 实际跑出，见 §4.3）：</p>
+
+<table>
+<tr><th>步</th><th>区间 [lo,hi]</th><th>试探 i</th><th>j=k−i</th><th>① A[i−1] ≤ B[j]</th><th>② B[j−1] &lt; A[i]</th><th>判定</th></tr>
+<tr><td>1</td><td>[0,5]</td><td>2</td><td>3</td><td>A[1]=3 ≤ B[3]=8，<b>真</b></td><td>B[2]=6 &lt; A[2]=5，<b>假</b></td><td>A 取少了，lo=3</td></tr>
+<tr><td>2</td><td>[3,5]</td><td>4</td><td>1</td><td>A[3]=7 ≤ B[1]=4，<b>假</b></td><td>B[0]=2 &lt; A[4]=9，真</td><td>A 取多了，hi=3</td></tr>
+<tr><td>3</td><td>[3,3]</td><td>3</td><td>2</td><td>A[2]=5 ≤ B[2]=6，<b>真</b></td><td>B[1]=4 &lt; A[3]=7，<b>真</b></td><td><b>命中 (3,2)</b></td></tr>
+</table>
+
+<p>验证：A 的前 3 个 \([1,3,5]\) + B 的前 2 个 \([2,4]\)，排序后 = \([1,2,3,4,5]\)，正是 merged 的前 5 个。✓ 注意答案是 <b>(3,2) 而不是 (2,3)</b>——(2,3) 也满足 \(i+j=5\)，但条件② \(B[2]=6 < A[2]=5\) 失败：B 取多了。直觉上「A、B 各取一半」是错的，必须让不等式说话。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="k=5 时 co-rank 二分的三步区间收缩过程">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">k=5 的 co-rank 二分：三步收敛</text>
+  <text x="450" y="48" font-size="11" fill="#5a6272" text-anchor="middle">搜索变量 i（A 的取数个数），j=k−i 随之确定；区间每步至少减半</text>
+
+  <text x="140" y="76" font-size="13" font-weight="bold" fill="#163a86">第 1 步：区间 [0,5]，中点 i=2 → j=3</text>
+  <rect x="140" y="104" width="550" height="12" fill="#eef3fc" stroke="#2456c4" stroke-width="1" rx="3"/>
+  <line x1="140" y1="110" x2="690" y2="110" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="140" y1="105" x2="140" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="250" y1="105" x2="250" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="360" y1="105" x2="360" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="470" y1="105" x2="470" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="580" y1="105" x2="580" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="690" y1="105" x2="690" y2="115" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="140" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">0</text>
+  <text x="250" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">1</text>
+  <text x="360" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">2</text>
+  <text x="470" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">3</text>
+  <text x="580" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">4</text>
+  <text x="690" y="132" font-size="11" fill="#8a91a0" text-anchor="middle">5</text>
+  <circle cx="360" cy="110" r="7" fill="#e8862a" stroke="#fff" stroke-width="1.5"/>
+  <text x="360" y="96" font-size="12" font-weight="bold" fill="#e8862a" text-anchor="middle">i=2</text>
+  <text x="140" y="154" font-size="12" fill="#2a3040">① A[1]=3 ≤ B[3]=8 成立；② B[2]=6 &lt; A[2]=5 不成立 → i 太小，lo=3</text>
+
+  <text x="140" y="194" font-size="13" font-weight="bold" fill="#163a86">第 2 步：区间 [3,5]，中点 i=4 → j=1</text>
+  <rect x="470" y="222" width="220" height="12" fill="#eef3fc" stroke="#2456c4" stroke-width="1" rx="3"/>
+  <line x1="140" y1="228" x2="690" y2="228" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="140" y1="223" x2="140" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="250" y1="223" x2="250" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="360" y1="223" x2="360" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="470" y1="223" x2="470" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="580" y1="223" x2="580" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="690" y1="223" x2="690" y2="233" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="140" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">0</text>
+  <text x="250" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">1</text>
+  <text x="360" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">2</text>
+  <text x="470" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">3</text>
+  <text x="580" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">4</text>
+  <text x="690" y="250" font-size="11" fill="#8a91a0" text-anchor="middle">5</text>
+  <circle cx="580" cy="228" r="7" fill="#e8862a" stroke="#fff" stroke-width="1.5"/>
+  <text x="580" y="214" font-size="12" font-weight="bold" fill="#e8862a" text-anchor="middle">i=4</text>
+  <text x="140" y="272" font-size="12" fill="#2a3040">① A[3]=7 ≤ B[1]=4 不成立 → i 太大，hi=3（此时②为真）</text>
+
+  <text x="140" y="312" font-size="13" font-weight="bold" fill="#163a86">第 3 步：区间 [3,3]，中点 i=3 → j=2</text>
+  <rect x="468" y="340" width="6" height="12" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1" rx="3"/>
+  <line x1="140" y1="346" x2="690" y2="346" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="140" y1="341" x2="140" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="250" y1="341" x2="250" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="360" y1="341" x2="360" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="470" y1="341" x2="470" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="580" y1="341" x2="580" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="690" y1="341" x2="690" y2="351" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="140" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">0</text>
+  <text x="250" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">1</text>
+  <text x="360" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">2</text>
+  <text x="470" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">3</text>
+  <text x="580" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">4</text>
+  <text x="690" y="368" font-size="11" fill="#8a91a0" text-anchor="middle">5</text>
+  <circle cx="470" cy="346" r="7" fill="#2f9e63" stroke="#fff" stroke-width="1.5"/>
+  <text x="470" y="332" font-size="12" font-weight="bold" fill="#2f9e63" text-anchor="middle">i=3 命中</text>
+  <text x="140" y="390" font-size="12" fill="#2a3040">① 5 ≤ 6 成立，② 4 &lt; 7 成立 → 命中 (i,j)=(3,2)，前 5 个输出 = [1,2,3,4,5]</text>
+</svg>
+</div>
+<p class="cap"><b>图 12-2</b>｜二分区间收缩的三步。蓝色矩形是当前合法区间 \([lo,hi]\)，橙点是试探中点，绿点是命中。第 1 步②假说明「A 取少了」（交点在试探点左上方），第 2 步①假说明「A 取多了」——对照图 12-1 的几何：试探点在对角线上滑动，两侧失败区域把交点夹出来。</p>
+
+<h3>4.3 python3 镜像与真实输出</h3>
+
+<pre><code class="language-python"># co-rank 二分镜像（与上面 CUDA 示意同一口径：①≤、②&lt;，A 优先）
+NEG, POS = float('-inf'), float('inf')
+def av(X, t):
+    return NEG if t &lt; 0 else (POS if t &gt;= len(X) else X[t])
+
+def co_rank(k, A, B, verbose=False):
+    lo, hi = max(0, k-len(B)), min(k, len(A))
+    while lo &lt;= hi:
+        i = (lo+hi)//2; j = k-i
+        c1 = av(A,i-1) &lt;= av(B,j)
+        c2 = av(B,j-1) &lt; av(A,i)
+        if verbose: print(f"i in [{lo},{hi}] probe i={i}, j={j}: (1){c1} (2){c2}")
+        if c1 and c2: return i, j
+        if not c1: hi = i-1
+        else: lo = i+1
+
+A=[1,3,5,7,9]; B=[2,4,6,8,10]; C=sorted(A+B)
+for k in (5,3,7):
+    i,j = co_rank(k,A,B,verbose=(k==5))
+    pre = sorted(A[:i]+B[:j])
+    print(f"k={k}: co-rank=({i},{j}), prefix={pre}, match={pre==C[:k]}")</code></pre>
+<p class="cap"><b>python3 真实输出</b>（本机运行，未做任何修改）：</p>
+<pre><code class="language-plaintext">i in [0,5] probe i=2, j=3: (1)True (2)False
+i in [3,5] probe i=4, j=1: (1)False (2)True
+i in [3,3] probe i=3, j=2: (1)True (2)True
+k=5: co-rank=(3,2), prefix=[1, 2, 3, 4, 5], match=True
+k=3: co-rank=(2,1), prefix=[1, 2, 3], match=True
+k=7: co-rank=(4,3), prefix=[1, 2, 3, 4, 5, 6, 7], match=True</code></pre>
+
+<p>另外两个点同样可手算复核：<b>k=3</b>：区间 \([0,3]\)，试探 \(i=1,j=2\)：① \(1 \le 6\) 真、② \(4 < 3\) 假 → lo=2；试探 \(i=2,j=1\)：① \(3 \le 4\) 真、② \(2 < 5\) 真 → <b>(2,1)</b>，前 3 个 = \([1,2,3]\)。<b>k=7</b>：区间 \([\max(0,7-5),5]=[2,5]\)（注意左端被 \(k-n\) 抬起来了），试探 \(i=3,j=4\)：① \(5 \le 10\) 真、② \(8 < 7\) 假 → lo=4；试探 \(i=4,j=3\)：① \(7 \le 8\) 真、② \(6 < 9\) 真 → <b>(4,3)</b>，前 7 个 = \([1,\dots,7]\)。</p>
+
+<h2 id="parallel">5. P 段并行分解与 CUDA kernel</h2>
+
+<h3>5.1 分解方式：切输出，不切输入</h3>
+
+<p>把输出轴 \([0, m+n)\) 切成 \(P\) 段，每段长度 \(\text{tile} = \lceil (m+n)/P \rceil\)（末段拿剩余）。对每个段边界 \(k_t = \min(t \cdot \text{tile},\ m+n)\) 求 co-rank，得到 \((i_t, j_t)\)。于是<b>段 \(t\) 的任务完全确定</b>：串行归并 \(A[i_t \dots i_{t+1})\) 与 \(B[j_t \dots j_{t+1})\)，写入 \(C[k_t \dots k_{t+1})\)。段间零依赖、零通信，各段输出元素数相同 → <b>work 天然均衡</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="P=4 段并行分解：输出轴等长段对应格路上不等长的增量">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">P=4 段并行分解：输出等长，格路增量不等长</text>
+  <text x="450" y="48" font-size="11" fill="#5a6272" text-anchor="middle">m=n=5，总输出 10，tile=ceil(10/4)=3；边界 co-rank 由 python3 复核</text>
+
+  <g stroke="#e3e7ee" stroke-width="1">
+    <line x1="140" y1="70" x2="140" y2="330"/><line x1="192" y1="70" x2="192" y2="330"/>
+    <line x1="244" y1="70" x2="244" y2="330"/><line x1="296" y1="70" x2="296" y2="330"/>
+    <line x1="348" y1="70" x2="348" y2="330"/><line x1="400" y1="70" x2="400" y2="330"/>
+    <line x1="140" y1="330" x2="400" y2="330"/><line x1="140" y1="278" x2="400" y2="278"/>
+    <line x1="140" y1="226" x2="400" y2="226"/><line x1="140" y1="174" x2="400" y2="174"/>
+    <line x1="140" y1="122" x2="400" y2="122"/><line x1="140" y1="70" x2="400" y2="70"/>
+  </g>
+  <text x="166" y="350" font-size="11" fill="#163a86" text-anchor="middle">1</text>
+  <text x="218" y="350" font-size="11" fill="#163a86" text-anchor="middle">3</text>
+  <text x="270" y="350" font-size="11" fill="#163a86" text-anchor="middle">5</text>
+  <text x="322" y="350" font-size="11" fill="#163a86" text-anchor="middle">7</text>
+  <text x="374" y="350" font-size="11" fill="#163a86" text-anchor="middle">9</text>
+  <text x="128" y="308" font-size="11" fill="#163a86" text-anchor="end">2</text>
+  <text x="128" y="256" font-size="11" fill="#163a86" text-anchor="end">4</text>
+  <text x="128" y="204" font-size="11" fill="#163a86" text-anchor="end">6</text>
+  <text x="128" y="152" font-size="11" fill="#163a86" text-anchor="end">8</text>
+  <text x="128" y="100" font-size="11" fill="#163a86" text-anchor="end">10</text>
+  <text x="270" y="372" font-size="11" fill="#5a6272" text-anchor="middle">横轴 i（A）／纵轴 j（B）</text>
+
+  <polyline points="140,330 192,330 192,278 244,278" fill="none" stroke="#2456c4" stroke-width="3.5"/>
+  <polyline points="244,278 296,278 296,226 296,174" fill="none" stroke="#e8862a" stroke-width="3.5"/>
+  <polyline points="296,174 348,174 348,122 400,122" fill="none" stroke="#2f9e63" stroke-width="3.5"/>
+  <polyline points="400,122 400,70" fill="none" stroke="#163a86" stroke-width="3.5"/>
+  <circle cx="140" cy="330" r="5" fill="#b3261e" stroke="#fff" stroke-width="1.2"/>
+  <circle cx="244" cy="278" r="5" fill="#b3261e" stroke="#fff" stroke-width="1.2"/>
+  <circle cx="296" cy="174" r="5" fill="#b3261e" stroke="#fff" stroke-width="1.2"/>
+  <circle cx="400" cy="122" r="5" fill="#b3261e" stroke="#fff" stroke-width="1.2"/>
+  <circle cx="400" cy="70" r="5" fill="#b3261e" stroke="#fff" stroke-width="1.2"/>
+
+  <text x="440" y="100" font-size="13" font-weight="bold" fill="#163a86">边界 co-rank（python3 复核）：</text>
+  <text x="440" y="130" font-size="13" fill="#2a3040">k=0  → (0,0)</text>
+  <text x="440" y="156" font-size="13" fill="#2456c4">k=3  → (2,1)　Δ=(2,1)</text>
+  <text x="440" y="182" font-size="13" fill="#e8862a">k=6  → (3,3)　Δ=(1,2)</text>
+  <text x="440" y="208" font-size="13" fill="#2f9e63">k=9  → (5,4)　Δ=(2,1)</text>
+  <text x="440" y="234" font-size="13" fill="#163a86">k=10 → (5,5)　Δ=(0,1)</text>
+  <text x="440" y="268" font-size="13" fill="#2a3040">每段输出数：3, 3, 3, 1</text>
+  <text x="440" y="294" font-size="13" fill="#2a3040">段 3 只含 B 的最后一个元素，</text>
+  <text x="440" y="320" font-size="13" fill="#2a3040">A 增量为 0 —— 退化段必须允许。</text>
+
+  <text x="140" y="418" font-size="12" font-weight="bold" fill="#163a86">merged 输出轴（C[0..10)）</text>
+  <rect x="140" y="430" width="192" height="34" fill="#2456c4"/>
+  <rect x="332" y="430" width="192" height="34" fill="#e8862a"/>
+  <rect x="524" y="430" width="192" height="34" fill="#2f9e63"/>
+  <rect x="716" y="430" width="64" height="34" fill="#163a86"/>
+  <text x="236" y="452" font-size="12" fill="#fff" text-anchor="middle">段 0：3 个输出</text>
+  <text x="428" y="452" font-size="12" fill="#fff" text-anchor="middle">段 1：3 个输出</text>
+  <text x="620" y="452" font-size="12" fill="#fff" text-anchor="middle">段 2：3 个输出</text>
+  <text x="748" y="452" font-size="11" fill="#fff" text-anchor="middle">段 3：1</text>
+  <text x="172" y="482" font-size="11" fill="#5a6272" text-anchor="middle">1</text>
+  <text x="236" y="482" font-size="11" fill="#5a6272" text-anchor="middle">2</text>
+  <text x="300" y="482" font-size="11" fill="#5a6272" text-anchor="middle">3</text>
+  <text x="364" y="482" font-size="11" fill="#5a6272" text-anchor="middle">4</text>
+  <text x="428" y="482" font-size="11" fill="#5a6272" text-anchor="middle">5</text>
+  <text x="492" y="482" font-size="11" fill="#5a6272" text-anchor="middle">6</text>
+  <text x="556" y="482" font-size="11" fill="#5a6272" text-anchor="middle">7</text>
+  <text x="620" y="482" font-size="11" fill="#5a6272" text-anchor="middle">8</text>
+  <text x="684" y="482" font-size="11" fill="#5a6272" text-anchor="middle">9</text>
+  <text x="748" y="482" font-size="11" fill="#5a6272" text-anchor="middle">10</text>
+  <text x="140" y="516" font-size="12" fill="#2a3040">输出轴：每段长度 ceil(10/4)=3（末段拿剩余 1 个）——每段 work 相同</text>
+  <text x="140" y="542" font-size="12" fill="#2a3040">格路上：每段 (Δi,Δj) 不同——切的是输出，不是输入。这就是负载均衡的来源</text>
+</svg>
+</div>
+<p class="cap"><b>图 12-3</b>｜P=4 的并行分解。上方格路按段着色，红点是 5 个边界的 co-rank；下方输出轴按同样颜色切段。关键对照：<b>输出段等长（3,3,3,1），格路增量不等长（(2,1),(1,2),(2,1),(0,1)）</b>。如果反过来「切输入」（A、B 各切一半分给线程），每段输出数会随数据分布剧烈波动——那正是第 15、17 章倾斜负载的根源。</p>
+
+<h3>5.2 完整 kernel（教学简化示意）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：merge path 并行归并。本机无 CUDA 工具链，未编译未运行。
+// 口径：co-rank 与段内归并都用 A 优先（①≤、②&lt; / a&lt;=b），见 §2.2 陷阱。
+#include &lt;climits&gt;
+
+__device__ int co_rank(int k, const int* A, int m, const int* B, int n) {
+  int lo = max(0, k - n), hi = min(k, m);
+  while (lo &lt;= hi) {
+    int i = (lo + hi) / 2, j = k - i;
+    int Ai_1 = (i == 0) ? INT_MIN : A[i-1];
+    int Bj   = (j == n) ? INT_MAX : B[j];
+    int Bj_1 = (j == 0) ? INT_MIN : B[j-1];
+    int Ai   = (i == m) ? INT_MAX : A[i];
+    if (Ai_1 &lt;= Bj &amp;&amp; Bj_1 &lt; Ai) return i;
+    if (Ai_1 &gt; Bj) hi = i - 1;
+    else           lo = i + 1;
+  }
+  return lo;
+}
+
+// 一个线程负责一段输出 [k0, k1)。P 个线程，tile = ceil((m+n)/P)。
+__global__ void merge_path_kernel(const int* A, int m, const int* B, int n,
+                                  int* C, int P, int tile) {
+  int tid = blockIdx.x * blockDim.x + threadIdx.x;
+  if (tid &gt;= P) return;
+  int k0 = tid * tile;
+  int k1 = min(k0 + tile, m + n);
+  if (k0 &gt;= m + n) return;                 // P*tile 可能超出总长
+  int i0 = co_rank(k0, A, m, B, n), j0 = k0 - i0;
+  int i1 = co_rank(k1, A, m, B, n), j1 = k1 - i1;
+  int i = i0, j = j0, k = k0;
+  while (k &lt; k1) {                          // 段内串行归并，只碰本段输入
+    int a = (i &lt; i1) ? A[i] : INT_MAX;      // 段边界哨兵：不许越段取数
+    int b = (j &lt; j1) ? B[j] : INT_MAX;
+    if (a &lt;= b) { C[k++] = a; i++; }        // A 优先，与 co_rank 口径一致
+    else        { C[k++] = b; j++; }
+  }
+}
+
+// host 侧启动（示意）：
+// int tile = (m + n + P - 1) / P;
+// merge_path_kernel&lt;&lt;&lt;(P + 255) / 256, 256&gt;&gt;&gt;(A, m, B, n, C, P, tile);</code></pre>
+
+<p>三个实现要点：<b>①</b> 每个线程做<b>两次</b> co-rank（段起点与段终点），相邻线程的边界其实重复算了一次——\(P\) 段共 \(2P\) 次二分；若让线程只算起点、终点用「下一段的起点」共享，可省到 \(P+1\) 次，但需要 block 内通信，教学版取简单写法。<b>②</b> 段内归并的哨兵是 <code>i1</code>/<code>j1</code> 而不是 <code>m</code>/<code>n</code>：越过段边界取数会写坏邻居的输出。<b>③</b> 退化段合法且常见：\(i_0=i_1\)（本段全来自 B）或 \(j_0=j_1\)（全来自 A）时，while 循环自动退化成单数组拷贝，无需特判。</p>
+
+<div class="trap">co-rank 分解的前提是<b>两个输入都已排序</b>。输入未排序时本章方法整体不适用——先排序是第 13 章的事。另一个高频错误：以为段边界一定落在「A、B 各取一半」附近。边界完全由数据决定，可能贴着 \(i=0\) 或 \(i=m\)（例如 B 的所有元素都小于 A 的所有元素时，前 \(n\) 个输出的 co-rank 全是 \((0,k)\)）。实现必须允许退化段，测试必须覆盖它。</div>
+
+<h2 id="balance">6. 负载均衡的定量账</h2>
+
+<p>co-rank 分解的最大优点：<b>每段输出元素数相同 → 每段比较/搬运次数相同</b>（至多差 1，来自末段取余）。这与第 15 章稀疏矩阵按行切分（每行非零数天差地别）、第 17 章 BFS 按前沿切分（度数倾斜）形成鲜明对照——那里需要显式的负载均衡机制，这里<b>划分本身就均衡</b>。代价是每段两次二分搜索。这笔开销值得算清楚。</p>
+
+<p>场景：\(m=n=2^{20}=1048576\)，总输出 \(2^{21}=2097152\)，\(P=1024\) 段。输入（全部为 2 的幂，可直接手算）：</p>
+
+<table>
+<tr><th>量</th><th>算式</th><th>值</th></tr>
+<tr><td>每段输出数</td><td>\(2^{21}/1024\)</td><td><b>2048</b></td></tr>
+<tr><td>二分区间最大宽度</td><td>\(\min(m,n)+1 = 2^{20}+1\)</td><td>1048577</td></tr>
+<tr><td>每次二分步数</td><td>\(\log_2 2^{20} = 20\)（最坏 \(\lceil\log_2(2^{20}+1)\rceil = 21\)）</td><td><b>约 20</b></td></tr>
+<tr><td>总二分步数（P+1 个边界共享口径）</td><td>\(1024 \times 20\)</td><td><b>20480</b></td></tr>
+<tr><td>总归并比较数（每输出 1 次比较）</td><td>\(2^{21}\)</td><td>2097152</td></tr>
+<tr><td>二分开销占比</td><td>\(20480 / 2097152\)</td><td><b>0.9766% ≈ 1%</b></td></tr>
+<tr><td>每步 2 次比较的口径</td><td>\(40960 / 2097152\)</td><td>1.9531%</td></tr>
+<tr><td>每线程算两端的口径（2P 次二分）</td><td>\(2 \times 20480 / 2097152\)</td><td>1.9531%</td></tr>
+</table>
+
+<pre><code class="language-python"># 负载均衡账（python3 复核）
+import math
+m = n = 2**20; P = 1024; tot = m + n
+per = math.ceil(tot / P)
+steps = int(math.log2(min(m, n)))          # 20
+print(f"m=n=2^20={m}, total={tot}, P={P}, per_seg={per}")
+print(f"log2(min(m,n))={steps}, P*steps={P*steps}, ratio={P*steps/tot*100:.4f}%")
+print(f"2 cmp/step: {P*steps*2}, ratio={P*steps*2/tot*100:.4f}%")
+print(f"worst ceil(log2(2^20+1))={math.ceil(math.log2(2**20+1))}")</code></pre>
+<p class="cap"><b>python3 真实输出</b>：</p>
+<pre><code class="language-plaintext">m=n=2^20=1048576, total=2097152, P=1024, per_seg=2048
+log2(min(m,n))=20, P*steps=20480, ratio=0.9766%
+2 cmp/step: 40960, ratio=1.9531%
+worst ceil(log2(2^20+1))=21</code></pre>
+
+<p>结论：无论按哪种口径（每步 1 次还是 2 次比较、每段 1 次还是 2 次二分），开销都在 <b>1%–2%</b> 量级，且随规模增大<b>占比继续下降</b>（分子 \(O(P\log\min(m,n))\)，分母 \(O(m+n)\)）。访存侧同样干净：每段读自己的输入区间、写自己的输出区间，段内连续 → 合并访存友好（第 6 章口径）。硬件常数（SM 数、带宽）见<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>，此处不重复。</p>
+
+<div class="keypoint"><b>co-rank 分解是 work-efficient 且负载均衡的：</b>总比较数 \(O(m+n)\) 与串行同阶，额外二分开销约 1%，每段 work 相同。这是「用 \(O(P\log)\) 的划分成本换 \(O(N)\) 的均衡并行」的标准交易，第 13 章的 merge sort 收尾、sort-merge join 都靠它。</div>
+
+<h2 id="dynamic">7. 动态输入识别：瘦长归并</h2>
+
+<p>真实负载里 \(m\) 与 \(n\) 可能极度不等。典型场景：增量索引合并（大主表 + 小增量）、top-k 候选合并（长候选流 + 短列表）。设 \(m=2^{20}\)、\(n=16\)：</p>
+
+<table>
+<tr><th>量</th><th>等长 m=n=2^20</th><th>瘦长 m=2^20, n=16</th></tr>
+<tr><td>二分区间宽度上界</td><td>\(\min(m,n)+1 = 2^{20}+1\)</td><td>\(n+1 = 17\)（被 \(k-n \le i \le k\) 夹住）</td></tr>
+<tr><td>每次二分步数</td><td>约 20</td><td>\(\lceil\log_2 17\rceil = \mathbf{5}\)</td></tr>
+<tr><td>P=1024 时总二分步数</td><td>20480</td><td>\(1024 \times 5 = 5120\)</td></tr>
+<tr><td>占总输出比例</td><td>0.9766%</td><td>\(5120/1048592 = 0.4883\%\)</td></tr>
+<tr><td>每段输出数</td><td>2048</td><td>\(\lceil 1048592/1024 \rceil = 1025\)</td></tr>
+<tr><td>每段平均分到的 B 元素</td><td>1024</td><td>\(16/1024 = 0.015625\) 个</td></tr>
+</table>
+
+<pre><code class="language-python"># 瘦长归并的退化分析（python3 复核）
+import math
+m = 2**20; n = 16; P = 1024
+print(f"width&lt;=n+1={n+1}, ceil(log2(17))={math.ceil(math.log2(17))}")
+print(f"P*5={P*5}, total={m+n}, ratio={P*5/(m+n)*100:.4f}%")
+print(f"scan-B alt: n*ceil(log2(m))={n*math.ceil(math.log2(m))} comparisons")</code></pre>
+<p class="cap"><b>python3 真实输出</b>：</p>
+<pre><code class="language-plaintext">width&lt;=n+1=17, ceil(log2(17))=5
+P*5=5120, total=1048592, ratio=0.4883%
+scan-B alt: n*ceil(log2(m))=320 comparisons</code></pre>
+
+<p>瘦长时二分本身更便宜了（5 步 vs 20 步），但出现了新问题：<b>1024 段里绝大多数段一个 B 元素都分不到</b>（B 总共只有 16 个元素，至多落在 16 段里）。这些段的「归并」退化成纯 A 拷贝，却仍然各付一次二分 + 一次 kernel 内的边界计算。更省的做法是反过来：<b>对 B 的每个元素在 A 中二分求插入位置</b>，共 \(16 \times \lceil\log_2 2^{20}\rceil = 320\) 次比较，把 A 切成至多 17 个连续区间，然后批量拷贝 A 的区间、把 B 的 16 个元素插到缝里。</p>
+
+<div class="infer">策略建议（本系列的经验推断，非某库的现成实现）：运行时先看 \(m/n\) 比值再选划分方向——<b>比值接近 1</b> 用标准 co-rank 切输出；<b>比值超过某个阈值（例如 64）</b>改用「短数组逐元素二分插入 + 长数组区间批量拷贝」，比较数从 \(O(P\log m)\) 降到 \(O(n\log m)\)，且长数组的拷贝是纯连续访存，GPU 上可以一个 warp 处理 B 的插入点、其余线程做区间拷贝。阈值 64 是构造值：此时 \(n\log m\) 与 \(P\log n\) 量级相当，具体最优阈值依赖硬件与 P，未在本机实测。</div>
+
+<p>这就是「动态输入识别」的含义：<b>同一个归并问题，输入形状决定最优分解</b>。第 21 章计算思维会把这种「先看数据再选算法」的决策系统化；第 15 章稀疏格式选择（CSR/ELL/COO）是同一思想的另一个实例。</p>
+
+<h2 id="kway">8. 多路归并（k-way）</h2>
+
+<p>外部排序与 merge sort 的收尾常需要把 \(k\) 个已排序 run 合成一个。两条路线：</p>
+
+<table>
+<tr><th>路线</th><th>机制</th><th>总比较数</th><th>GPU 适用性</th></tr>
+<tr><td>败者树 / 胜者树（优先队列）</td><td>维护 k 个 run 的当前头元素，每输出 1 个元素调整一次树</td><td>\(O(N\log k)\)，N 为总长</td><td>差：每步依赖上一步的树状态，串行链长 N；k 小时树可放寄存器，但仍是单线程逻辑</td></tr>
+<tr><td>两两归并树（pairwise）</td><td>第 1 轮 k/2 次二路归并，第 2 轮 k/4 次……共 \(\lceil\log_2 k\rceil\) 轮</td><td>\(O(N\log k)\)（每轮总长 N）</td><td>好：每次二路归并都用本章 co-rank 分解，轮内高度并行；代价是中间结果要写回显存，访存量 \(O(N\log k)\)</td></tr>
+<tr><td>k 路 co-rank 直接划分</td><td>对输出秩 k 在「各 run 前缀长度」组成的 k−1 维单纯形上搜索划分</td><td>划分 \(O(k\log N)\) 每段，段内 k 路选择</td><td>可行但复杂：段内每输出 1 个元素要在 k 个候选里选最小（k 小可用寄存器堆 + 线性扫）；merge path 论文系列给出了基于对角线交点的推广</td></tr>
+</table>
+
+<p>量级感受（python3 复核：\(N=2^{20}\)、\(k=32\)）：败者树路线约 \(N\log_2 k = 2^{20}\times 5 = 5242880\) 次比较，是二路归并（约 \(N=1048576\) 次）的 <b>5 倍</b>——\(\log k\) 因子是 k-way 的固有成本，不是实现缺陷。GPU 上的实践取舍：</p>
+
+<div class="infer">经验推断：GPU 上 k-way 收尾通常优先选<b>两两归并树</b>——每轮都是本章的标准二路 merge path kernel，实现复用、负载均衡有保障；\(\log k\) 轮的额外访存在 HBM 带宽（表 0-2）下往往可接受。败者树更适合 CPU 侧外部排序的内存受限场景（它不需要中间数组）。当 k 很小（≤8）且 run 很长时，也可以单线程块内做寄存器级 k 路选择，省掉中间写回——这属于第 24 章进阶实践的调优范畴，未在本机验证。</div>
+
+<p>与第 13 章的关系：<b>merge sort = 递归排序 + 归并</b>。GPU 上的完整排序通常是混合体：小段（warp/block 内）用 bitonic 或插入排序，大段合并用本章的 co-rank 归并。但 GPU 上<b>整体</b>排序通常首选 radix sort（第 13 章）——它是 \(O(N)\) 趟数固定的位划分，访存模式比 merge sort 的 \(\log N\) 轮归并更规整。本章的价值在于：当负载<b>本来就是两个有序流的合并</b>（索引合并、top-k、join）时，不必也不该走完整排序。</p>
+
+<h2 id="demo">9. 交互 demo：co-rank 二分步进器</h2>
+
+<p>在 merge path 网格上一步一步走 §4 的二分。拖滑块改 \(m\)、\(n\)（4–16）与目标秩 \(k\)；用「上一步 / 下一步 / 播放」推进帧，每帧高亮当前试探点 \((i, k-i)\)、两个比较条件的真假、以及收缩后的搜索区间。收敛后绿点标出最终交点，下方给出 merged 前 \(k\) 个元素。勾选「全段视图」可一次画出 \(P\) 段分解的所有边界交点与输出轴切段。预置覆盖等长交错、瘦长、全重复（稳定性）、\(k=0\) 与 \(k=m+n\) 退化。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="inter">等长交错 A/B</button>
+    <button type="button" data-p="skew">m≫n 瘦长</button>
+    <button type="button" data-p="dup">全重复元素（稳定性）</button>
+    <button type="button" data-p="k0">k=0 退化</button>
+    <button type="button" data-p="kfull">k=m+n 退化</button>
+  </div>
+  <div class="ctl">
+    <label>m（A 长度）<input id="c12s-m" type="range" min="4" max="16" step="1" value="8"><span class="val" id="c12v-m">8</span></label>
+    <label>n（B 长度）<input id="c12s-n" type="range" min="4" max="16" step="1" value="8"><span class="val" id="c12v-n">8</span></label>
+    <label>k（目标秩）<input id="c12s-k" type="range" min="0" max="16" step="1" value="8"><span class="val" id="c12v-k">8</span></label>
+    <label>P（段数）<input id="c12s-p" type="range" min="2" max="8" step="1" value="4"><span class="val" id="c12v-p">4</span></label>
+    <label><input id="c12dm-all" type="checkbox"> 全段视图</label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c12p-prev">← 上一步</button>
+    <button type="button" id="c12p-next" class="pri">下一步 →</button>
+    <button type="button" id="c12p-play">播放</button>
+    <button type="button" id="c12p-reset">重置</button>
+    <span class="hint" id="c12dm-hint">支持键盘 ← / →</span>
+  </div>
+  <p class="dnote">A = <span id="c12dm-arrA">[1, 3, 5, 7, 9, 11, 13, 15]</span>（绿色 = 已划入前 k 个）</p>
+  <p class="dnote">B = <span id="c12dm-arrB">[2, 4, 6, 8, 10, 12, 14, 16]</span></p>
+  <div class="out-grid" id="c12dm-out"></div>
+  <p class="dnote" id="c12dm-note">拖动滑块或点「下一步」开始。</p>
+</div>
+
+<div class="fig">
+<svg id="c12dm-svg" viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="co-rank 二分步进器：merge path 网格、对角线、试探点与命中交点">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">co-rank 二分步进器：格路 × 对角线 i+j=k</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">横轴 i = A 已取个数，纵轴 j = B 已取个数；蓝线 = merge path</text>
+  <text x="120" y="66" font-size="11" fill="#5a6272">轴上数字为数组元素值（A 横轴 / B 纵轴）</text>
+
+  <g id="c12dm-grid"></g>
+  <polyline id="c12dm-path" points="120,460 167.5,460 167.5,412.5 215,412.5 215,365 262.5,365 262.5,317.5 310,317.5 310,270 357.5,270 357.5,222.5 405,222.5 405,175 452.5,175 452.5,127.5 500,127.5 500,80" fill="none" stroke="#2456c4" stroke-width="2.5" opacity="0.55"/>
+  <line id="c12dm-diag" x1="120" y1="80" x2="500" y2="460" stroke="#e8862a" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <line id="c12dm-range" x1="120" y1="460" x2="500" y2="80" stroke="#e8862a" stroke-width="9" opacity="0.25"/>
+  <g id="c12dm-segs"></g>
+  <circle id="c12dm-cand" cx="310" cy="270" r="7" fill="#e8862a" stroke="#fff" stroke-width="1.5"/>
+  <text id="c12dm-candtxt" x="310" y="256" font-size="12" font-weight="bold" fill="#e8862a" text-anchor="middle" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">(i,j)=(4,4)</text>
+  <circle id="c12dm-final" cx="310" cy="270" r="7" fill="#2f9e63" stroke="#fff" stroke-width="1.5" visibility="hidden"/>
+  <text id="c12dm-finaltxt" x="310" y="292" font-size="12" font-weight="bold" fill="#2f9e63" text-anchor="middle" visibility="hidden" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">co-rank(8)=(4,4)</text>
+
+  <text id="c12dm-step" x="640" y="100" font-size="13" font-weight="bold" fill="#163a86">帧 0 / 2</text>
+  <text id="c12dm-rng" x="640" y="132" font-size="12" fill="#2a3040">i ∈ [0, 8]，宽度 9</text>
+  <text id="c12dm-c1" x="640" y="164" font-size="12" fill="#2a3040">① A[i−1] ≤ B[j]：—</text>
+  <text id="c12dm-c2" x="640" y="192" font-size="12" fill="#2a3040">② B[j−1] &lt; A[i]：—</text>
+  <text id="c12dm-dec" x="640" y="224" font-size="12" fill="#2a3040">判定：等待试探</text>
+  <text id="c12dm-ij" x="640" y="262" font-size="14" font-weight="bold" fill="#1f7a49">co-rank(8) = (4,4)</text>
+  <text id="c12dm-chk" x="640" y="294" font-size="12" fill="#5a6272">前 k 个元素见下方说明</text>
+
+  <g id="c12dm-outbar"></g>
+  <text id="c12dm-outlab" x="120" y="548" font-size="12" fill="#5a6272" visibility="hidden">输出轴：P 段等长切分（全段视图）</text>
+  <text id="c12dm-legend" x="120" y="512" font-size="12" fill="#5a6272">橙虚线 = i+j=k；粗橙线段 = 当前搜索区间；橙点 = 试探候选；绿点 = 命中交点</text>
+</svg>
+</div>
+<p class="cap"><b>图 12-4</b>｜动态步进器。默认状态：等长交错 \(m=n=8\)、\(k=8\)，第一帧试探即命中 \((4,4)\)。把 \(k\) 拖到非中点位置（如 5、11）可看到多步收缩；切「全重复元素」预置观察 A 优先口径下交点贴着横轴走；切「m≫n 瘦长」观察对角线被 \(n\) 压短。「全段视图」里每个彩点对应一个段边界 co-rank，下方色带是输出轴切段——对照图 12-3 的静态版。</p>
+
+<h3>9.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>试探点永远在对角线上</b>：\(j=k-i\) 是硬约束，二分只在一个自由度上搜索。区间粗橙线段的长度就是「还剩多少候选划分」。</li>
+  <li><b>条件①假 → 点往左上收，条件②假 → 点往右下收</b>。对照图 12-1：两个失败区域像钳子一样夹住交点。</li>
+  <li><b>全重复预置</b>：A、B 全是 3 时，交点沿横轴走到 \(i=\min(k,m)\) 再拐上纵轴——A 优先口径把平局全判给 A。若段内归并改用 B 优先，这里就会和划分口径打架（§2.2 陷阱）。</li>
+  <li><b>k=0 与 k=m+n</b>：区间宽度为 1，一步命中 \((0,0)\) / \((m,n)\)。退化不是异常，是边界哨兵自然覆盖的情形。</li>
+  <li><b>全段视图</b>：输出色带每段等长，但格路上相邻交点的间距忽大忽小——负载均衡是「切输出」切出来的，不是数据恰好均匀。</li>
+</ol>
+
+<h2 id="eng">10. 工程侧栏：merge path 落在哪些真实系统里</h2>
+
+<div class="eng">
+<h3>10.1 split-K GEMM 的收尾：什么时候需要归并</h3>
+<p>split-K 把 GEMM 的 K 维切成多段并行算部分和，收尾通常是<b>逐元素相加</b>（reduction，第 10 章），不需要归并。但当各段产出的不是稠密部分和而是<b>有序稀疏结构</b>——例如每段各自的 top-k 候选（按分数排序）、稀疏注意力每段选出的 block 索引（按列号排序）——收尾就变成「合并 k 个有序列表」，正是本章（及 §8 的 k-way）的工具：co-rank 划分让合并段间负载均衡，合并后再截断 top-k。</p>
+<div class="infer">这是算法思路层面的对接，<b>不是声称某个具体库的现成实现</b>。主流 split-K GEMM（CUTLASS 等）的收尾是稠密归约；「有序稀疏结构的 split-K 收尾用 merge path」是本系列基于 co-rank 性质给出的设计推断，落地前需按具体负载验证收益。</div>
+
+<h3>10.2 工业实现：CUB / thrust 的 merge</h3>
+<p>生产代码直接用库：thrust 的 <code>merge</code> / <code>merge_by_key</code>（<a href="https://thrust.github.io/doc/group__merging.html">官方文档 merging 组</a>），CUB 的 <code>DeviceMerge</code>（<a href="https://nvlabs.github.io/cub/">CUB 文档</a>）。它们的并行划分正是 merge path 一族算法。本章手写的价值不在替代库，而在<b>理解 co-rank 不变量</b>：读懂库的划分口径（平局时谁优先、是否稳定）、在库不覆盖的变体（带权归并、区间归并、自定义谓词）上自己推划分，以及调试「输出长度对但内容错」这类口径 bug（§2.2）。</p>
+
+<h3>10.3 MoE 的 token 重排</h3>
+<p>MoE 推理把 token 按专家分组计算（第 14 章的 compaction / scatter），算完要<b>合并回原 token 顺序</b>。每个专家的输出块内部保持原序，块间按「原 token 索引」这个 key 归并——本质是一次带 key 的多路归并/散射。当专家数多、每专家 token 数倾斜时，co-rank 式「切输出（原序轴）」比「切专家」更均衡。负载背景见仓库 <a href="../misc/multi-gpu-attention-moe.html">多 GPU Attention 与 MoE 部署指南</a>；token 丢弃与紧凑化见<a href="pmpp-c14-filtering.html">第 14 章</a>。</p>
+
+<h3>10.4 数据库 sort-merge join</h3>
+<p>两张表按 join key 排序后，sort-merge join 的匹配阶段就是一次双指针归并（相等 key 产出连接结果）。GPU 实现用 merge path 做工作划分：对输出（连接结果轴或扫描进度轴）求 co-rank，各线程独立处理一段 key 区间。倾斜 key（大量重复）时平局口径决定重复段怎么切——§2.2 的稳定性讨论在这里直接对应「重复 key 的连接结果不能漏也不能重」。</p>
+
+<h3>10.5 接续阅读</h3>
+<p><a href="pmpp-c13-sorting.html">第 13 章</a>：radix sort 为什么在 GPU 上通常胜过 merge sort（趟数固定、访存规整、无 \(\log N\) 轮中间写回），以及 merge sort 混合策略里本章 kernel 的位置。<a href="pmpp-c15-sparse.html">第 15 章</a>：稀疏格式的有序索引合并（CSR 行内列号有序，SpGEMM 的 symbolic 阶段大量做有序索引归并）。硬件常数一律取<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>。</p>
+</div>
+
+<h2 id="check">11. 自查清单</h2>
+
+<ul class="checklist">
+  <li>归并为什么看似串行？破局点是什么？<span class="ans">→ 输出第 k 个元素依赖前 k−1 步的选择累积（双指针是串行链）；破局点是直接算出「前 k 个输出里 A、B 各贡献多少」的 co-rank，把顺序模拟换成二分（§1）。</span></li>
+  <li>写出 co-rank 的完整定义，包括哨兵与不等号口径。<span class="ans">→ i+j=k，A[i−1] ≤ B[j]，B[j−1] &lt; A[i]；A[−1]=B[−1]=−∞，A[m]=B[n]=+∞；①非严格②严格 = 平局 A 优先（稳定），段内归并必须同口径（§2）。</span></li>
+  <li>merge path 与对角线 i+j=k 为什么恰好交于一点？<span class="ans">→ 格路每步 i+j 加 1，从 0 单调走到 m+n，每个 k 恰好经过一次；交点即满足不变量的唯一划分（§3，图 12-1）。</span></li>
+  <li>二分区间为什么是 [max(0,k−n), min(k,m)]？复杂度多少？<span class="ans">→ 由 0≤i≤m 与 0≤j=k−i≤n 夹出；宽度 ≤ min(m,n)+1，复杂度 O(log(min(m,n)+1))，与 k 无关（§4.1）。</span></li>
+  <li>A=[1,3,5,7,9]、B=[2,4,6,8,10]、k=5 的 co-rank 是多少？为什么不是 (2,3)？<span class="ans">→ (3,2)。(2,3) 满足 i+j=5 但条件② B[2]=6 &lt; A[2]=5 失败（B 取多了）；(3,2) 两条件都成立，前 5 个输出 = [1,2,3,4,5]（§4.2，python3 复核）。</span></li>
+  <li>m=n=2^20、P=1024 时，二分开销占总比较数多少？<span class="ans">→ 每段 2048 个输出、二分约 20 步，1024×20=20480 次 vs 总归并 2^21=2097152 次 ≈ 0.98%；每步 2 比较或每线程算两端则 ≈1.95%（§6）。</span></li>
+  <li>co-rank 分解的两个前提 / 陷阱是什么？<span class="ans">→ 两输入必须已排序（否则是第 13 章的事）；段边界可能落在 i=0 或 i=m，必须允许退化段；另加平局口径必须与段内归并一致（§5.2 陷阱、§2.2）。</span></li>
+  <li>m=2^20、n=16 的瘦长归并，二分为什么只要 5 步？更省的替代策略是什么？<span class="ans">→ 区间宽度 ≤ n+1=17，ceil(log2 17)=5；替代：对 B 的 16 个元素各在 A 中二分求插入位（16×20=320 次比较），A 按区间批量拷贝（§7，策略建议挂推断）。</span></li>
+  <li>k-way 归并的固有比较数是多少？GPU 上通常选哪条路线？<span class="ans">→ O(N log k)；N=2^20、k=32 时约 5N=5242880 次。GPU 优先两两归并树（每轮复用二路 merge path kernel），败者树留给 CPU 外部排序（§8，路线取舍挂推断）。</span></li>
+</ul>
+
+<h2 id="ex">12. 习题</h2>
+
+<ol>
+  <li><b>co-rank 手算。</b>\(A=[2,4,6,8]\)（m=4）、\(B=[1,3,5,7,9]\)（n=5）。(a) 逐步二分求 \(k=4\) 的 co-rank，列出每步的区间、试探点、两个条件的真假。(b) 求 \(k=0\) 与 \(k=9\) 的 co-rank，说明哨兵如何让条件成立。(c) 验证三个点的「前 k 个输出」。</li>
+  <li><b>均衡账。</b>\(m=2^{22}\)、\(n=2^{18}\)、\(P=512\)。(a) 每段输出多少？(b) 二分区间宽度上界与步数？(c) 总二分步数占总输出数的百分比？(d) 与 §6 的等长场景（0.9766%）相比，开销占比变大还是变小？为什么？</li>
+  <li><b>稳定性口径。</b>\(A=[5,5]\)、\(B=[5,5]\)、\(k=2\)。(a) 按本章口径（①≤、②&lt;）求 co-rank。(b) 若改成 B 优先口径（①&lt;、②≤），co-rank 变成什么？(c) 两种口径下 merged 序列一样吗？带 key 归并时哪个是稳定的？(d) 如果划分用 A 优先、段内归并用 <code>a &lt; b</code>（B 优先），构造一个会出错的具体例子。</li>
+  <li><b>瘦长策略。</b>\(m=2^{24}\)、\(n=64\)、\(P=1024\)。(a) 每段输出数（向上取整）？(b) co-rank 路线的总二分步数与占比？(c) 「短数组逐元素二分插入」路线的比较数？(d) 两条路线各适合什么硬件执行形态？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) \(k=4\)：区间 \([\max(0,4-5), \min(4,4)] = [0,4]\)。第 1 步试探 \(i=(0+4)/2=2\)，\(j=2\)：① \(A[1]=4 \le B[2]=5\) <b>真</b>；② \(B[1]=3 < A[2]=6\) <b>真</b> → 一步命中 <b>(2,2)</b>。(b) \(k=0\)：区间 \([0,0]\)，试探 \(i=0,j=0\)：① \(A[-1]=-\infty \le B[0]=1\) 真；② \(B[-1]=-\infty < A[0]=2\) 真 → <b>(0,0)</b>。\(k=9\)：区间 \([\max(0,9-5), \min(9,4)] = [4,4]\)，试探 \(i=4,j=5\)：① \(A[3]=8 \le B[5]=+\infty\) 真；② \(B[4]=9 < A[4]=+\infty\) 真 → <b>(4,5)</b>。(c) merged \(C=[1,2,3,4,5,6,7,8,9]\)。\(k=4\)：\(A[:2]+B[:2]=[2,4,1,3]\) 排序 = \([1,2,3,4]=C[:4]\) ✓；\(k=0\)：空 ✓；\(k=9\)：全部 9 个 ✓。（以上与 §4.3 镜像代码运行结果一致。）</li>
+  <li>(a) 总输出 \(2^{22}+2^{18} = 4194304+262144 = 4456448\)；\(4456448/512 = \mathbf{8704}\)（整除，无末段取余）。(b) 宽度上界 \(\min(m,n)+1 = 2^{18}+1 = 262145\)；步数约 \(\log_2 2^{18} = \mathbf{18}\)（最坏 \(\lceil\log_2 262145\rceil = 19\)）。(c) \(512 \times 18 = 9216\)；\(9216/4456448 = \mathbf{0.2068\%}\)。(d) <b>变小</b>（0.2068% &lt; 0.9766%）。原因：二分步数由<b>短边</b> \(n\) 决定（\(\log n\)），而总输出由两边之和决定；\(n\) 相对总长越小，划分成本摊得越薄。这正是 §7 瘦长场景的定量基础。</li>
+  <li>(a) 区间 \([0,2]\)，试探 \(i=1,j=1\)：① \(A[0]=5 \le B[1]=5\) 真（非严格！）；② \(B[0]=5 < A[1]=5\) 假 → lo=2；试探 \(i=2,j=0\)：① \(A[1]=5 \le B[0]=5\) 真；② \(B[-1]=-\infty < A[2]=+\infty\) 真 → <b>(2,0)</b>：前 2 个全取 A。(b) B 优先口径下对称地得 <b>(0,2)</b>（python3 复核：flip 版本返回 (0,2)）。(c) merged <b>值序列</b>一样（都是 \([5,5,5,5]\)），但<b>来源归属</b>不同：A 优先时前两个 5 来自 A，B 优先时来自 B。带 key 归并（key 相同看原序）时，若 A 整体在 B 之前（如 merge sort 的左半/右半），<b>A 优先才是稳定的</b>。(d) 构造：\(A=[5,5]\)、\(B=[5,5]\)、\(P=2\)、tile=2。段 0 边界 \(k=0 \to (0,0)\)，\(k=2\) 按 A 优先 co-rank = \((2,0)\)，即段 0 应输出 A 的两个 5。但段内归并写 <code>a &lt; b</code>：平局取 B → 段 0 实际输出 B 的两个 5；段 1 边界 \((2,0) \to (2,2)\)，输入只剩 B 的两个 5，输出 B 的两个 5。最终 C = B 的四个 5，<b>A 的两个元素丢失、B 的两个元素重复</b>。值序列碰巧相同掩盖了 bug；换成带 key 或 A=[5,6]、B=[5,7] 立刻暴露。</li>
+  <li>(a) 总输出 \(2^{24}+64 = 16777280\)；\(\lceil 16777280/1024 \rceil = \mathbf{16385}\)（\(16777280 = 1024 \times 16384 + 64\)，末段 65 个、其余 16384 个——注意这里余数落在末段，教学版 kernel 的 <code>k1=min(k0+tile, m+n)</code> 已覆盖）。(b) 宽度上界 \(n+1=65\)，步数 \(\lceil\log_2 65\rceil = 7\)；总步数 \(1024 \times 7 = 7168\)，占比 \(7168/16777280 = \mathbf{0.0427\%}\)。(c) 短数组插入路线：\(64 \times \lceil\log_2 2^{24}\rceil = 64 \times 24 = \mathbf{1536}\) 次比较，再把 A 切成至多 65 个区间批量拷贝。(d) co-rank 路线适合 GPU 大 P 并行（每段独立、合并访存），但 64 个 B 元素至多落在 64 段里，其余段是纯拷贝仍付边界计算；插入路线比较数少一个量级（1536 vs 7168），适合「少量线程算插入点 + 大批线程做区间拷贝」的形态，或 CPU/单 warp 场景。阈值与收益未实测，属 §7 推断口径。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 12 章 Merge</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>Green, McColl, Bader. <i>GPU Merge Path: A GPU Merging Algorithm</i>. ICS 2012 — merge path 可视化与 co-rank 划分的原始出处。<a href="https://dl.acm.org/doi/10.1145/2304576.2304610">dl.acm.org/doi/10.1145/2304576.2304610</a>。</li>
+  <li>Odeh, Green, Mwassi, Shmueli, Biberstein. <i>Merge Path – Parallel Merging Made Simple</i>. IPDPS Workshops 2012 — merge path 的后续工作，把划分推广到更一般的并行归并场景。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — kernel 启动、grid/block 层级、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>thrust 官方文档 <a href="https://thrust.github.io/doc/group__merging.html">merging 组</a>（<code>merge</code> / <code>merge_by_key</code>）；CUB 官方文档 <a href="https://nvlabs.github.io/cub/">nvlabs.github.io/cub</a>（<code>DeviceMerge</code>）— §10.2 工业实现的出处。</li>
+  <li>本仓库 <a href="../misc/multi-gpu-attention-moe.html">多 GPU Attention 与 MoE 部署指南</a> — §10.3 token 重排的负载背景；<a href="pmpp-t0-overview.html">第 0 篇</a>表 0-1 / 表 0-2 — 全部硬件常数。</li>
+  <li>本页所有手算数值（co-rank 轨迹、P=4 边界、均衡账、瘦长账、习题 1–4）均由 python3 独立复核，真实输出贴在对应镜像片段下方；demo 的二分实现与 brute-force 参考做了随机一致性校验。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c13-sorting.html">第 13 章 Sorting</a>——radix sort 为什么适合 GPU：位宽 → pass 数的账、CUB DeviceRadixSort 的结构，以及 merge sort 混合策略里本章 co-rank 归并的位置。配「radix 位宽 → pass 数步进器」demo，把「趟数固定、访存规整」与 merge sort 的 \(\log N\) 轮中间写回对照算清。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 12 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var MODE = 'inter';
+  var step = 0, timer = null, frames = 2;
+  var OX = 120, OY = 460;
+  var COLORS = ['#2456c4', '#e8862a', '#2f9e63', '#163a86', '#7a4ec2', '#b3261e', '#0e7c86', '#8a6d1c'];
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function vis(id, on) { set(id, 'visibility', on ? 'visible' : 'hidden'); }
+
+  /*CORANK-BEGIN*/
+  function av(X, t) {
+    if (t < 0) return -Infinity;
+    if (t >= X.length) return Infinity;
+    return X[t];
+  }
+  function coRank(k, A, B, trace) {
+    var m = A.length, n = B.length;
+    var lo = Math.max(0, k - n), hi = Math.min(k, m);
+    if (trace) trace.push({ lo: lo, hi: hi, i: -1, j: -1, c1: null, c2: null, dec: 'init' });
+    while (lo <= hi) {
+      var i = Math.floor((lo + hi) / 2), j = k - i;
+      var c1 = av(A, i - 1) <= av(B, j);
+      var c2 = av(B, j - 1) < av(A, i);
+      if (c1 && c2) {
+        if (trace) trace.push({ lo: lo, hi: hi, i: i, j: j, c1: c1, c2: c2, dec: 'found' });
+        return i;
+      }
+      if (!c1) {
+        if (trace) trace.push({ lo: lo, hi: hi, i: i, j: j, c1: c1, c2: c2, dec: 'hi' });
+        hi = i - 1;
+      } else {
+        if (trace) trace.push({ lo: lo, hi: hi, i: i, j: j, c1: c1, c2: c2, dec: 'lo' });
+        lo = i + 1;
+      }
+    }
+    return lo;
+  }
+  /*CORANK-END*/
+
+  function makeArrays(mode, m, n) {
+    var A = [], B = [], t;
+    for (t = 0; t < m; t++) A.push(mode === 'inter' ? 2 * t + 1 : (mode === 'skew' ? 2 * t : 3));
+    for (t = 0; t < n; t++) B.push(mode === 'inter' ? 2 * t + 2 : (mode === 'skew' ? 4 * t + 1 : 3));
+    return { A: A, B: B };
+  }
+
+  function mergePath(A, B) {
+    var pts = [[0, 0]], i = 0, j = 0, a, b;
+    while (i < A.length || j < B.length) {
+      a = i < A.length ? A[i] : Infinity;
+      b = j < B.length ? B[j] : Infinity;
+      if (a <= b) i++; else j++;
+      pts.push([i, j]);
+    }
+    return pts;
+  }
+
+  function cellOf(m, n) { return Math.min(500 / m, 380 / n); }
+  function GX(i, c) { return OX + i * c; }
+  function GY(j, c) { return OY - j * c; }
+
+  function fmtV(x) { return x === -Infinity ? '−∞' : (x === Infinity ? '+∞' : String(x)); }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function arrHtml(X, cnt) {
+    var s = '[', t;
+    for (t = 0; t < X.length; t++) {
+      if (t > 0) s += ', ';
+      s += t < cnt ? '<b style="color:#1f7a49">' + X[t] + '</b>' : String(X[t]);
+    }
+    return s + ']';
+  }
+
+  function drawGrid(m, n, A, B, c) {
+    var h = '', t;
+    for (t = 0; t <= m; t++) h += '<line x1="' + GX(t, c).toFixed(1) + '" y1="' + GY(n, c).toFixed(1) + '" x2="' + GX(t, c).toFixed(1) + '" y2="' + OY + '" stroke="#e3e7ee" stroke-width="1"/>';
+    for (t = 0; t <= n; t++) h += '<line x1="' + OX + '" y1="' + GY(t, c).toFixed(1) + '" x2="' + GX(m, c).toFixed(1) + '" y2="' + GY(t, c).toFixed(1) + '" stroke="#e3e7ee" stroke-width="1"/>';
+    for (t = 0; t < m; t++) h += '<text x="' + GX(t + 0.5, c).toFixed(1) + '" y="' + (OY + 18) + '" font-size="11" fill="#163a86" text-anchor="middle">' + A[t] + '</text>';
+    for (t = 0; t < n; t++) h += '<text x="' + (OX - 8) + '" y="' + GY(t + 0.5, c).toFixed(1) + '" font-size="11" fill="#163a86" text-anchor="end" dominant-baseline="middle">' + B[t] + '</text>';
+    g('c12dm-grid').innerHTML = h;
+  }
+
+  function drawPath(pts, c) {
+    var s = '', t;
+    for (t = 0; t < pts.length; t++) s += GX(pts[t][0], c).toFixed(1) + ',' + GY(pts[t][1], c).toFixed(1) + ' ';
+    set('c12dm-path', 'points', s);
+  }
+
+  function params() {
+    var m = parseInt(g('c12s-m').value, 10);
+    var n = parseInt(g('c12s-n').value, 10);
+    var ks = g('c12s-k');
+    ks.max = String(m + n);
+    var k = Math.min(parseInt(ks.value, 10), m + n);
+    ks.value = String(k);
+    var P = parseInt(g('c12s-p').value, 10);
+    return { m: m, n: n, k: k, P: P, all: g('c12dm-all').checked };
+  }
+
+  function render() {
+    var p = params();
+    txt('c12v-m', String(p.m)); txt('c12v-n', String(p.n));
+    txt('c12v-k', String(p.k)); txt('c12v-p', String(p.P));
+    var ab = makeArrays(MODE, p.m, p.n), A = ab.A, B = ab.B;
+    var c = cellOf(p.m, p.n);
+    drawGrid(p.m, p.n, A, B, c);
+    drawPath(mergePath(A, B), c);
+    var tot = p.m + p.n, t, html, note;
+
+    if (p.all) {
+      frames = 0; step = 0;
+      vis('c12dm-diag', false); vis('c12dm-range', false);
+      vis('c12dm-cand', false); vis('c12dm-candtxt', false);
+      vis('c12dm-final', false); vis('c12dm-finaltxt', false);
+      vis('c12dm-legend', false); vis('c12dm-outlab', true);
+      var tile = Math.ceil(tot / p.P), segs = '', bar = '', bounds = [];
+      var bw = 640 / tot;
+      for (t = 0; t <= p.P; t++) {
+        var kt = Math.min(t * tile, tot);
+        var it = coRank(kt, A, B, null), jt = kt - it;
+        bounds.push('(' + kt + ',' + it + ',' + jt + ')');
+        var px = GX(it, c), py = GY(jt, c);
+        segs += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="5.5" fill="' + COLORS[t % COLORS.length] + '" stroke="#fff" stroke-width="1.2"/>';
+        var anchor = px > 560 ? 'end' : 'start';
+        var lx = px > 560 ? px - 8 : px + 8;
+        var ly = (t % 2 === 0) ? py - 8 : py + 16;
+        segs += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" font-size="11" fill="' + COLORS[t % COLORS.length] + '" text-anchor="' + anchor + '">(' + it + ',' + jt + ')</text>';
+        if (t < p.P) {
+          var k1 = Math.min((t + 1) * tile, tot);
+          var x0 = 120 + kt * bw, w = (k1 - kt) * bw;
+          bar += '<rect x="' + x0.toFixed(1) + '" y="496" width="' + w.toFixed(1) + '" height="26" fill="' + COLORS[t % COLORS.length] + '"/>';
+          bar += '<text x="' + (x0 + w / 2).toFixed(1) + '" y="514" font-size="11" fill="#fff" text-anchor="middle">' + t + '</text>';
+        }
+      }
+      g('c12dm-segs').innerHTML = segs;
+      g('c12dm-outbar').innerHTML = bar;
+      txt('c12dm-outlab', '输出轴：P=' + p.P + ' 段，tile=ceil(' + tot + '/' + p.P + ')=' + tile + '；色带内数字为段号');
+      txt('c12dm-step', '全段视图');
+      txt('c12dm-rng', '边界数 P+1 = ' + (p.P + 1));
+      txt('c12dm-c1', '每段输出 ' + tile + ' 个（末段取余）');
+      txt('c12dm-c2', '每段 work 相同 → 负载均衡');
+      txt('c12dm-dec', '格路增量 (Δi,Δj) 各不相同');
+      txt('c12dm-ij', '切输出，不切输入');
+      txt('c12dm-chk', '边界 (k,i,j) 见下方说明');
+      txt('c12dm-arrA', arrHtml(A, p.m));
+      txt('c12dm-arrB', arrHtml(B, p.n));
+      html = '';
+      html += card('段数 P', String(p.P), '每段一个线程（示意）');
+      html += card('tile', String(tile), 'ceil((m+n)/P)');
+      html += card('边界交点', String(p.P + 1), '每个由一次 co-rank 二分求出');
+      var st = Math.ceil(Math.log(Math.min(p.m, p.n) + 1) / Math.LN2);
+      html += card('二分步数上界', String(st), 'ceil(log2(min(m,n)+1))');
+      html += card('总二分步数', String(p.P * st), '占比 ' + (p.P * st / tot * 100).toFixed(2) + '%（每步 1 比较口径）');
+      g('c12dm-out').innerHTML = html;
+      txt('c12dm-hint', '全段视图：关闭开关回到二分步进');
+      note = '边界 (k,i,j)：' + bounds.join(' ') + '。对照图 12-3：输出色带等长，格路上相邻交点间距不等——均衡来自切输出。';
+      txt('c12dm-note', note);
+      return;
+    }
+
+    vis('c12dm-outlab', false); vis('c12dm-legend', true);
+    g('c12dm-segs').innerHTML = '';
+    g('c12dm-outbar').innerHTML = '';
+    var trace = [];
+    var fi = coRank(p.k, A, B, trace), fj = p.k - fi;
+    var T = trace.length - 1;
+    frames = T + 1;
+    if (step > frames) step = frames;
+    txt('c12dm-hint', '支持键盘 ← / →；共 ' + (frames + 1) + ' 帧');
+
+    var ia = Math.max(0, p.k - p.n), ib = Math.min(p.k, p.m);
+    set('c12dm-diag', 'x1', GX(ia, c).toFixed(1)); set('c12dm-diag', 'y1', GY(p.k - ia, c).toFixed(1));
+    set('c12dm-diag', 'x2', GX(ib, c).toFixed(1)); set('c12dm-diag', 'y2', GY(p.k - ib, c).toFixed(1));
+    vis('c12dm-diag', true);
+
+    var f = step <= T ? trace[step] : null;
+    var done = step > T;
+    var shownI = done ? fi : (f && f.i >= 0 ? f.i : 0);
+    var shownJ = done ? fj : (f && f.i >= 0 ? f.j : 0);
+
+    if (!done && f && f.i >= 0) {
+      set('c12dm-range', 'x1', GX(f.lo, c).toFixed(1)); set('c12dm-range', 'y1', GY(p.k - f.lo, c).toFixed(1));
+      set('c12dm-range', 'x2', GX(f.hi, c).toFixed(1)); set('c12dm-range', 'y2', GY(p.k - f.hi, c).toFixed(1));
+      vis('c12dm-range', true);
+      set('c12dm-cand', 'cx', GX(f.i, c).toFixed(1)); set('c12dm-cand', 'cy', GY(f.j, c).toFixed(1));
+      vis('c12dm-cand', true);
+      set('c12dm-candtxt', 'x', GX(f.i, c).toFixed(1)); set('c12dm-candtxt', 'y', (GY(f.j, c) - 12).toFixed(1));
+      txt('c12dm-candtxt', '(i,j)=(' + f.i + ',' + f.j + ')');
+      vis('c12dm-candtxt', true);
+    } else if (step === 0) {
+      set('c12dm-range', 'x1', GX(trace[0].lo, c).toFixed(1)); set('c12dm-range', 'y1', GY(p.k - trace[0].lo, c).toFixed(1));
+      set('c12dm-range', 'x2', GX(trace[0].hi, c).toFixed(1)); set('c12dm-range', 'y2', GY(p.k - trace[0].hi, c).toFixed(1));
+      vis('c12dm-range', true);
+      vis('c12dm-cand', false); vis('c12dm-candtxt', false);
+    } else {
+      vis('c12dm-range', false); vis('c12dm-cand', false); vis('c12dm-candtxt', false);
+    }
+
+    if (done) {
+      set('c12dm-final', 'cx', GX(fi, c).toFixed(1)); set('c12dm-final', 'cy', GY(fj, c).toFixed(1));
+      vis('c12dm-final', true);
+      set('c12dm-finaltxt', 'x', GX(fi, c).toFixed(1)); set('c12dm-finaltxt', 'y', (GY(fj, c) + 22).toFixed(1));
+      txt('c12dm-finaltxt', 'co-rank(' + p.k + ')=(' + fi + ',' + fj + ')');
+      vis('c12dm-finaltxt', true);
+    } else { vis('c12dm-final', false); vis('c12dm-finaltxt', false); }
+
+    txt('c12dm-step', done ? '收敛（帧 ' + step + ' / ' + frames + '）' : '帧 ' + step + ' / ' + frames);
+    if (done) {
+      txt('c12dm-rng', '区间已收缩到命中点');
+      txt('c12dm-c1', '① A[i−1]=' + fmtV(av(A, fi - 1)) + ' ≤ B[j]=' + fmtV(av(B, fj)) + '：真');
+      txt('c12dm-c2', '② B[j−1]=' + fmtV(av(B, fj - 1)) + ' < A[i]=' + fmtV(av(A, fi)) + '：真');
+      txt('c12dm-dec', '判定：不变量成立，划分唯一');
+      txt('c12dm-ij', 'co-rank(' + p.k + ') = (' + fi + ',' + fj + ')');
+      txt('c12dm-chk', 'A 贡献 ' + fi + ' 个，B 贡献 ' + fj + ' 个');
+    } else if (f && f.i >= 0) {
+      txt('c12dm-rng', 'i ∈ [' + f.lo + ', ' + f.hi + ']，宽度 ' + (f.hi - f.lo + 1));
+      txt('c12dm-c1', '① A[i−1]=' + fmtV(av(A, f.i - 1)) + ' ≤ B[j]=' + fmtV(av(B, f.j)) + '：' + (f.c1 ? '真' : '假'));
+      txt('c12dm-c2', '② B[j−1]=' + fmtV(av(B, f.j - 1)) + ' < A[i]=' + fmtV(av(A, f.i)) + '：' + (f.c2 ? '真' : '假'));
+      txt('c12dm-dec', f.dec === 'found' ? '判定：两条件都真 → 命中' : (f.dec === 'hi' ? '判定：①假，A 取多了 → hi=i−1' : '判定：②假，A 取少了 → lo=i+1'));
+      txt('c12dm-ij', '候选 (i,j) = (' + f.i + ',' + f.j + ')');
+      txt('c12dm-chk', '试探点在对角线 i+j=' + p.k + ' 上');
+    } else {
+      txt('c12dm-rng', 'i ∈ [' + trace[0].lo + ', ' + trace[0].hi + ']，宽度 ' + (trace[0].hi - trace[0].lo + 1));
+      txt('c12dm-c1', '① A[i−1] ≤ B[j]：—');
+      txt('c12dm-c2', '② B[j−1] < A[i]：—');
+      txt('c12dm-dec', '判定：等待试探');
+      txt('c12dm-ij', '目标：co-rank(' + p.k + ')');
+      txt('c12dm-chk', 'j = k − i 随之确定');
+    }
+
+    g('c12dm-arrA').innerHTML = arrHtml(A, shownI);
+    g('c12dm-arrB').innerHTML = arrHtml(B, shownJ);
+
+    html = '';
+    html += card('当前帧', step + ' / ' + frames, done ? '已收敛' : (step === 0 ? '初始区间' : '第 ' + step + ' 次试探'));
+    html += card('二分步数 T', String(T), '上界 ceil(log2(min(m,n)+1)) = ' + Math.ceil(Math.log(Math.min(p.m, p.n) + 1) / Math.LN2));
+    if (done) {
+      var pre = A.slice(0, fi).concat(B.slice(0, fj)).sort(function (x, y) { return x - y; });
+      html += card('命中 (i,j)', '(' + fi + ', ' + fj + ')', 'i+j=' + p.k, 'okv');
+      html += card('前 k 个输出', '[' + pre.join(',') + ']', 'A[:' + fi + '] + B[:' + fj + '] 排序', 'okv');
+      note = 'merged 前 ' + p.k + ' 个 = [' + pre.join(', ') + ']；A 贡献 ' + fi + ' 个、B 贡献 ' + fj + ' 个。若取段 [k0,k1)，本段输入即 A[i0..i1) 与 B[j0..j1)，段内串行归并即可。';
+    } else {
+      var fr = trace[Math.min(step, T)];
+      html += card('搜索区间', '[' + fr.lo + ', ' + fr.hi + ']', '宽度 ' + (fr.hi - fr.lo + 1));
+      html += card('候选 (i,j)', f && f.i >= 0 ? '(' + f.i + ', ' + f.j + ')' : '—', f && f.i >= 0 ? '①' + (f.c1 ? '真' : '假') + ' ②' + (f.c2 ? '真' : '假') : '尚未试探', f && f.i >= 0 && !(f.c1 && f.c2) ? 'warnv' : '');
+      note = step === 0
+        ? '初始区间由 0≤i≤m 与 0≤j=k−i≤n 夹出：i ∈ [' + trace[0].lo + ', ' + trace[0].hi + ']。点「下一步」开始二分。'
+        : '当前不变量目标：A[i−1] ≤ B[j] 且 B[j−1] < A[i]（哨兵 ±∞）。' + (f && f.dec === 'hi' ? '①假说明试探点在对角线上偏右下（A 取多了），区间向左收。' : (f && f.dec === 'lo' ? '②假说明试探点偏左上（A 取少了），区间向右收。' : '两条件都真，下一帧显示命中交点。'));
+    }
+    g('c12dm-out').innerHTML = html;
+    txt('c12dm-note', note);
+  }
+
+  function go(d) { step = Math.max(0, Math.min(frames, step + d)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c12p-play').textContent = '播放'; } }
+
+  g('c12p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c12p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c12p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c12p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= frames) step = 0;
+    g('c12p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= frames) { stop(); } else { go(1); } }, 800);
+  });
+  g('c12s-m').addEventListener('input', function () { stop(); step = 0; render(); });
+  g('c12s-n').addEventListener('input', function () { stop(); step = 0; render(); });
+  g('c12s-k').addEventListener('input', function () { stop(); step = 0; render(); });
+  g('c12s-p').addEventListener('input', render);
+  g('c12dm-all').addEventListener('change', function () { stop(); step = 0; render(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = {
+    inter: ['inter', 8, 8, 8],
+    skew: ['skew', 16, 4, 10],
+    dup: ['dup', 6, 4, 5],
+    k0: ['inter', 6, 6, 0],
+    kfull: ['inter', 6, 6, 12]
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var q = 0; q < btns.length; q++) {
+    btns[q].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      MODE = v[0];
+      g('c12s-m').value = String(v[1]);
+      g('c12s-n').value = String(v[2]);
+      g('c12s-k').value = String(v[3]);
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

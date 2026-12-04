@@ -1,0 +1,1299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 11 章：Prefix sum (scan)——省一半步数，还是省一半加法？</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 11 章：Prefix sum (scan)——省一半步数，还是省一半加法？</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c10-reduction.html">← 10 归约</a>
+  <a class="here">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a class="here">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 11 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 11 章 Prefix sum (scan)</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-c10-reduction.html">第 10 章 归约</a>（树形结构与结合律）、<a href="pmpp-c05-memory-locality.html">第 5 章 内存·tiling</a>（shared memory 与 bank）、<a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表。记号沿用第 0 篇 §3。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>分组 B 概念上最微妙的一章：scan 是「看似串行、实则可并行」的典范，也是排序（13）、过滤（14）、稀疏（15）、SSM 递推（18）的共同构件。核心问题：<b>Hillis-Steele 与 Blelloch 的 work/step 权衡是什么</b>——算成精确整数，而不是口号。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 分清 <b>inclusive / exclusive</b> 两种口径，手算 \(N=8\) 的完整例子并用 numpy 复核；② 理解 scan 为什么能并行——它和第 10 章归约共享<b>结合律</b>，但要保留全部前缀；③ 逐轮手算 <b>Hillis-Steele</b>（step-efficient：\(\log_2 N\) 步、\(N\log_2 N-(N-1)\) 次加法）与 <b>Blelloch</b>（work-efficient：\(2\log_2 N\) 步、\(2(N-1)\) 次加法）；④ 把权衡定量化：\(N=2^{20}\) 时 HS 多做 <b>9.5 倍</b>加法换一半步数；⑤ 跨 block 的三段式分段 scan、bank conflict 的仿真澄清、两个教学 kernel，以及通往 Mamba/SSD 的<b>幺半群泛化</b>。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#def">scan 的定义：inclusive 与 exclusive 两种口径</a></li>
+  <li><a href="#why">为什么看似串行的依赖能并行：work 与 step 两把尺子</a></li>
+  <li><a href="#hs">Hillis-Steele：用更多加法换更少步数</a></li>
+  <li><a href="#bl">Blelloch：up-sweep + down-sweep，加法次数最优</a></li>
+  <li><a href="#tradeoff">核心权衡：一张表 + 一条曲线</a></li>
+  <li><a href="#blocked">分段 scan：跨 block 的三段式与访存账</a></li>
+  <li><a href="#bank">bank conflict：用仿真澄清一个流行说法</a></li>
+  <li><a href="#kernel">两个 kernel（教学简化示意）+ 数值等价验证</a></li>
+  <li><a href="#monoid">泛化：任意幺半群上的 scan，通往 SSM 的钥匙</a></li>
+  <li><a href="#demo">交互 demo：两种 scan 并排步进</a></li>
+  <li><a href="#eng">工程侧栏：Mamba/SSD、compaction、radix sort、CUB</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="def">1. scan 的定义：inclusive 与 exclusive 两种口径</h2>
+
+<p>给定输入 \(a[0..N-1]\) 与一个二元运算（本章先用加法），<b>前缀和（prefix sum，又称 scan）</b>输出<b>每个位置的前缀聚合</b>，而不只是总和。两种口径只差一格，混用会让整个下游错位：</p>
+
+<div class="formula">
+\[ \mathrm{incl}[i] = \sum_{j=0}^{i} a[j] \qquad\text{（inclusive，含自己）} \]
+\[ \mathrm{excl}[i] = \sum_{j=0}^{i-1} a[j] \qquad\text{（exclusive，不含自己，}\mathrm{excl}[0]=0\text{）} \]
+</div>
+
+<p>两者可代数互转：\(\mathrm{excl}[i] = \mathrm{incl}[i-1]\)（右移一格、头补 0）；\(\mathrm{incl}[i] = \mathrm{excl}[i] + a[i]\)。<b>为什么需要 exclusive？</b>因为分配问题问的是「我前面有多少个」：compaction 的写入下标、radix sort 的 bin 起始偏移，答案都是 exclusive。inclusive 回答「到我为止累计多少」，适合累计量与递推状态。</p>
+
+<h3>1.1 手算例题：N=8，输入 [3,1,7,0,4,1,6,3]</h3>
+
+<p>本章固定例题，后面所有算法、图、demo 都用它。纸上逐格累加：</p>
+
+<table>
+<tr><th>i</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr>
+<tr><td>a[i]</td><td>3</td><td>1</td><td>7</td><td>0</td><td>4</td><td>1</td><td>6</td><td>3</td></tr>
+<tr><td>inclusive</td><td>3</td><td>3+1=4</td><td>4+7=11</td><td>11+0=11</td><td>11+4=15</td><td>15+1=16</td><td>16+6=22</td><td>22+3=25</td></tr>
+<tr><td>exclusive</td><td>0</td><td>3</td><td>4</td><td>11</td><td>11</td><td>15</td><td>16</td><td>22</td></tr>
+</table>
+
+<p>即 <b>inclusive = [3,4,11,11,15,16,22,25]</b>，<b>exclusive = [0,3,4,11,11,15,16,22]</b>。总和 25 恰是 inclusive 的末元素——<b>归约是 scan 的副产品</b>（§2 要用）。numpy 独立复核（<code>np.cumsum</code> 是 inclusive；exclusive 用右移构造）：</p>
+
+<pre><code class="language-python">import numpy as np
+a = np.array([3, 1, 7, 0, 4, 1, 6, 3])
+incl = np.cumsum(a)                       # inclusive：含自己
+excl = np.concatenate(([0], incl[:-1]))   # exclusive：右移一格，头补 0
+print("inclusive:", incl.tolist())
+print("exclusive:", excl.tolist())
+print("incl == excl + a :", bool((incl == excl + a).all()))
+print("sum == incl[-1]  :", int(a.sum()) == int(incl[-1]))</code></pre>
+<p class="cap"><b>python3 实际输出</b>（numpy 2.0.2，下同）：</p>
+<pre><code class="language-plaintext">inclusive: [3, 4, 11, 11, 15, 16, 22, 25]
+exclusive: [0, 3, 4, 11, 11, 15, 16, 22]
+incl == excl + a : True
+sum == incl[-1]  : True</code></pre>
+
+<div class="trap"><code>numpy.cumsum</code> 是 <b>inclusive</b>；GPU 生态大量 scan 骨架（Blelloch 天然产出 exclusive，CUB 早期 <code>DeviceScan</code> 以 <code>ExclusiveScan</code> 为主）是 <b>exclusive</b>。拿 exclusive 当 inclusive 用，整个数组<b>错位一格</b>：compaction 覆盖前一个元素、radix sort 的 bin 互相踩踏。读 scan 代码第一件事：确认口径。互转成本是 \(N\) 次逐元素加法或一次移位。</div>
+
+<h2 id="why">2. 为什么看似串行的依赖能并行：work 与 step 两把尺子</h2>
+
+<p>串行 scan <code>for i: out[i] = out[i-1] + a[i]</code> 的依赖链长 \(N\)，看似毫无并行性。第 10 章归约用树把依赖压到 \(\log_2 N\)。<b>scan 凭什么也能压？</b>答案还是那条代数性质：</p>
+
+<div class="keypoint"><b>结合律 \((x+y)+z = x+(y+z)\) 允许任意重新分组。</b>「前 \(i\) 个元素的和」不必按顺序逐个加：切块、块内并行求和、再组合块和。归约只要<b>一个</b>输出，一棵树就够；scan 要<b>全部 \(N\) 个前缀</b>，得在树上多做文章——这正是两种算法分道扬镳处。</div>
+
+<p>比较算法的两把尺子（本系列通用，第 10 章已用过）：</p>
+
+<table>
+<tr><th>度量</th><th>定义</th><th>物理含义</th><th>串行 scan</th></tr>
+<tr><td><b>work</b> \(W\)</td><td>执行的加法总次数（所有线程、所有轮次合计）</td><td>总能量/指令数/访存压力；吞吐受限时的成本</td><td>\(N-1\)</td></tr>
+<tr><td><b>step</b> \(S\)</td><td>并行轮数（每轮内的加法互不依赖，可同时进行）</td><td>关键路径长度 / 延迟下界；每轮还要付一次 <code>__syncthreads()</code></td><td>\(N-1\)</td></tr>
+</table>
+
+<p>串行 scan 两项都是 \(N-1\)：work 最优（每个元素至少被加一次），step 最差。并行化的目标是<b>压 step</b>，代价是<b>涨 work</b>——同一部分和被多个前缀重复使用，并行算法选「重算」而非「等待」。两个主角正好站在权衡两端：</p>
+
+<table>
+<tr><th>算法</th><th>口径</th><th>step</th><th>work</th><th>一句话性格</th></tr>
+<tr><td><b>Hillis-Steele</b>（1986）</td><td>inclusive</td><td>\(\log_2 N\)（最优）</td><td>\(N\log_2 N-(N-1)\)</td><td>step-efficient：每轮所有线程都干活，但大量重复加</td></tr>
+<tr><td><b>Blelloch</b>（1990）</td><td>exclusive</td><td>\(2\log_2 N\)</td><td>\(2(N-1)\)（渐近最优）</td><td>work-efficient：加法次数几乎最少，但轮数翻倍、后期线程大量闲置</td></tr>
+</table>
+
+<div class="infer">「step 少 = 延迟低」「work 少 = 吞吐高」是<b>模型层面的直觉</b>，非实测。真实 GPU 上每步成本还包括 smem 读写、<code>__syncthreads()</code>、warp 调度；work 的成本取决于数据在哪一层（smem/L2/DRAM），§5 与 §7 逐项摆出修正。本机无 NVIDIA GPU，本章不声称任何实测加速比。</div>
+
+<h2 id="hs">3. Hillis-Steele：用更多加法换更少步数</h2>
+
+<p><b>思路：</b>结合律允许重新分组 → 让每个位置<i>并行地</i>把「已知窗口」翻倍。第 \(d\) 轮（\(d\) 从 0 起），位置 \(i\) 把左边 \(2^d\) 处的当前值加进来：</p>
+
+<div class="formula">
+\[ x^{(d+1)}[i] = x^{(d)}[i] + x^{(d)}[i-2^d] \quad (i \ge 2^d);\qquad x^{(d+1)}[i] = x^{(d)}[i] \quad (i &lt; 2^d) \]
+</div>
+
+<p><b>不变量：</b>第 \(d\) 轮结束后，\(x[i]\) 持有原输入在窗口 \(\max(0,\, i-2^{d+1}+1)\,..\,i\) 上的和——窗口宽度每轮翻倍：1 → 2 → 4 → 8。三轮之后窗口宽度 \(8=N\)，每个位置都覆盖了从 0 开始的全部前缀，即 <b>inclusive scan</b>。右侧读的是<b>上一轮</b>的 \(x^{(d)}\)：同一轮内加法互不依赖、可全并行；实现必须双缓冲（ping-pong），否则读到本轮已改写的值（§8）。</p>
+
+<h3>3.1 N=8 逐轮手算（全部 8 个槽位）</h3>
+
+<table>
+<tr><th>轮次</th><th>stride</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>本轮加法数</th></tr>
+<tr><td>输入 r0</td><td>—</td><td>3</td><td>1</td><td>7</td><td>0</td><td>4</td><td>1</td><td>6</td><td>3</td><td>0</td></tr>
+<tr><td>r1（d=0）</td><td>1</td><td>3</td><td>1+3=4</td><td>7+1=8</td><td>0+7=7</td><td>4+0=4</td><td>1+4=5</td><td>6+1=7</td><td>3+6=9</td><td>7</td></tr>
+<tr><td>r2（d=1）</td><td>2</td><td>3</td><td>4</td><td>8+3=11</td><td>7+4=11</td><td>4+8=12</td><td>5+7=12</td><td>7+4=11</td><td>9+5=14</td><td>6</td></tr>
+<tr><td>r3（d=2）</td><td>4</td><td>3</td><td>4</td><td>11</td><td>11</td><td>12+3=15</td><td>12+4=16</td><td>11+11=22</td><td>14+11=25</td><td>4</td></tr>
+</table>
+
+<p>末行与 §1 的 inclusive 完全一致。总加法 \(7+6+4=17\)。依赖图（橙箭头=一次加法，灰竖线=原样保留的槽位）：</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hillis-Steele 三轮依赖图，N=8，箭头跨距 1、2、4">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c11f1a" markerWidth="7" markerHeight="7" refX="5.5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#e8862a"/></marker>
+  </defs>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">Hillis-Steele inclusive scan：N=8 三轮依赖（stride 1 → 2 → 4）</text>
+  <text x="16" y="84" font-size="11" fill="#5a6272">输入 r0</text>
+  <text x="16" y="174" font-size="11" fill="#5a6272">d=0 · s=1</text>
+  <text x="16" y="264" font-size="11" fill="#5a6272">d=1 · s=2</text>
+  <text x="16" y="354" font-size="11" fill="#5a6272">d=2 · s=4</text>
+  <text x="816" y="129" font-size="11" fill="#e8862a">7 次加</text>
+  <text x="816" y="219" font-size="11" fill="#e8862a">6 次加</text>
+  <text x="816" y="309" font-size="11" fill="#e8862a">4 次加</text>
+  <line x1="130" y1="95" x2="130" y2="155" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="130" y1="185" x2="130" y2="245" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="222" y1="185" x2="222" y2="245" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="130" y1="275" x2="130" y2="335" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="222" y1="275" x2="222" y2="335" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="314" y1="275" x2="314" y2="335" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="406" y1="275" x2="406" y2="335" stroke="#c3c9d6" stroke-width="1.2"/>
+  <line x1="130" y1="95" x2="222" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="222" y1="95" x2="314" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="314" y1="95" x2="406" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="406" y1="95" x2="498" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="498" y1="95" x2="590" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="590" y1="95" x2="682" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="682" y1="95" x2="774" y2="153" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="130" y1="185" x2="314" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="222" y1="185" x2="406" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="314" y1="185" x2="498" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="406" y1="185" x2="590" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="498" y1="185" x2="682" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="590" y1="185" x2="774" y2="243" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="130" y1="275" x2="498" y2="333" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="222" y1="275" x2="590" y2="333" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="314" y1="275" x2="682" y2="333" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <line x1="406" y1="275" x2="774" y2="333" stroke="#e8862a" stroke-width="1.4" marker-end="url(#c11f1a)"/>
+  <g stroke="#e3e7ee" stroke-width="1.2" fill="#eef3fc">
+    <rect x="103" y="65" width="54" height="30" rx="5"/><rect x="195" y="65" width="54" height="30" rx="5"/><rect x="287" y="65" width="54" height="30" rx="5"/><rect x="379" y="65" width="54" height="30" rx="5"/><rect x="471" y="65" width="54" height="30" rx="5"/><rect x="563" y="65" width="54" height="30" rx="5"/><rect x="655" y="65" width="54" height="30" rx="5"/><rect x="747" y="65" width="54" height="30" rx="5"/>
+    <rect x="103" y="155" width="54" height="30" rx="5"/><rect x="195" y="155" width="54" height="30" rx="5"/><rect x="287" y="155" width="54" height="30" rx="5"/><rect x="379" y="155" width="54" height="30" rx="5"/><rect x="471" y="155" width="54" height="30" rx="5"/><rect x="563" y="155" width="54" height="30" rx="5"/><rect x="655" y="155" width="54" height="30" rx="5"/><rect x="747" y="155" width="54" height="30" rx="5"/>
+    <rect x="103" y="245" width="54" height="30" rx="5"/><rect x="195" y="245" width="54" height="30" rx="5"/><rect x="287" y="245" width="54" height="30" rx="5"/><rect x="379" y="245" width="54" height="30" rx="5"/><rect x="471" y="245" width="54" height="30" rx="5"/><rect x="563" y="245" width="54" height="30" rx="5"/><rect x="655" y="245" width="54" height="30" rx="5"/><rect x="747" y="245" width="54" height="30" rx="5"/>
+    <rect x="103" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="195" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="287" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="379" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="471" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="563" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="655" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/><rect x="747" y="335" width="54" height="30" rx="5" fill="#d9f0e2" stroke="#2f9e63"/>
+  </g>
+  <g font-size="13" fill="#1a1f2e" text-anchor="middle">
+    <text x="130" y="85">3</text><text x="222" y="85">1</text><text x="314" y="85">7</text><text x="406" y="85">0</text><text x="498" y="85">4</text><text x="590" y="85">1</text><text x="682" y="85">6</text><text x="774" y="85">3</text>
+    <text x="130" y="175">3</text><text x="222" y="175">4</text><text x="314" y="175">8</text><text x="406" y="175">7</text><text x="498" y="175">4</text><text x="590" y="175">5</text><text x="682" y="175">7</text><text x="774" y="175">9</text>
+    <text x="130" y="265">3</text><text x="222" y="265">4</text><text x="314" y="265">11</text><text x="406" y="265">11</text><text x="498" y="265">12</text><text x="590" y="265">12</text><text x="682" y="265">11</text><text x="774" y="265">14</text>
+    <text x="130" y="355">3</text><text x="222" y="355">4</text><text x="314" y="355">11</text><text x="406" y="355">11</text><text x="498" y="355">15</text><text x="590" y="355">16</text><text x="682" y="355">22</text><text x="774" y="355">25</text>
+  </g>
+  <text x="450" y="400" font-size="11" fill="#5a6272" text-anchor="middle">第 d 轮（0 起）后 x[i] = 输入在 max(0, i−2^(d+1)+1)..i 上的和；三轮后窗口宽 8 = N，即 inclusive 前缀和</text>
+  <text x="450" y="418" font-size="11" fill="#5a6272" text-anchor="middle">橙箭头 = 一次加法（共 7+6+4 = 17 次）；灰竖线 = 该槽位本轮原样保留；末行绿色 = 最终输出</text>
+</svg>
+</div>
+<p class="cap"><b>图 11-1</b>｜Hillis-Steele 的依赖图。每一轮箭头跨距翻倍（1→2→4），同一轮内的箭头互不相交于目标槽位，因此全部可并行。代价肉眼可见：r2 的「11」在槽位 2、3 各算了一次，r3 又用掉了 r2 的多个中间值——<b>同一个部分和被反复重加</b>，这就是 work 膨胀的来源。数值经 python3 逐轮复核（下）。</p>
+
+<h3>3.2 work 与 step 的精确计数</h3>
+
+<p>第 \(d\) 轮有 \(N-2^d\) 个位置满足 \(i \ge 2^d\)，各一次加法。设 \(L=\log_2 N\)：</p>
+
+<div class="formula">
+\[ W_{HS} = \sum_{d=0}^{L-1}\left(N-2^d\right) = N\cdot L - (2^L-1) = N\log_2 N - (N-1), \qquad S_{HS} = L = \log_2 N \]
+</div>
+
+<p>代入：\(N=8\)：\(8\times3-7=\mathbf{17}\) 次 / 3 步；\(N=16\)：\(16\times4-15=\mathbf{49}\) 次 / 4 步；\(N=1024\)：\(1024\times10-1023=\mathbf{9217}\) 次 / 10 步；\(N=2^{20}\)：\(2^{20}\times20-(2^{20}-1)=\mathbf{19922945}\) 次 / 20 步。与 <code>scripts/pmpp_checks.py</code> 一致。python3 镜像（逐轮状态 + 计数）：</p>
+
+<pre><code class="language-python">def hillis_steele(a):
+    x = list(a); n = len(x); hist = [(0, x[:])]
+    stride = 1
+    while stride &lt; n:
+        adds = [(i - stride, i) for i in range(n) if i &gt;= stride]
+        x = [x[i] + (x[i - stride] if i &gt;= stride else 0) for i in range(n)]
+        hist.append((len(adds), x[:]))
+        stride *= 2
+    return hist
+
+hist = hillis_steele([3, 1, 7, 0, 4, 1, 6, 3])
+for r, (k, row) in enumerate(hist):
+    print(f"r{r}: adds={k}  {row}")
+print("total work =", sum(k for k, _ in hist), "= N*log2N-(N-1) =", 8*3-7)</code></pre>
+<p class="cap"><b>python3 实际输出</b>：</p>
+<pre><code class="language-plaintext">r0: adds=0  [3, 1, 7, 0, 4, 1, 6, 3]
+r1: adds=7  [3, 4, 8, 7, 4, 5, 7, 9]
+r2: adds=6  [3, 4, 11, 11, 12, 12, 11, 14]
+r3: adds=4  [3, 4, 11, 11, 15, 16, 22, 25]
+total work = 17 = N*log2N-(N-1) = 17</code></pre>
+
+<p><b>HS 性格：</b>每轮 \(N\) 线程全活跃、无分歧、轮数最少；但 work 按 \(N\log N\) 增长，比下界多约 \(\log_2 N\) 倍。适合「数据已在片上、只求尽快算完」——如 warp 内用 <code>__shfl_up_sync</code> 做 32 元素 scan（第 10 章），连 shared memory 都不用过。</p>
+
+<h2 id="bl">4. Blelloch：up-sweep + down-sweep，加法次数最优</h2>
+
+<p><b>思路：</b>HS 的浪费在「每个位置各自重算窗口」。Blelloch 换分工：先用归约树把<b>所有块和</b>算出来并<b>原地留在数组里</b>（up-sweep = 第 10 章归约，但不丢中间节点）；再从树根往下，把「我左边所有元素的和」这个<b>偏移</b>沿树分发到每个叶子（down-sweep）。每个部分和只算一次、只用一次，加法次数压到 \(2(N-1)\)。</p>
+
+<h3>4.1 算法规则（N 为 2 的幂）</h3>
+
+<table>
+<tr><th>阶段</th><th>stride 序列</th><th>活跃槽位</th><th>操作</th></tr>
+<tr><td><b>up-sweep</b>（reduce）</td><td>\(s = 1, 2, 4, \dots, N/2\)（倍增）</td><td>\((i+1) \bmod 2s = 0\) 的 \(i\)，每轮减半</td><td><code>x[i] += x[i-s]</code>：把左邻块和并入，槽位 \(i\) 成为 \(2s\) 元素块的块和</td></tr>
+<tr><td><b>清零</b></td><td>—</td><td>仅 \(i=N-1\)</td><td><code>x[N-1] = 0</code>：总和换成单位元。<b>漏掉这步全错</b></td></tr>
+<tr><td><b>down-sweep</b></td><td>\(s = N/2, N/4, \dots, 1\)（减半）</td><td>同上，每轮翻倍</td><td><code>tmp = x[i-s]; x[i-s] = x[i]; x[i] += tmp</code>：左半得到偏移，右半得到偏移+左半块和</td></tr>
+</table>
+
+<p><b>down-sweep 不变量：</b>处理 stride \(s\) 时，活跃槽位 \(i\) 持有「以 \(i\) 结尾的 \(2s\) 元素块」的 <b>exclusive 偏移</b>（块左边全部元素之和）。交换把偏移送给左半；偏移+左半块和（暂存 tmp）成为右半的偏移。递归到 \(s=1\)，每个槽位拿到「它左边所有元素之和」——<b>exclusive scan</b>。</p>
+
+<h3>4.2 N=8 完整手算（逐格列出）</h3>
+
+<table>
+<tr><th>阶段</th><th>s</th><th>活跃 i</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>加法</th></tr>
+<tr><td>init</td><td>—</td><td>—</td><td>3</td><td>1</td><td>7</td><td>0</td><td>4</td><td>1</td><td>6</td><td>3</td><td>0</td></tr>
+<tr><td>up</td><td>1</td><td>1,3,5,7</td><td>3</td><td>1+3=<b>4</b></td><td>7</td><td>0+7=<b>7</b></td><td>4</td><td>1+4=<b>5</b></td><td>6</td><td>3+6=<b>9</b></td><td>4</td></tr>
+<tr><td>up</td><td>2</td><td>3,7</td><td>3</td><td>4</td><td>7</td><td>7+4=<b>11</b></td><td>4</td><td>5</td><td>6</td><td>9+5=<b>14</b></td><td>2</td></tr>
+<tr><td>up</td><td>4</td><td>7</td><td>3</td><td>4</td><td>7</td><td>11</td><td>4</td><td>5</td><td>6</td><td>14+11=<b>25</b></td><td>1</td></tr>
+<tr><td>zero</td><td>—</td><td>7</td><td>3</td><td>4</td><td>7</td><td>11</td><td>4</td><td>5</td><td>6</td><td><b>0</b></td><td>0</td></tr>
+<tr><td>down</td><td>4</td><td>7</td><td>3</td><td>4</td><td>7</td><td><b>0</b></td><td>4</td><td>5</td><td>6</td><td>0+11=<b>11</b></td><td>1</td></tr>
+<tr><td>down</td><td>2</td><td>3,7</td><td>3</td><td><b>0</b></td><td>7</td><td>0+4=<b>4</b></td><td>4</td><td><b>11</b></td><td>6</td><td>11+5=<b>16</b></td><td>2</td></tr>
+<tr><td>down</td><td>1</td><td>1,3,5,7</td><td><b>0</b></td><td>0+3=<b>3</b></td><td><b>4</b></td><td>4+7=<b>11</b></td><td><b>11</b></td><td>11+4=<b>15</b></td><td><b>16</b></td><td>16+6=<b>22</b></td><td>4</td></tr>
+</table>
+
+<p>逐格解释 down-sweep 首轮（s=4，i=7）：<code>tmp = x[3] = 11</code>（左半块 [0..3] 的和）；<code>x[3] = x[7] = 0</code>（左半块拿到整块的偏移 0）；<code>x[7] = 0 + 11 = 11</code>（右半块 [4..7] 的偏移 = 0 + 左半和）。s=2 轮对 i=3,7 各做一次；s=1 轮对 1,3,5,7 各做一次。末行 <b>[0,3,4,11,11,15,16,22]</b> 与 §1 的 exclusive 逐格一致。加法合计：up \(4+2+1=7\)，down \(1+2+4=7\)，共 <b>14</b> 次；轮数 up 3 + down 3 = <b>6</b> 步（清零不是一次加法，计入首个 down 轮）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Blelloch 的 up-sweep 归约树与 down-sweep 前缀分发树，N=8，节点标注数值">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c11f2a" markerWidth="7" markerHeight="7" refX="5.5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#2456c4"/></marker>
+    <marker id="c11f2b" markerWidth="7" markerHeight="7" refX="5.5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#e8862a"/></marker>
+  </defs>
+  <text x="225" y="36" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">up-sweep：自底向上块和（7 次加）</text>
+  <text x="675" y="36" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">down-sweep：自顶向下前缀分发（7 次加）</text>
+  <line x1="28" y1="280" x2="28" y2="76" stroke="#e8862a" stroke-width="2" marker-end="url(#c11f2b)"/>
+  <line x1="884" y1="70" x2="884" y2="274" stroke="#2456c4" stroke-width="2" marker-end="url(#c11f2a)"/>
+  <g stroke="#c3c9d6" stroke-width="1.2">
+    <line x1="225" y1="70" x2="125" y2="140"/><line x1="225" y1="70" x2="325" y2="140"/>
+    <line x1="125" y1="140" x2="75" y2="210"/><line x1="125" y1="140" x2="175" y2="210"/>
+    <line x1="325" y1="140" x2="275" y2="210"/><line x1="325" y1="140" x2="375" y2="210"/>
+    <line x1="75" y1="210" x2="50" y2="280"/><line x1="75" y1="210" x2="100" y2="280"/>
+    <line x1="175" y1="210" x2="150" y2="280"/><line x1="175" y1="210" x2="200" y2="280"/>
+    <line x1="275" y1="210" x2="250" y2="280"/><line x1="275" y1="210" x2="300" y2="280"/>
+    <line x1="375" y1="210" x2="350" y2="280"/><line x1="375" y1="210" x2="400" y2="280"/>
+    <line x1="675" y1="70" x2="575" y2="140"/><line x1="675" y1="70" x2="775" y2="140"/>
+    <line x1="575" y1="140" x2="525" y2="210"/><line x1="575" y1="140" x2="625" y2="210"/>
+    <line x1="775" y1="140" x2="725" y2="210"/><line x1="775" y1="140" x2="825" y2="210"/>
+    <line x1="525" y1="210" x2="500" y2="280"/><line x1="525" y1="210" x2="550" y2="280"/>
+    <line x1="625" y1="210" x2="600" y2="280"/><line x1="625" y1="210" x2="650" y2="280"/>
+    <line x1="725" y1="210" x2="700" y2="280"/><line x1="725" y1="210" x2="750" y2="280"/>
+    <line x1="825" y1="210" x2="800" y2="280"/><line x1="825" y1="210" x2="850" y2="280"/>
+  </g>
+  <g fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3">
+    <circle cx="225" cy="70" r="16"/><circle cx="125" cy="140" r="16"/><circle cx="325" cy="140" r="16"/>
+    <circle cx="75" cy="210" r="16"/><circle cx="175" cy="210" r="16"/><circle cx="275" cy="210" r="16"/><circle cx="375" cy="210" r="16"/>
+    <circle cx="50" cy="280" r="16"/><circle cx="100" cy="280" r="16"/><circle cx="150" cy="280" r="16"/><circle cx="200" cy="280" r="16"/><circle cx="250" cy="280" r="16"/><circle cx="300" cy="280" r="16"/><circle cx="350" cy="280" r="16"/><circle cx="400" cy="280" r="16"/>
+  </g>
+  <g fill="#dfe6f6" stroke="#2456c4" stroke-width="1.3">
+    <circle cx="675" cy="70" r="16"/><circle cx="575" cy="140" r="16"/><circle cx="775" cy="140" r="16"/>
+    <circle cx="525" cy="210" r="16"/><circle cx="625" cy="210" r="16"/><circle cx="725" cy="210" r="16"/><circle cx="825" cy="210" r="16"/>
+    <circle cx="500" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="550" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="600" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="650" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="700" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="750" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="800" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/><circle cx="850" cy="280" r="16" fill="#d9f0e2" stroke="#2f9e63"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e" text-anchor="middle">
+    <text x="225" y="74">25</text><text x="125" y="144">11</text><text x="325" y="144">14</text>
+    <text x="75" y="214">4</text><text x="175" y="214">7</text><text x="275" y="214">5</text><text x="375" y="214">9</text>
+    <text x="50" y="284">3</text><text x="100" y="284">1</text><text x="150" y="284">7</text><text x="200" y="284">0</text><text x="250" y="284">4</text><text x="300" y="284">1</text><text x="350" y="284">6</text><text x="400" y="284">3</text>
+    <text x="675" y="74">0</text><text x="575" y="144">0</text><text x="775" y="144">11</text>
+    <text x="525" y="214">0</text><text x="625" y="214">4</text><text x="725" y="214">11</text><text x="825" y="214">16</text>
+    <text x="500" y="284">0</text><text x="550" y="284">3</text><text x="600" y="284">4</text><text x="650" y="284">11</text><text x="700" y="284">11</text><text x="750" y="284">15</text><text x="800" y="284">16</text><text x="850" y="284">22</text>
+  </g>
+  <text x="225" y="108" font-size="11" fill="#9a7b1c" text-anchor="middle">根 = 25</text>
+  <text x="675" y="108" font-size="11" fill="#9a7b1c" text-anchor="middle">先清零 → 0</text>
+  <g font-size="11" fill="#8a91a0" text-anchor="middle">
+    <text x="50" y="312">i=0</text><text x="100" y="312">i=1</text><text x="150" y="312">i=2</text><text x="200" y="312">i=3</text><text x="250" y="312">i=4</text><text x="300" y="312">i=5</text><text x="350" y="312">i=6</text><text x="400" y="312">i=7</text>
+    <text x="500" y="312">i=0</text><text x="550" y="312">i=1</text><text x="600" y="312">i=2</text><text x="650" y="312">i=3</text><text x="700" y="312">i=4</text><text x="750" y="312">i=5</text><text x="800" y="312">i=6</text><text x="850" y="312">i=7</text>
+  </g>
+  <text x="450" y="348" font-size="11" fill="#5a6272" text-anchor="middle">左树节点值 = 子树和（up-sweep 原地保留）；右树节点值 = 流入该子树的 exclusive 偏移，右树叶子即 exclusive 输出</text>
+  <text x="450" y="368" font-size="11" fill="#5a6272" text-anchor="middle">down-sweep 规则：把自己的偏移给左孩子，偏移 + 左子树和给右孩子。非交换泛化时左右顺序不可颠倒</text>
+</svg>
+</div>
+<p class="cap"><b>图 11-2</b>｜同一棵树的两个遍历方向。左：up-sweep 结束时槽位 1,3,5,7 持有 2 元素块和（4,7,5,9），槽位 3,7 持有 4 元素块和（11,14），槽位 7 持有总和 25；其余是「过期值」，down-sweep 逐层覆盖。右：清零后偏移 0 从根出发，每个节点把偏移给左孩子、「偏移+左子树和」给右孩子，叶子收到 [0,3,4,11,11,15,16,22] 即 exclusive scan。两树各 7 次加法，与 §4.2 一致。</p>
+
+<h3>4.3 work 与 step 的精确计数</h3>
+
+<p>up-sweep 是满二叉归约树：内部节点 \(N/2+N/4+\dots+1 = N-1\) 个，每节点一次加法。down-sweep 每个内部节点做「交换 + 一次加法」，加法同样 \(N-1\) 次（交换是赋值，不计）。所以：</p>
+
+<div class="formula">
+\[ W_{BL} = \underbrace{(N-1)}_{\text{up}} + \underbrace{(N-1)}_{\text{down}} = 2(N-1), \qquad S_{BL} = 2\log_2 N \]
+</div>
+
+<p>代入：\(N=8\)：<b>14</b> 次 / <b>6</b> 步；\(N=16\)：30 次 / 8 步；\(N=1024\)：2046 次 / 20 步；\(N=2^{20}\)：2097150 次 / 40 步。同样与 <code>scripts/pmpp_checks.py</code> 一致。python3 镜像（含清零行）：</p>
+
+<pre><code class="language-python">def blelloch(a):
+    x = list(a); n = len(x); hist = [("init", x[:], 0)]
+    s = 1
+    while s &lt; n:                                   # up-sweep
+        k = 0
+        for i in range(n):
+            if (i + 1) % (2 * s) == 0:
+                x[i] += x[i - s]; k += 1
+        hist.append((f"up   s={s}", x[:], k)); s *= 2
+    x[n - 1] = 0                                   # 清零：总和 -> 单位元
+    hist.append(("zero", x[:], 0))
+    s = n // 2
+    while s &gt;= 1:                                  # down-sweep
+        k = 0
+        for i in range(n):
+            if (i + 1) % (2 * s) == 0:
+                tmp = x[i - s]; x[i - s] = x[i]; x[i] += tmp; k += 1
+        hist.append((f"down s={s}", x[:], k)); s //= 2
+    return hist
+
+for tag, row, k in blelloch([3, 1, 7, 0, 4, 1, 6, 3]):
+    print(f"{tag:9s} adds={k}  {row}")</code></pre>
+<p class="cap"><b>python3 实际输出</b>（与 §4.2 手算表逐格一致）：</p>
+<pre><code class="language-plaintext">init      adds=0  [3, 1, 7, 0, 4, 1, 6, 3]
+up   s=1  adds=4  [3, 4, 7, 7, 4, 5, 6, 9]
+up   s=2  adds=2  [3, 4, 7, 11, 4, 5, 6, 14]
+up   s=4  adds=1  [3, 4, 7, 11, 4, 5, 6, 25]
+zero      adds=0  [3, 4, 7, 11, 4, 5, 6, 0]
+down s=4  adds=1  [3, 4, 7, 0, 4, 5, 6, 11]
+down s=2  adds=2  [3, 0, 7, 4, 4, 11, 6, 16]
+down s=1  adds=4  [0, 3, 4, 11, 11, 15, 16, 22]</code></pre>
+
+<div class="trap">两个必踩的坑。<b>① 清零：</b>down-sweep 开始前必须 <code>x[N-1] = 0</code>。漏掉它，根上带着总和 25 往下分发，每个输出都会混入不该有的块和——不是错一格，是<b>全错</b>。全零单测抓不住它（全零时 25 换成 0 恰好没差别），要用非零输入对照 <code>np.cumsum</code> 移位。<b>② 口径：</b>Blelloch 产出的是 <b>exclusive</b>。要 inclusive，末尾补一遍 <code>out[i] = excl[i] + in[i]</code>（\(N\) 次加法，此时总 work 变成 \(3N-2\)，仍远小于 HS 的 \(N\log_2 N\)）。</div>
+
+<p><b>Blelloch 性格：</b>加法次数几乎最优（只比下界多一倍），但轮数翻倍、活跃线程从 \(N/2\) 掉到 1——up-sweep 末轮全 block 只有 1 个线程干活。适合「数据量大、加法/访存成本主导」，常作<b>分段 scan 的 block 内骨架</b>或与 warp 级 HS 混合（§7、§11）。</p>
+
+<h2 id="tradeoff">5. 核心权衡：一张表 + 一条曲线</h2>
+
+<p>把 §3、§4 的公式放进同一张表（全部整数经 python3 复核，与 <code>scripts/pmpp_checks.py</code> 一致）：</p>
+
+<table>
+<tr><th>N</th><th>\(L=\log_2 N\)</th><th>HS work</th><th>Blelloch work</th><th>work 比 HS/BL</th><th>HS step</th><th>BL step</th><th>step 比</th></tr>
+<tr><td>8</td><td>3</td><td>17</td><td>14</td><td>1.2143</td><td>3</td><td>6</td><td>1 : 2</td></tr>
+<tr><td>16</td><td>4</td><td>49</td><td>30</td><td>1.6333</td><td>4</td><td>8</td><td>1 : 2</td></tr>
+<tr><td>1024</td><td>10</td><td>9217</td><td>2046</td><td>4.5049</td><td>10</td><td>20</td><td>1 : 2</td></tr>
+<tr><td>\(2^{20}\)</td><td>20</td><td>19922945</td><td>2097150</td><td><b>9.5000</b></td><td>20</td><td>40</td><td>1 : 2</td></tr>
+</table>
+
+<p>work 比有干净的闭式。把 \(W_{HS}/W_{BL}\) 做多项式除法：</p>
+
+<div class="formula">
+\[ \frac{W_{HS}}{W_{BL}} = \frac{N L-(N-1)}{2(N-1)} = \frac{L-1}{2} + \frac{L}{2(N-1)} \;\approx\; \frac{\log_2 N}{2} \quad (N \text{ 大时}) \]
+</div>
+
+<p>验证：\(N=2^{20}, L=20\)：\((20-1)/2 + 20/(2\times1048575) = 9.5000095\)，与表吻合。<b>结论：HS 用约 \(\log_2 N/2\) 倍的额外加法，换取恰好一半的步数。</b>N 越大 Blelloch 的 work 优势越大；step 优势恒为 2 倍、不随 N 变。</p>
+
+<pre><code class="language-python">import math
+print("    N      L   HS work   BL work  work ratio  HS step  BL step")
+for n in (2, 4, 8, 16, 1024, 2**20):
+    L = int(math.log2(n)); hw = n*L - (n-1); bw = 2*(n-1)
+    print(f"{n:7d} {L:3d} {hw:9d} {bw:9d} {hw/bw:9.4f} {L:7d} {2*L:7d}")
+n = 2**20; L = 20
+print("ratio = (L-1)/2 + L/(2(N-1)) =", (L-1)/2 + L/(2*(n-1)))</code></pre>
+<p class="cap"><b>python3 实际输出</b>（注意 N=2、4 两行：交叉点在这里）：</p>
+<pre><code class="language-plaintext">    N      L   HS work   BL work  work ratio  HS step  BL step
+      2   1         1         2    0.5000       1       2
+      4   2         5         6    0.8333       2       4
+      8   3        17        14    1.2143       3       6
+     16   4        49        30    1.6333       4       8
+   1024  10      9217      2046    4.5049      10      20
+1048576  20  19922945   2097150    9.5000      20      40
+ratio = (L-1)/2 + L/(2(N-1)) = 9.500009536752259</code></pre>
+
+<p><b>交叉直觉：</b>work 比在 \(N=4\) 还是 0.833（HS 反而更省），\(N=8\) 越过 1。<b>N≤4 时 HS 双轴同时占优</b>；N≥8 起 Blelloch 接管 work 轴，差距按 \(\log_2 N/2\) 拉开。这解释了 warp 内（N=32）常用 HS/shuffle，大数组设备级 scan 一律 Blelloch 系分段结构。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="HS 与 Blelloch 的 work 和 step 随 N 变化的双轴曲线">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">work 与 step 随 N 的变化：HS 用 ~log₂N/2 倍的 work 换一半的 step</text>
+  <line x1="470" y1="44" x2="494" y2="44" stroke="#e8862a" stroke-width="2"/>
+  <text x="498" y="48" font-size="11" fill="#5a6272">HS work</text>
+  <line x1="580" y1="44" x2="604" y2="44" stroke="#2f9e63" stroke-width="2"/>
+  <text x="608" y="48" font-size="11" fill="#5a6272">BL work</text>
+  <line x1="690" y1="44" x2="714" y2="44" stroke="#e8862a" stroke-width="1.6" stroke-dasharray="5,4"/>
+  <text x="718" y="48" font-size="11" fill="#5a6272">HS step</text>
+  <line x1="790" y1="44" x2="814" y2="44" stroke="#2f9e63" stroke-width="1.6" stroke-dasharray="5,4"/>
+  <text x="818" y="48" font-size="11" fill="#5a6272">BL step</text>
+  <g stroke="#eef1f6" stroke-width="1">
+    <line x1="80" y1="300" x2="820" y2="300"/><line x1="80" y1="260" x2="820" y2="260"/><line x1="80" y1="220" x2="820" y2="220"/><line x1="80" y1="180" x2="820" y2="180"/><line x1="80" y1="140" x2="820" y2="140"/><line x1="80" y1="100" x2="820" y2="100"/><line x1="80" y1="60" x2="820" y2="60"/>
+  </g>
+  <line x1="80" y1="60" x2="80" y2="340" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="80" y1="340" x2="820" y2="340" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="820" y1="60" x2="820" y2="340" stroke="#5a6272" stroke-width="1.1"/>
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="72" y="344">10</text><text x="72" y="304">100</text><text x="72" y="264">1k</text><text x="72" y="224">10k</text><text x="72" y="184">100k</text><text x="72" y="144">1M</text><text x="72" y="104">10M</text><text x="72" y="64">100M</text>
+  </g>
+  <g font-size="11" fill="#5a6272">
+    <text x="828" y="344">0</text><text x="828" y="274">10</text><text x="828" y="204">20</text><text x="828" y="134">30</text><text x="828" y="64">40</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="80" y="358">8</text><text x="167" y="358">32</text><text x="385" y="358">1024</text><text x="602" y="358">32768</text><text x="820" y="358">2²⁰</text>
+  </g>
+  <text x="450" y="380" font-size="11" fill="#5a6272" text-anchor="middle">N（横轴按 log₂N 等距，刻度为 2 的幂）</text>
+  <text x="24" y="200" font-size="11" fill="#5a6272" text-anchor="middle" transform="rotate(-90 24 200)">加法次数（对数轴）</text>
+  <text x="876" y="200" font-size="11" fill="#5a6272" text-anchor="middle" transform="rotate(90 876 200)">步数（线性轴）</text>
+  <polyline fill="none" stroke="#e8862a" stroke-width="2" points="80.0,330.8 123.5,312.4 167.1,295.6 210.6,279.7 254.1,264.6 297.6,249.9 341.2,235.5 384.7,221.4 428.2,207.5 471.8,193.8 515.3,180.3 558.8,166.9 602.4,153.5 645.9,140.3 689.4,127.1 732.9,114.0 776.5,101.0 820.0,88.0"/>
+  <polyline fill="none" stroke="#2f9e63" stroke-width="2" points="80.0,334.2 123.5,320.9 167.1,308.3 210.6,296.0 254.1,283.8 297.6,271.7 341.2,259.6 384.7,247.6 428.2,235.5 471.8,223.5 515.3,211.4 558.8,199.4 602.4,187.3 645.9,175.3 689.4,163.3 732.9,151.2 776.5,139.2 820.0,127.1"/>
+  <polyline fill="none" stroke="#e8862a" stroke-width="1.6" stroke-dasharray="5,4" points="80.0,319.0 123.5,312.0 167.1,305.0 210.6,298.0 254.1,291.0 297.6,284.0 341.2,277.0 384.7,270.0 428.2,263.0 471.8,256.0 515.3,249.0 558.8,242.0 602.4,235.0 645.9,228.0 689.4,221.0 732.9,214.0 776.5,207.0 820.0,200.0"/>
+  <polyline fill="none" stroke="#2f9e63" stroke-width="1.6" stroke-dasharray="5,4" points="80.0,298.0 123.5,284.0 167.1,270.0 210.6,256.0 254.1,242.0 297.6,228.0 341.2,214.0 384.7,200.0 428.2,186.0 471.8,172.0 515.3,158.0 558.8,144.0 602.4,130.0 645.9,116.0 689.4,102.0 732.9,88.0 776.5,74.0 820.0,60.0"/>
+  <text x="95" y="90" font-size="11" fill="#5a6272">N=8：17 vs 14（1.21×）</text>
+  <text x="95" y="106" font-size="11" fill="#5a6272">N=2²⁰：19922945 vs 2097150（9.5×）</text>
+  <text x="450" y="408" font-size="11" fill="#5a6272" text-anchor="middle">N≤4 时 HS 的 work 也更少（交叉点在 4 与 8 之间）；N≥8 后 Blelloch 的 work 优势随 N 拉开，step 比恒为 1:2</text>
+</svg>
+</div>
+<p class="cap"><b>图 11-3</b>｜双轴对照。实线 work（左轴，对数刻度）：HS 斜率更陡，因多一个 \(\log N\) 因子；虚线 step（右轴，线性）：两条平行线，恒差 2 倍。坐标由 python3 逐点算出（\(N=2^3..2^{20}\) 共 18 点）。这是<b>运算计数</b>图，不是时间图——时间还取决于同步与访存成本，见下方推断框。</p>
+
+<div class="keypoint"><b>本章核心结论：延迟敏感（小 N、单 block、数据已在片上）选 Hillis-Steele；吞吐敏感（大 N、带宽受限、加法/访存成本主导）选 Blelloch。</b>HS 的 step 优势恒为 2 倍，work 劣势却按 \(\log_2 N/2\) 增长——N 越大，天平越倒向 Blelloch。</div>
+
+<div class="infer">把计数翻译成时间要加两个修正。<b>① block 内：</b>两种算法的 work 都发生在 smem 上，不直接消耗 DRAM 带宽；HS 多出的加法变成 smem 读写指令，Blelloch 多出的步数变成多一倍的 <code>__syncthreads()</code>，谁快取决于 block 大小与架构。<b>② 设备级：</b>天真地把 HS 铺到全局内存（每轮读写一遍 DRAM），\(N=2^{20}\) fp32 要 20 轮 × 8 MiB = <b>160 MiB</b>；Blelloch 系三段式（§6）约 <b>16 MiB</b>，差 10 倍。按表 0-2 的 A100 带宽 2039 GB/s 折算：82.28 µs vs 8.23 µs（H100 3350 GB/s：50.08 vs 5.01 µs）。这是<b>纯带宽下界估算</b>（假设全打 DRAM、无 L2 命中），非实测。CUB 用单遍 decoupled look-back 进一步压流量，见 §6。</div>
+
+<h2 id="blocked">6. 分段 scan：跨 block 的三段式与访存账</h2>
+
+<p><b>为什么一个 block 扫不完？</b>block 是同步与共享内存的边界：每 block 最多 1024 线程、每 SM smem 最多 164–228 KB（<a href="pmpp-t0-overview.html#hw">表 0-1</a>），<code>__syncthreads()</code> 只在本 block 内有效；grid 里成千上万个 block 之间<b>没有</b>廉价同步。\(N=2^{20}\) 远超单 block 容量。解法是<b>分段（blocked）scan</b>，把全局依赖拆成「块内并行 + 块间小 scan + 回填」三段：</p>
+
+<table>
+<tr><th>段</th><th>做什么</th><th>访存量（fp32，元素数计）</th></tr>
+<tr><td>① 块内 scan</td><td>每个 block 对自己的 \(T_b\) 个元素做 inclusive scan（HS 或 Blelloch 均可），写回输出数组；同时把<b>本 block 总和</b>写入中间数组 <code>sums[blockIdx]</code></td><td>读 \(N\) + 写 \(N\) + 写 \(B\)（\(B=\lceil N/T_b\rceil\) 个 block 数）</td></tr>
+<tr><td>② 扫块和</td><td>对长度 \(B\) 的 <code>sums</code> 做 <b>exclusive</b> scan，得到每个 block 的全局偏移。若 \(B \le 1024\) 单 block 即可；否则<b>递归</b>套用三段式</td><td>读+写 \(B\)（递归时再加一层小量）</td></tr>
+<tr><td>③ 回填偏移</td><td>每个 block 把自己的偏移 <code>offsets[blockIdx]</code> 逐元素加到输出上</td><td>读 \(N\) + 读 \(B\) + 写 \(N\)</td></tr>
+</table>
+
+<p>合计约 <b>4N 次元素读写</b>（本体读两遍、写两遍）外加 \(O(B)\) 中间数组——「约 3 个 kernel、数据过 3 遍流水线」。python3 复核：</p>
+
+<pre><code class="language-python">N, bd = 2**20, 1024
+blocks = N // bd
+print("blocks =", blocks, " intermediate array =", blocks, "elements =", blocks*4, "B (fp32)")
+print("data body =", N*4/2**20, "MiB; three stages read+write twice each ~", 4*N*4/2**20, "MiB")
+print("naive global HS: 20 rounds x read+write =", 20*2*N*4/2**20, "MiB")</code></pre>
+<p class="cap"><b>python3 实际输出</b>：</p>
+<pre><code class="language-plaintext">blocks = 1024  intermediate array = 1024 elements = 4096 B (fp32)
+data body = 4.0 MiB; three stages read+write twice each ~ 16.0 MiB
+naive global HS: 20 rounds x read+write = 160.0 MiB</code></pre>
+
+<p><b>为什么更可扩展：</b>① 段①③纯数据并行，1024 个 block 铺满 A100 全部 108 个 SM（表 0-1，约 9.5 block/SM）；单 block 方案只用 1 个 SM，其余 107 个围观。② 中间数组仅 4 KB，是本体的 0.1%，远小于 40 MB L2（表 0-1），基本命中 L2。③ 递归极浅：\(N=2^{20}, T_b=1024\) 时 \(B=1024\)，一层单 block scan 收尾。</p>
+
+<div class="infer">三段式是<b>教学骨架</b>。生产级库（CUB <code>DeviceScan</code>）用单 kernel 的 <b>decoupled look-back</b>：每个 block 算完本地和立即发布，后面的 block 边等边回看前驱状态字，把三段融合成约一遍读+一遍写（~2N 流量）。正确性依赖精心设计的状态机与内存序，此处不展开；「约 2N」是结构推导的流量量级，非本机实测。详见 CUB 文档（§11.4）。</div>
+
+<h2 id="bank">7. bank conflict：用仿真澄清一个流行说法</h2>
+
+<p>不少材料说「HS 的 <code>x[i-2^d]</code> 在 stride 小时 bank conflict 严重」。<b>这在标准线程映射下不成立</b>，用第 5 章的 bank 模型（32 bank、4 B 字宽、warp 内按 bank 排队）仿真澄清。关键在<b>线程怎么认领槽位</b>：</p>
+
+<table>
+<tr><th>映射</th><th>谁读哪个地址</th><th>warp 内读地址形态</th><th>冲突度（仿真）</th><th>代价</th></tr>
+<tr><td>HS 标准映射（线程 \(i\) 管槽位 \(i\)，双缓冲）</td><td>lane \(l\) 读 \(i-2^d\)，\(i\) 连续</td><td><b>连续地址</b> → 32 个不同 bank</td><td>1（无冲突），所有轮</td><td>无；但要双缓冲防读写竞争</td></tr>
+<tr><td>Blelloch 标准映射（活跃条件 \((i+1)\bmod 2s=0\)）</td><td>warp 内活跃 lane 间隔 \(2s\)</td><td>间隔 \(2s\) 的稀疏地址，仍互不同 bank</td><td>1（无冲突）</td><td><b>线程闲置</b>：活跃率 50% → 0.1%</td></tr>
+<tr><td>Blelloch 紧凑映射（线程 \(k\) 管第 \(k\) 个活跃槽位）</td><td>lane \(l\) 读 \(2s\cdot l + s - 1\) 型地址</td><td>间隔 \(2s\) 的<b>跨步</b>地址</td><td>2,4,8,16,<b>32</b>,16,…,1</td><td>无闲置，但 smem 串行化最重 32 倍</td></tr>
+</table>
+
+<p>直觉纠正：bank 冲突看<b>同一 warp 内 32 个 lane 的地址模 32</b>，不是「stride 小不小」。HS 标准映射 lane 连续 → 读地址连续 → 永远无冲突；真正跨步的是「活跃线程紧凑编号」变体（消除闲置，把跨步转移到地址上）。仿真（N=1024，紧凑映射，含 padding 修正）：</p>
+
+<pre><code class="language-python">BANKS = 32
+def degree(addrs):
+    cnt = {}
+    for a in addrs: cnt[a % BANKS] = cnt.get(a % BANKS, 0) + 1
+    return max(cnt.values()) if cnt else 0
+N = 1024
+for d in range(10):
+    s = 2**d; nact = N // (2*s); worst = 0; wpad = 0
+    for w in range((nact + 31) // 32):
+        rd = []; pad = []
+        for l in range(32):
+            k = w*32 + l
+            if k &lt; nact:
+                a = (k+1)*(2*s) - 1 - s      # 紧凑映射：线程 k 读槽位 i-s
+                rd.append(a); pad.append(a + a//32)   # padding：每 32 字 +1 字
+        worst = max(worst, degree(rd)); wpad = max(wpad, degree(pad))
+    print(f"d={d} stride={s:4d} active={nact:4d} conflict degree={worst:2d} after padding={wpad}")</code></pre>
+<p class="cap"><b>python3 实际输出</b>（冲突度 = 同一 bank 上排队的最大访问数；1 = 无冲突）：</p>
+<pre><code class="language-plaintext">d=0 stride=   1 active= 512 conflict degree= 2 after padding=1
+d=1 stride=   2 active= 256 conflict degree= 4 after padding=1
+d=2 stride=   4 active= 128 conflict degree= 8 after padding=1
+d=3 stride=   8 active=  64 conflict degree=16 after padding=1
+d=4 stride=  16 active=  32 conflict degree=32 after padding=1
+d=5 stride=  32 active=  16 conflict degree=16 after padding=1
+d=6 stride=  64 active=   8 conflict degree= 8 after padding=1
+d=7 stride= 128 active=   4 conflict degree= 4 after padding=1
+d=8 stride= 256 active=   2 conflict degree= 2 after padding=1
+d=9 stride= 512 active=   1 conflict degree= 1 after padding=1</code></pre>
+
+<p><b>缓解手段</b>（与第 5 章 tiling、第 10 章 shuffle 衔接）：</p>
+<ol>
+  <li><b>padding：</b>声明 <code>__shared__ float x[1024 + 32]</code>，访问 <code>x[i + i/32]</code>——每 32 字插一个空字，打散 2 的幂跨步。仿真显示全部 10 轮冲突度降到 1。代价：多 128 B smem、索引多一次移位加法。</li>
+  <li><b>warp shuffle：</b>warp 内（N≤32）直接用 <code>__shfl_up_sync</code> 做 HS——数据走寄存器旁路，<b>根本不经过 shared memory</b>，无 bank 可言（第 10 章）。</li>
+  <li><b>混合结构：</b>按 warp 切段，warp 内 shuffle scan，warp 间对 32 个 warp 和做小 scan，再回填——§6 三段式在 block 内的分形。CUB <code>BlockScan</code> 的 raking 布局属于这一家族。</li>
+</ol>
+
+<div class="infer">上表是对「每 warp 每轮读地址集合」的静态仿真，假设 lane 同步发起访问、忽略写冲突与同地址广播。真实 smem 行为还受编译器向量化与缓冲布局影响；「HS 标准映射无冲突、紧凑映射最重 32 路」的结构性结论可靠，具体周期数不是。另注意：HS 若用<b>单缓冲</b>原地更新，问题不是冲突而是<b>读写竞争</b>——读到本轮已改写的邻居值，结果不确定；必须双缓冲或「读-同步-写」两相同步（§8）。</div>
+
+<h2 id="kernel">8. 两个 kernel（教学简化示意）+ 数值等价验证</h2>
+
+<p>两个 block 内 scan 最小 kernel，<b>教学简化示意</b>：假设 <code>n == blockDim.x</code> 且为 2 的幂、单 block、fp32；未在本机编译运行（无 CUDA 工具链）。跨 block 全局 scan 按 §6 三段式组装或直接调 CUB（§11.4）。数值行为由下方 python3 镜像独立验证。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：block 内 Hillis-Steele inclusive scan
+// 双缓冲 ping-pong：读 buf[src]、写 buf[dst]，杜绝本轮读写竞争
+__global__ void hs_inclusive_scan(const float* in, float* out, int n) {
+  __shared__ float buf[2][1024];
+  int t = threadIdx.x;
+  int i = blockIdx.x * blockDim.x + t;
+  buf[0][t] = (i &lt; n) ? in[i] : 0.0f;   // 越界补单位元 0
+  __syncthreads();
+  int src = 0;
+  for (int stride = 1; stride &lt; blockDim.x; stride &lt;&lt;= 1) {
+    int dst = 1 - src;
+    float v = buf[src][t];
+    if (t &gt;= stride) v += buf[src][t - stride];
+    buf[dst][t] = v;
+    __syncthreads();               // 下一轮读 dst 前必须全 block 写完
+    src = dst;
+  }
+  if (i &lt; n) out[i] = buf[src][t];
+}</code></pre>
+
+<pre><code class="language-cpp">// 教学简化示意：block 内 Blelloch exclusive scan（up/down sweep 骨架）
+__global__ void blelloch_exclusive_scan(const float* in, float* out, int n) {
+  __shared__ float x[1024];
+  int t = threadIdx.x;
+  int i = blockIdx.x * blockDim.x + t;
+  x[t] = (i &lt; n) ? in[i] : 0.0f;
+  // up-sweep：stride 倍增，活跃线程减半
+  for (int stride = 1; stride &lt; blockDim.x; stride &lt;&lt;= 1) {
+    __syncthreads();
+    if ((t + 1) % (2 * stride) == 0) x[t] += x[t - stride];
+  }
+  __syncthreads();
+  if (t == blockDim.x - 1) x[t] = 0.0f;   // 关键：先清零，漏掉全错
+  // down-sweep：stride 减半，先交换再累加
+  for (int stride = blockDim.x &gt;&gt; 1; stride &gt;= 1; stride &gt;&gt;= 1) {
+    __syncthreads();
+    if ((t + 1) % (2 * stride) == 0) {
+      float tmp = x[t - stride];
+      x[t - stride] = x[t];
+      x[t] += tmp;
+    }
+  }
+  __syncthreads();
+  if (i &lt; n) out[i] = x[t];   // exclusive；要 inclusive 再加 in[i]
+}</code></pre>
+
+<p>同步的读法：HS 每轮「读 src → 写 dst → 同步」，保证下一轮读到完整 dst；Blelloch 把同步放每轮<b>开头</b>，保证上一轮（或清零）的写对所有人可见。活跃条件 \((t+1)\bmod 2s=0\) 与 §4 手算表一致。python3 镜像（逐行对应两个 kernel 的循环结构）对 5 组输入验证数值等价：</p>
+
+<pre><code class="language-python">import numpy as np
+def hs_mirror(a):                       # 对应 ping-pong kernel
+    n = len(a); buf = [list(a), [0]*n]; src = 0; s = 1
+    while s &lt; n:
+        dst = 1 - src
+        for t in range(n):
+            buf[dst][t] = buf[src][t] + (buf[src][t-s] if t &gt;= s else 0)
+        src = dst; s *= 2
+    return buf[src]
+def bl_mirror(a):                       # 对应 up/down-sweep kernel
+    n = len(a); x = list(a); s = 1
+    while s &lt; n:
+        for t in range(n):
+            if (t+1) % (2*s) == 0: x[t] += x[t-s]
+        s *= 2
+    x[n-1] = 0; s = n//2
+    while s &gt;= 1:
+        for t in range(n):
+            if (t+1) % (2*s) == 0:
+                tmp = x[t-s]; x[t-s] = x[t]; x[t] += tmp
+        s //= 2
+    return x
+tests = [[3,1,7,0,4,1,6,3], [3,1,7,0,4,1,6,3,2,5,0,8,1,4,2,6],
+         [0]*8, [2,5,1,3], [5,-2,8,-1,0,3,7,-4]]
+for a in tests:
+    incl = np.cumsum(a).tolist()
+    excl = [0] + incl[:-1]
+    print(f"n={len(a):2d}  HS==inclusive {hs_mirror(a)==incl}  BL==exclusive {bl_mirror(a)==excl}")</code></pre>
+<p class="cap"><b>python3 实际输出</b>（含全零、负数、N=4/8/16 边界）：</p>
+<pre><code class="language-plaintext">n= 8  HS==inclusive True  BL==exclusive True
+n=16  HS==inclusive True  BL==exclusive True
+n= 8  HS==inclusive True  BL==exclusive True
+n= 4  HS==inclusive True  BL==exclusive True
+n= 8  HS==inclusive True  BL==exclusive True</code></pre>
+
+<h2 id="monoid">9. 泛化：任意幺半群上的 scan，通往 SSM 的钥匙</h2>
+
+<p><b>为什么 scan 能换运算？</b>§2 的并行化只用了<b>结合律</b>，没用过交换律、没用过「数是标量」。所以任何<b>幺半群（monoid）</b>（集合 + 结合的二元运算 + 单位元）上，HS 与 Blelloch 骨架原样成立。把「+」换掉就得到不同算法：</p>
+
+<table>
+<tr><th>运算</th><th>单位元</th><th>scan 的含义</th><th>落点</th></tr>
+<tr><td>\((+, 0)\)</td><td>0</td><td>前缀和</td><td>本章；compaction（14）、radix sort（13）</td></tr>
+<tr><td>\((\max, -\infty)\)</td><td>\(-\infty\)</td><td>前缀最大值（running max）</td><td>online softmax 的 max 分量（§11.5）</td></tr>
+<tr><td>\((\mathrm{logaddexp}, -\infty)\)</td><td>\(-\infty\)</td><td>log 域前缀和 \(\log\sum e^{a_j}\)</td><td>数值稳定的累计配分函数</td></tr>
+<tr><td>\((\times, I)\)（矩阵乘）</td><td>单位阵</td><td>转移矩阵连乘</td><td>线性递推 / 并行前缀滤波</td></tr>
+<tr><td>仿射复合 \((A,b)\)</td><td>\((1,0)\)</td><td>一阶线性递推的全部状态</td><td><b>SSM / Mamba</b>（§11.1）</td></tr>
+</table>
+
+<p>最后一行是通往第 18 章的钥匙。状态空间模型的递推 \(h_t = A_t h_{t-1} + b_t\)（其中 \(b_t = B_t x_t\)）每一步都是一个<b>仿射映射</b> \(h \mapsto A_t h + b_t\)。两个仿射映射的复合仍是仿射映射：</p>
+
+<div class="formula">
+\[ (A_2, b_2) \circ (A_1, b_1) = (A_2 A_1,\; A_2 b_1 + b_2) \]
+</div>
+
+<p>复合天然结合，单位元是 \((1, 0)\)（标量）或 \((I, \mathbf{0})\)（向量）。于是「求全部 \(h_t\)」= 对二元组序列 \((A_t, b_t)\) 做 inclusive scan、取结果的 \(b\) 分量——<b>串行依赖被代数消解</b>，这正是 Blelloch 能并行 SSM 递推的原因。小例子（\(h_0=0\)）：</p>
+
+<pre><code class="language-python">import numpy as np
+def comp(p2, p1):                        # (A2,b2) ∘ (A1,b1)：先作用 p1，再作用 p2
+    return (p2[0]*p1[0], p2[0]*p1[1] + p2[1])
+A = [0.5, 0.9, 0.8]; b = [1.0, 2.0, 3.0]
+h = 0.0; serial = []
+for i in range(3):
+    h = A[i]*h + b[i]; serial.append(round(h, 10))
+pairs = list(zip(A, b)); acc = pairs[0]; scan = [acc]
+for p in pairs[1:]:
+    acc = comp(p, acc); scan.append(acc)
+print("serial h_t      :", serial)
+print("composition scan (A,b):", [(round(x,4), round(y,4)) for x,y in scan])
+print("take b from scan  :", [round(p[1], 10) for p in scan])
+print("max-plus scan   :", np.maximum.accumulate([3,1,7,0,4,1,6,3]).tolist())</code></pre>
+<p class="cap"><b>python3 实际输出</b>：</p>
+<pre><code class="language-plaintext">serial h_t      : [1.0, 2.9, 5.32]
+composition scan (A,b): [(0.5, 1.0), (0.45, 2.9), (0.36, 5.32)]
+take b from scan  : [1.0, 2.9, 5.32]
+max-plus scan   : [3, 3, 7, 7, 7, 7, 7, 7]</code></pre>
+
+<p>手算核对：\(h_1 = 0.5\times0+1 = 1\)；\(h_2 = 0.9\times1+2 = 2.9\)；\(h_3 = 0.8\times2.9+3 = 5.32\)。复合侧：\((0.9,2)\circ(0.5,1) = (0.45,\, 0.9\times1+2) = (0.45, 2.9)\)；再复合 \((0.8,3)\)：\((0.36,\, 0.8\times2.9+3) = (0.36, 5.32)\)。两条路逐位一致。</p>
+
+<div class="trap"><b>非交换运算必须保序。</b>仿射复合不满足交换律：\((A_2,b_2)\circ(A_1,b_1) \ne (A_1,b_1)\circ(A_2,b_2)\)。把 Blelloch 泛化到非交换幺半群时，up-sweep 必须「左块在前、右块在后」组合，down-sweep 必须「偏移在前、左块和在后」组合——左右颠倒会得到看似合理但全错的结果。加法交换律掩盖了这个坑，换运算时它会立刻暴露。本系列泛化镜像按此保序实现，对 4 组随机仿射序列验证「并行 == 串行」（误差 &lt; 1e-9）。</div>
+
+<div class="keypoint"><b>「结合律 → 可并行」是第 10、11、16 章与 FlashAttention 的共同骨架。</b>归约要一个聚合、scan 要全部前缀、波前按对角线推进——识别负载里的幺半群结构，就找到并行化入口。第 21 章把这套识别方法一般化。</div>
+
+<h2 id="demo">10. 交互 demo：两种 scan 并排步进</h2>
+
+<p>并排步进 <b>Hillis-Steele（inclusive）</b>与 <b>Blelloch（exclusive）</b>，输入 [3,1,7,0,4,1,6,3]（可切 N=16 或全零）。每帧高亮本轮所有并发加法（橙箭头=加法，蓝箭头=down-sweep 交换），写出整行数组状态，两侧实时显示累计加法、已用/剩余步数与理论总 work。HS 在第 \(\log_2 N\) 步完成后冻结，Blelloch 还要再走 \(\log_2 N\) 步——<b>盯着两侧的「剩余步数」，权衡就摆在眼前</b>。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c11p-n8hs" data-p="n8hs">N=8 HS</button>
+    <button type="button" id="c11p-n8bl" data-p="n8bl">N=8 Blelloch</button>
+    <button type="button" id="c11p-n16" data-p="n16">N=16 对照</button>
+    <button type="button" id="c11p-zeros" data-p="zeros">全零输入（验证单位元）</button>
+  </div>
+  <div class="ctl">
+    <label>N <select id="c11s-n"><option value="8" selected>8</option><option value="16">16</option></select><span class="val" id="c11v-n">8</span></label>
+    <label>输入 <select id="c11s-input"><option value="std" selected>标准例题</option><option value="zeros">全零</option></select><span class="val" id="c11v-input">std</span></label>
+    <label>播放间隔 <input id="c11s-speed" type="range" min="100" max="1000" step="50" value="350"><span class="val" id="c11v-speed">350ms</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c11p-prev">← 上一步</button>
+    <button type="button" id="c11p-next" class="pri">下一步 →</button>
+    <button type="button" id="c11p-play">播放</button>
+    <button type="button" id="c11p-reset">重置</button>
+    <span class="hint" id="c11dm-hint">支持键盘 ← / →；共 7 帧</span>
+  </div>
+  <div class="out-grid" id="c11dm-out"></div>
+  <p class="dnote" id="c11dm-hsnote"></p>
+  <p class="dnote" id="c11dm-blnote"></p>
+</div>
+
+<div class="fig">
+<svg id="c11dm-svg" viewBox="0 0 900 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Hillis-Steele 与 Blelloch 并排步进的动态数组图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c11f4a" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#e8862a"/></marker>
+    <marker id="c11f4b" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#2456c4"/></marker>
+  </defs>
+  <text x="450" y="22" font-size="14" font-weight="bold" fill="#1a1f2e" text-anchor="middle">两种 scan 并排步进：同一输入，不同的 work/step</text>
+  <rect id="c11dm-hsbox" x="20" y="36" width="420" height="214" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="8"/>
+  <rect id="c11dm-blbox" x="460" y="36" width="420" height="214" fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2" rx="8"/>
+  <text x="230" y="58" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">Hillis-Steele · inclusive</text>
+  <text x="670" y="58" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">Blelloch · exclusive</text>
+  <text id="c11dm-hsphase" x="230" y="76" font-size="11" fill="#5a6272" text-anchor="middle">init · 等待开始</text>
+  <text id="c11dm-blphase" x="670" y="76" font-size="11" fill="#5a6272" text-anchor="middle">init · 等待开始</text>
+  <g id="c11dm-hsarrows"></g>
+  <g id="c11dm-blarrows"></g>
+  <g fill="#ffffff" stroke="#e3e7ee" stroke-width="1.2">
+    <rect id="c11dm-hs-r0" x="37" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r1" x="61.25" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r2" x="85.5" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r3" x="109.75" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r4" x="134" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r5" x="158.25" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r6" x="182.5" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-hs-r7" x="206.75" y="118" width="22.25" height="30" rx="4"/>
+    <rect id="c11dm-hs-r8" x="231" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r9" x="255.25" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r10" x="279.5" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r11" x="303.75" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r12" x="328" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r13" x="352.25" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r14" x="376.5" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-hs-r15" x="400.75" y="118" width="22.25" height="30" rx="4" visibility="hidden"/>
+    <rect id="c11dm-bl-r0" x="477" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r1" x="501.25" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r2" x="525.5" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r3" x="549.75" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r4" x="574" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r5" x="598.25" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r6" x="622.5" y="118" width="22.25" height="30" rx="4"/><rect id="c11dm-bl-r7" x="646.75" y="118" width="22.25" height="30" rx="4"/>
+    <rect id="c11dm-bl-r8" x="671" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r9" x="695.25" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r10" x="719.5" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r11" x="743.75" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r12" x="768" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r13" x="792.25" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r14" x="816.5" y="118" width="22.25" height="30" rx="4" visibility="hidden"/><rect id="c11dm-bl-r15" x="840.75" y="118" width="22.25" height="30" rx="4" visibility="hidden"/>
+  </g>
+  <g font-size="11" fill="#1a1f2e" text-anchor="middle">
+    <text id="c11dm-hs-v0" x="48.1" y="138">3</text><text id="c11dm-hs-v1" x="72.4" y="138">1</text><text id="c11dm-hs-v2" x="96.6" y="138">7</text><text id="c11dm-hs-v3" x="120.9" y="138">0</text><text id="c11dm-hs-v4" x="145.1" y="138">4</text><text id="c11dm-hs-v5" x="169.4" y="138">1</text><text id="c11dm-hs-v6" x="193.6" y="138">6</text><text id="c11dm-hs-v7" x="217.9" y="138">3</text>
+    <text id="c11dm-hs-v8" x="242.1" y="138" visibility="hidden">0</text><text id="c11dm-hs-v9" x="266.4" y="138" visibility="hidden">0</text><text id="c11dm-hs-v10" x="290.6" y="138" visibility="hidden">0</text><text id="c11dm-hs-v11" x="314.9" y="138" visibility="hidden">0</text><text id="c11dm-hs-v12" x="339.1" y="138" visibility="hidden">0</text><text id="c11dm-hs-v13" x="363.4" y="138" visibility="hidden">0</text><text id="c11dm-hs-v14" x="387.6" y="138" visibility="hidden">0</text><text id="c11dm-hs-v15" x="411.9" y="138" visibility="hidden">0</text>
+    <text id="c11dm-bl-v0" x="488.1" y="138">3</text><text id="c11dm-bl-v1" x="512.4" y="138">1</text><text id="c11dm-bl-v2" x="536.6" y="138">7</text><text id="c11dm-bl-v3" x="560.9" y="138">0</text><text id="c11dm-bl-v4" x="585.1" y="138">4</text><text id="c11dm-bl-v5" x="609.4" y="138">1</text><text id="c11dm-bl-v6" x="633.6" y="138">6</text><text id="c11dm-bl-v7" x="657.9" y="138">3</text>
+    <text id="c11dm-bl-v8" x="682.1" y="138" visibility="hidden">0</text><text id="c11dm-bl-v9" x="706.4" y="138" visibility="hidden">0</text><text id="c11dm-bl-v10" x="730.6" y="138" visibility="hidden">0</text><text id="c11dm-bl-v11" x="754.9" y="138" visibility="hidden">0</text><text id="c11dm-bl-v12" x="779.1" y="138" visibility="hidden">0</text><text id="c11dm-bl-v13" x="803.4" y="138" visibility="hidden">0</text><text id="c11dm-bl-v14" x="827.6" y="138" visibility="hidden">0</text><text id="c11dm-bl-v15" x="851.9" y="138" visibility="hidden">0</text>
+  </g>
+  <g font-size="11" fill="#8a91a0" text-anchor="middle">
+    <text id="c11dm-hs-i0" x="48.1" y="164">0</text><text id="c11dm-hs-i1" x="72.4" y="164">1</text><text id="c11dm-hs-i2" x="96.6" y="164">2</text><text id="c11dm-hs-i3" x="120.9" y="164">3</text><text id="c11dm-hs-i4" x="145.1" y="164">4</text><text id="c11dm-hs-i5" x="169.4" y="164">5</text><text id="c11dm-hs-i6" x="193.6" y="164">6</text><text id="c11dm-hs-i7" x="217.9" y="164">7</text>
+    <text id="c11dm-hs-i8" x="242.1" y="164" visibility="hidden">8</text><text id="c11dm-hs-i9" x="266.4" y="164" visibility="hidden">9</text><text id="c11dm-hs-i10" x="290.6" y="164" visibility="hidden">10</text><text id="c11dm-hs-i11" x="314.9" y="164" visibility="hidden">11</text><text id="c11dm-hs-i12" x="339.1" y="164" visibility="hidden">12</text><text id="c11dm-hs-i13" x="363.4" y="164" visibility="hidden">13</text><text id="c11dm-hs-i14" x="387.6" y="164" visibility="hidden">14</text><text id="c11dm-hs-i15" x="411.9" y="164" visibility="hidden">15</text>
+    <text id="c11dm-bl-i0" x="488.1" y="164">0</text><text id="c11dm-bl-i1" x="512.4" y="164">1</text><text id="c11dm-bl-i2" x="536.6" y="164">2</text><text id="c11dm-bl-i3" x="560.9" y="164">3</text><text id="c11dm-bl-i4" x="585.1" y="164">4</text><text id="c11dm-bl-i5" x="609.4" y="164">5</text><text id="c11dm-bl-i6" x="633.6" y="164">6</text><text id="c11dm-bl-i7" x="657.9" y="164">7</text>
+    <text id="c11dm-bl-i8" x="682.1" y="164" visibility="hidden">8</text><text id="c11dm-bl-i9" x="706.4" y="164" visibility="hidden">9</text><text id="c11dm-bl-i10" x="730.6" y="164" visibility="hidden">10</text><text id="c11dm-bl-i11" x="754.9" y="164" visibility="hidden">11</text><text id="c11dm-bl-i12" x="779.1" y="164" visibility="hidden">12</text><text id="c11dm-bl-i13" x="803.4" y="164" visibility="hidden">13</text><text id="c11dm-bl-i14" x="827.6" y="164" visibility="hidden">14</text><text id="c11dm-bl-i15" x="851.9" y="164" visibility="hidden">15</text>
+  </g>
+  <text id="c11dm-hsround" x="36" y="186" font-size="11" fill="#5a6272">轮次 0 / 3 · 等待开始</text>
+  <text id="c11dm-hswork" x="36" y="202" font-size="11" fill="#5a6272">本轮 0 次加 · 累计 0 / 理论 17</text>
+  <text id="c11dm-hsstep" x="36" y="218" font-size="11" fill="#5a6272">已用步数 0 · 剩余 3</text>
+  <text id="c11dm-blround" x="476" y="186" font-size="11" fill="#5a6272">阶段 init · 等待开始</text>
+  <text id="c11dm-blwork" x="476" y="202" font-size="11" fill="#5a6272">本轮 0 次加 · 累计 0 / 理论 14</text>
+  <text id="c11dm-blstep" x="476" y="218" font-size="11" fill="#5a6272">已用步数 0 · 剩余 6</text>
+  <text x="450" y="274" font-size="11" fill="#5a6272" text-anchor="middle">橙箭头 = 加法（源 → 目标）· 蓝箭头 = 交换（down-sweep）· 高亮槽位 = 本轮被写入的目标</text>
+  <text x="450" y="296" font-size="11" fill="#5a6272" text-anchor="middle">HS 在第 log₂N 步完成后冻结；Blelloch 需要 2·log₂N 步 —— 对比两侧「剩余步数」与「累计加法」</text>
+</svg>
+</div>
+<p class="cap"><b>图 11-4</b>｜动态步进图。左 HS 每轮全槽位并发更新（跨距 1→2→4）；右 Blelloch 先 up-sweep（活跃槽位减半）再 down-sweep（清零、交换+累加，活跃槽位翻倍）。下方卡片给出两侧累计/理论 work 与步数账。状态由页内 ES5 状态机生成，与 §3/§4 的 python3 镜像同源同构。</p>
+
+<h3>10.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>第 3 步结束 HS 已交付 inclusive 结果，Blelloch 才刚做完 up-sweep</b>（数组还是块和与过期值的混合）。这就是「step 少一半」的直观形态。</li>
+  <li><b>第 6 步结束两边都完成，累计加法 17 vs 14</b>。切 N=16：49 vs 30，work 比从 1.21 涨到 1.63——N 越大越悬殊（§5 表）。</li>
+  <li><b>切「全零输入」</b>：值恒为 0（单位元），但<b>加法次数一次不少</b>——work 与数据无关。也说明全零单测抓不住「漏清零」bug（§4.3），必须用非零输入对照。</li>
+  <li><b>盯 Blelloch down-sweep 第一帧</b>：x[7] 从 25 变 0 即「清零」，随后偏移沿树下行；与图 11-2 右树对照。</li>
+</ol>
+
+<h2 id="eng">11. 工程侧栏：scan 在真实系统里的五个落点</h2>
+
+<div class="eng">
+
+<h3>11.1 Mamba / SSD 的 chunkwise 递推就是一次泛化 scan</h3>
+
+<p>SSM 核心递推 \(h_t = A_t h_{t-1} + B_t x_t\)，按 §9 把每步写成仿射二元组 \((A_t,\, B_t x_t)\)，复合 \((A_2,b_2)\circ(A_1,b_1) = (A_2 A_1,\; A_2 b_1 + b_2)\) 构成幺半群，于是「求全部状态」是一次 inclusive scan，可用 Blelloch 在 \(O(\log T)\) 深度并行。Mamba-2 的 SSD 框架把这条递推与注意力联系起来，其 chunkwise 算法正是「<b>chunk 内串行/小矩阵乘 + chunk 间 scan</b>」的混合：chunk 内用稠密 GEMM 吃掉 Tensor Core 算力，chunk 边界的状态传递用结合律并行。</p>
+
+<div class="infer">为什么混合策略实践最优？纯 scan 每步运算量太小（标量/小向量仿射复合），喂不饱 Tensor Core；纯串行深度 \(O(T)\) 无法并行。chunk 化把「小而碎」聚成「大而规整」的 GEMM，chunk 间只剩 \(T/C\) 个状态要 scan——第 5 章 tiling 思想在时间维上的翻版。具体 chunk 大小、是否物化中间状态、用 Blelloch 还是 HS 变体，<b>依 Mamba 版本与实现（官方 CUDA / Triton 重写）而异</b>，此处只陈述结构，不代任何具体实现立言。出处：Mamba（arXiv:2312.00752）、Mamba-2/SSD（arXiv:2405.21060）。接续阅读：<a href="pmpp-c18-deep-learning.html">第 18 章</a>。</div>
+
+<h3>11.2 stream compaction（第 14 章）= predicate → exclusive scan → scatter</h3>
+
+<p>三段式：① 逐元素算谓词 flag（0/1）；② 对 flag 做 <b>exclusive</b> scan 得「我前面有几个被选中」；③ flag=1 的元素 scatter 到 <code>pos[i]</code>。例：flag = [1,0,1,1,0,0,1,0]，exclusive scan = [0,1,1,2,3,3,3,4]，四个被选中元素的目标下标是 [0,1,2,3]，输出长度 = flag 总和 4。python3 复核：</p>
+
+<pre><code class="language-python">import numpy as np
+flag = np.array([1,0,1,1,0,0,1,0])
+pos = np.concatenate(([0], np.cumsum(flag)[:-1]))   # exclusive scan
+print("flag:", flag.tolist())
+print("scatter positions:", pos.tolist())
+print("selected target indices:", pos[flag==1].tolist(), " total", int(flag.sum()))</code></pre>
+<p class="cap"><b>python3 实际输出</b>：</p>
+<pre><code class="language-plaintext">flag: [1, 0, 1, 1, 0, 0, 1, 0]
+scatter positions: [0, 1, 1, 2, 3, 3, 3, 4]
+selected target indices: [0, 1, 2, 3]  total 4</code></pre>
+
+<p>这里<b>必须</b>用 exclusive：误用 inclusive 会把第一个选中元素写到下标 1、下标 0 空出、最后一个越界——§1 陷阱的真实事故形态。MoE token 丢弃/专家路由紧凑化同构（<a href="pmpp-c14-filtering.html">第 14 章</a>）。</p>
+
+<h3>11.3 radix sort（第 13 章）的 bin 偏移就是一次 exclusive scan</h3>
+
+<p>radix sort 每趟：统计 digit bin 直方图（第 9 章）→ 对直方图做 <b>exclusive</b> scan 得各 bin 起始偏移 → 按偏移 scatter。scan 把「每个 bin 有多少」变成「每个 bin 从哪开始」，是排序 pass 的枢纽（<a href="pmpp-c13-sorting.html">第 13 章</a>）。CUB <code>DeviceRadixSort</code> 内部即此结构。</p>
+
+<h3>11.4 CUB / thrust 的口径差异（先读函数名）</h3>
+
+<table>
+<tr><th>接口</th><th>口径</th><th>备注</th></tr>
+<tr><td><code>cub::DeviceScan::ExclusiveScan</code> / <code>InclusiveScan</code></td><td>函数名显式标注</td><td>设备级；现代实现为单遍 decoupled look-back 家族（§6 推断框）</td></tr>
+<tr><td><code>cub::BlockScan::ExclusiveScan</code> / <code>InclusiveScan</code></td><td>函数名显式标注</td><td>block 级；模板参数可选 raking / warp-scan 等内部布局</td></tr>
+<tr><td><code>thrust::exclusive_scan</code> / <code>inclusive_scan</code></td><td>两个独立函数</td><td>host/device 通用；没有「默认 scan」，必须选名字</td></tr>
+<tr><td><code>numpy.cumsum</code> / <code>torch.cumsum</code></td><td><b>inclusive</b></td><td>与 GPU 库对照测试时最容易错位的一方</td></tr>
+</table>
+
+<div class="trap">「scan」这个词本身<b>不携带口径</b>：Blelloch 骨架与大量教材/历史代码默认 exclusive；numpy/torch 的 cumsum 是 inclusive。跨生态对拍（用 numpy 给 GPU kernel 出 golden）先做移位对齐，否则整个数组错一格、且「看起来几乎对」——最难查的一类 bug。官方文档：<a href="https://nvidia.github.io/cccl/cub/">CUB</a>、<a href="https://nvidia.github.io/cccl/thrust/">Thrust</a>。</div>
+
+<h3>11.5 FlashAttention 的 online softmax：同一套推理，不同的结构</h3>
+
+<p>FlashAttention 沿 KV 分块累积 softmax 统计量，用 \((\max, \mathrm{sum})\) 二元组的<b>结合律合并</b>：两个块的 (m, l) 按固定公式合并成一个。它<b>不是 scan</b>——只要最终一个聚合（归约），不要每个位置的前缀——但「识别幺半群 → 重新分组 → 并行/分块」的推理与本章同源。区别：归约可任意树形，scan 必须保留全部前缀，所以多了 down-sweep 这一半。详见仓库报告 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1–v4</a>；Triton 侧 <code>tl.cumsum</code> / <code>associative_scan</code> 对照见 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>。</p>
+
+<h3>11.6 接续阅读</h3>
+
+<p><a href="pmpp-c10-reduction.html">第 10 章 归约</a>（scan 的 up-sweep 就是它）· <a href="pmpp-c13-sorting.html">第 13 章 排序</a> · <a href="pmpp-c14-filtering.html">第 14 章 过滤</a> · <a href="pmpp-c18-deep-learning.html">第 18 章 深度学习</a>（SSM/注意力负载）· <a href="pmpp-c05-memory-locality.html">第 5 章</a>（bank 模型）· <a href="../hub/gpu.html">GPU 主题页</a>。</p>
+
+</div>
+
+<h2 id="check">12. 自查清单</h2>
+
+<ol class="checklist">
+  <li>写出 inclusive 与 exclusive 的定义与互转公式。输入 [3,1,7,0,4,1,6,3] 的两种结果各是什么？<span class="ans">→ incl[i]=Σ_{j≤i} a[j]，excl[i]=Σ_{j&lt;i} a[j]；excl 右移 incl 补 0，incl = excl + a。结果 [3,4,11,11,15,16,22,25] 与 [0,3,4,11,11,15,16,22]（§1）。</span></li>
+  <li>scan 为什么能并行？它和归约共享什么代数性质、又多要求什么？<span class="ans">→ 结合律允许重新分组；归约只要一个聚合，scan 要全部 N 个前缀，所以需要在树上多走一遍分发（§2）。归约总和 = inclusive scan 的最后一个元素。</span></li>
+  <li>写出 HS 的 work/step 公式与 N=1024 的数值。它的不变量是什么？<span class="ans">→ W=N·log₂N−(N−1)=9217，S=log₂N=10；第 d 轮后 x[i] 是窗口 max(0,i−2^(d+1)+1)..i 的和，窗口每轮翻倍（§3）。</span></li>
+  <li>写出 Blelloch 的 work/step 公式与 N=8 的数值。为什么是 2(N−1)？<span class="ans">→ W=2(N−1)=14，S=2log₂N=6；up-sweep 是 N−1 个内部节点的归约树，down-sweep 每个内部节点一次加法（交换不计），各 N−1（§4）。</span></li>
+  <li>N=2^20 时两者的 work 比与 step 比各是多少？据此给出选型结论。<span class="ans">→ work 比 9.5000（HS 多做 9.5 倍加法），step 比恒 1:2。延迟敏感小 N 单 block 选 HS；吞吐敏感大 N 带宽受限选 Blelloch（§5）。</span></li>
+  <li>Blelloch down-sweep 前漏掉清零会怎样？exclusive 转 inclusive 要付出什么？<span class="ans">→ 根带着总和往下分发，输出全错（不是错一格）；全零单测抓不住它。转换需逐元素 out[i]=excl[i]+in[i]，N 次加法，总 work 变 3N−2（§4.3）。</span></li>
+  <li>三段式分段 scan 的三段各做什么？N=2^20、blockDim=1024 时中间数组多大、总流量约多少？<span class="ans">→ ①块内 scan+存块和 ②对块和 exclusive scan ③回填偏移；1024 个 block、中间数组 4 KB；约 4N 读写 = 16 MiB（fp32），对比天真全局 HS 的 160 MiB（§6）。</span></li>
+  <li>「HS 的 x[i−2^d] 在 stride 小时 bank conflict 严重」对吗？真正冲突的是谁？<span class="ans">→ 标准映射下不对：lane 连续 → 读地址连续 → 无冲突（仿真冲突度恒 1）。真正跨步的是 Blelloch 紧凑映射（2→32 路），padding 每 32 字 +1 字可全部消解；warp 内用 shuffle 绕开 smem（§7）。</span></li>
+  <li>把加法换成仿射复合 (A,b)，scan 得到什么？复合公式与单位元？<span class="ans">→ 一阶线性递推 h_t=A_t·h_{t-1}+b_t 的全部状态；(A2,b2)∘(A1,b1)=(A2A1, A2b1+b2)，单位元 (1,0)；非交换，必须保序（§9）。这是 Mamba/SSD chunkwise 并行的代数基础。</span></li>
+</ol>
+
+<h2 id="ex">13. 习题</h2>
+
+<ol>
+  <li><b>work/step 外推。</b>N=4096：(a) 求 HS 与 Blelloch 的 work、step 与 work 比。(b) 用闭式 \((L-1)/2 + L/(2(N-1))\) 复核 work 比。(c) 若 Blelloch 末尾补一遍 exclusive→inclusive 转换，总 work 变成多少？仍比 HS 少几倍？</li>
+  <li><b>N=4 手算 Blelloch。</b>输入 [2,5,1,3]，逐轮写出 up-sweep、清零、down-sweep 的完整数组状态与每轮加法数，验证末态等于 exclusive scan。再答：N=4 时谁的 work 更少？与 §5 交叉点结论一致吗？</li>
+  <li><b>两层递归的分段 scan。</b>N=2^20、blockDim=256：(a) 第一层有多少 block？中间数组多大？(b) 它还能单 block 扫吗？若不能，第二层的 block 数与中间数组多大？(c) 估算总 DRAM 流量（本体读两遍写两遍，中间数组每层读+写两遍）。</li>
+  <li><b>幺半群手算。</b>仿射序列 (A,b) = [(0.5,1), (0.9,2), (0.8,3)]，h₀=0：(a) 串行求 h₁,h₂,h₃。(b) 用复合公式求前两个二元组的复合，验证其 b 分量 = h₂。(c) 若把运算换成 (max,+)，输入 [3,1,7,0,4,1,6,3] 的 inclusive scan 是什么？(d) 为什么仿射复合不能像加法那样随意颠倒左右顺序？</li>
+  <li><b>竞争与同步。</b>把 §8 的 HS kernel 改成单缓冲原地更新 <code>x[t] += x[t-stride]</code>（去掉双缓冲，轮内只留一个 <code>__syncthreads()</code> 放在轮末）。(a) 说明会发生什么。(b) 以 N=8、stride=1 为例，给出一个具体的错误执行序及其错误结果。(c) 给出两种不增加渐近 work 的修复方案。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) L=12：HS work = 4096×12−4095 = <b>45057</b>，step 12；Blelloch work = 2×4095 = <b>8190</b>，step 24；work 比 45057/8190 = <b>5.5015</b>。(b) (12−1)/2 + 12/(2×4095) = 5.5 + 0.001465 = <b>5.5015</b>，吻合。(c) 补转换后 3N−2 = <b>12286</b>；45057/12286 ≈ <b>3.67 倍</b>，仍远少于 HS。</li>
+  <li>init [2,5,1,3]；up s=1（i=1,3）：[2,<b>7</b>,1,<b>4</b>]，2 次加；up s=2（i=3）：[2,7,1,<b>11</b>]，1 次加；清零：[2,7,1,<b>0</b>]；down s=2（i=3）：tmp=x[1]=7，x[1]=0，x[3]=0+7 → [2,<b>0</b>,1,<b>7</b>]，1 次加；down s=1（i=1,3）：i=1：tmp=x[0]=2，x[0]=0，x[1]=2；i=3：tmp=x[2]=1，x[2]=7，x[3]=8 → [<b>0</b>,<b>2</b>,<b>7</b>,<b>8</b>]，2 次加。末态 [0,2,7,8] = exclusive ✓（inclusive 为 [2,7,8,11]）。共 6 次加 / 4 步。N=4 时 HS work = 4×2−3 = <b>5</b> &lt; 6，step 2 &lt; 4——<b>HS 双优</b>，与 §5「交叉点在 4 与 8 之间」一致。</li>
+  <li>(a) 2^20/256 = <b>4096</b> 个 block；中间数组 4096×4 B = <b>16 KB</b>。(b) 4096 &gt; 1024，不能单 block；第二层用 blockDim=1024 → <b>4</b> 个 block，第二层中间数组 4 个元素（16 B），可单 block 收尾。(c) 本体 4×4 MiB = <b>16 MiB</b>；第一层中间数组读+写两遍 2×2×16 KB = 64 KB；第二层 2×2×16 B = 64 B；合计 ≈ <b>16.06 MiB</b>。中间层开销占比 0.4%，可忽略——递归的代价不在流量而在 kernel 启动与同步深度。</li>
+  <li>(a) h₁=0.5×0+1=<b>1</b>；h₂=0.9×1+2=<b>2.9</b>；h₃=0.8×2.9+3=<b>5.32</b>。(b) (0.9,2)∘(0.5,1) = (0.9×0.5, 0.9×1+2) = (<b>0.45, 2.9</b>)，b 分量 = h₂ ✓。(c) running max = <b>[3,3,7,7,7,7,7,7]</b>。(d) 仿射复合对应映射复合，f₂∘f₁ 与 f₁∘f₂ 一般不同（先缩放后平移 ≠ 先平移后缩放）；Blelloch 泛化时 up-sweep 必须左块在前、down-sweep 必须偏移在前，颠倒即全错（§9 陷阱）。</li>
+  <li>(a) 轮内读到的邻居值可能是<b>本轮已改写</b>的新值，结果依赖执行顺序、不确定且通常偏大（重复累加）。(b) 输入 [3,1,7,0,4,1,6,3]，stride=1：正确 r1 应为 [3,4,8,7,4,5,7,9]。若线程 1 先完成 x[1]=1+3=4，线程 2 随后读到新 x[1]=4，则 x[2]=7+4=<b>11</b>（应为 8）——一个窗口加了两次 a[1]。(c) 修复一：双缓冲 ping-pong（§8 kernel，读 src 写 dst，渐近 work 不变）；修复二：单缓冲两相——先全部读到寄存器 <code>v = x[t-stride]</code>，<code>__syncthreads()</code>，再写 <code>x[t] += v</code>，轮末再同步（每轮两次同步，work 不变）。warp 内还可直接用 <code>__shfl_up_sync</code> 从寄存器读上一轮值，天然无竞争。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 11 章 Prefix sum (scan)</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>Hillis, W. D., Steele, G. L. <i>Data Parallel Algorithms</i>. Communications of the ACM 29(12), 1986 — Hillis-Steele scan 的原始出处。</li>
+  <li>Blelloch, G. E. <i>Prefix Sums and Their Applications</i>. CMU 技术报告 CMU-CS-90-190, 1990 — up/down-sweep 结构与 work-efficient scan 的原始出处。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — shared memory、<code>__syncthreads()</code>、warp shuffle、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA CCCL. <i>CUB Documentation</i>（<code>DeviceScan</code> / <code>BlockScan</code>，Exclusive/Inclusive 口径与 decoupled look-back）— <a href="https://nvidia.github.io/cccl/cub/">nvidia.github.io/cccl/cub</a>；<i>Thrust Documentation</i>（<code>exclusive_scan</code> / <code>inclusive_scan</code>）— <a href="https://nvidia.github.io/cccl/thrust/">nvidia.github.io/cccl/thrust</a>。</li>
+  <li>Gu, A., Dao, T. <i>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</i>. arXiv:2312.00752, 2023 — §11.1 的 SSM 递推背景。</li>
+  <li>Dao, T., Gu, A. <i>Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality</i>（Mamba-2 / SSD）. arXiv:2405.21060, 2024 — chunkwise 递推与 scan 的对偶。</li>
+  <li>硬件常数一律取自 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4 表 0-1 / 表 0-2</a>（A100 SXM4 80GB / H100 SXM5 80GB / RTX 4090），本章不重复声明。</li>
+  <li>本仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1–v4 报告</a>（online softmax 的幺半群视角）、<a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a>（<code>associative_scan</code> 生态）。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> — 本章全部 work/step 整数（17/14、49/30、9217/2046、19922945/2097150）与其一致；其余算术由本页 python3 镜像独立复核。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c12-merge.html">第 12 章 Merge</a>——把两条有序序列合成一条：co-rank 二分怎么在 \(O(\log)\) 次比较内找到「前 i 个 A + 前 j 个 B」的划分点，merge path 如何把归并变成完全数据并行，以及它在 split-K GEMM 里的应用。本章的「结合律 → 可并行」会在归并路径上换一副面孔出现。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 11 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var STD8 = [3, 1, 7, 0, 4, 1, 6, 3];
+  var STD16 = [3, 1, 7, 0, 4, 1, 6, 3, 2, 5, 0, 8, 1, 4, 2, 6];
+  var step = 0, timer = null, focus = '';
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function log2(n) { var L = 0; while ((1 << L) < n) L++; return L; }
+
+  function hsRun(a) {
+    var n = a.length, L = log2(n);
+    var x = a.slice(), work = 0, s = 1, i;
+    var frames = [{ arr: a.slice(), adds: [], work: 0 }];
+    while (s < n) {
+      var y = [], adds = [];
+      for (i = 0; i < n; i++) {
+        if (i >= s) { y.push(x[i] + x[i - s]); adds.push([i - s, i]); work++; }
+        else { y.push(x[i]); }
+      }
+      frames.push({ arr: y, adds: adds, work: work });
+      x = y; s *= 2;
+    }
+    return { frames: frames, L: L, total: n * L - (n - 1) };
+  }
+
+  function blRun(a) {
+    var n = a.length, L = log2(n);
+    var x = a.slice(), work = 0, s = 1, i, ops;
+    var frames = [{ arr: x.slice(), ops: [], work: 0, phase: 'init', stride: 0 }];
+    while (s < n) {
+      ops = [];
+      for (i = 0; i < n; i++) {
+        if ((i + 1) % (2 * s) === 0) { x[i] += x[i - s]; ops.push({ t: 'a', s: i - s, d: i }); work++; }
+      }
+      frames.push({ arr: x.slice(), ops: ops, work: work, phase: 'up', stride: s });
+      s *= 2;
+    }
+    x[n - 1] = 0;
+    s = n / 2;
+    while (s >= 1) {
+      ops = [];
+      for (i = 0; i < n; i++) {
+        if ((i + 1) % (2 * s) === 0) {
+          var tmp = x[i - s]; x[i - s] = x[i]; x[i] += tmp;
+          ops.push({ t: 'm', s: i, d: i - s }); ops.push({ t: 'a', s: i - s, d: i }); work++;
+        }
+      }
+      frames.push({ arr: x.slice(), ops: ops, work: work, phase: 'down', stride: s, zero: (s === n / 2) });
+      s = Math.floor(s / 2);
+    }
+    return { frames: frames, L: L, total: 2 * (n - 1) };
+  }
+
+  function input() {
+    var n = parseInt(g('c11s-n').value, 10);
+    var mode = g('c11s-input').value;
+    var base = (n === 16) ? STD16 : STD8;
+    var a = [], i;
+    for (i = 0; i < n; i++) a.push(mode === 'zeros' ? 0 : base[i]);
+    return a;
+  }
+
+  function cellX(side, k, n) {
+    var x0 = (side === 'hs') ? 36 : 476;
+    return x0 + k * (388 / n);
+  }
+
+  function drawSide(side, arr, n, targets, moves, ops, isHS, frozen) {
+    var k, pitch = 388 / n;
+    for (k = 0; k < 16; k++) {
+      var rid = 'c11dm-' + side + '-r' + k;
+      var vid = 'c11dm-' + side + '-v' + k;
+      var iid = 'c11dm-' + side + '-i' + k;
+      if (k < n) {
+        var x = cellX(side, k, n) + 1;
+        set(rid, 'x', x.toFixed(1)); set(rid, 'width', (pitch - 2).toFixed(1));
+        set(rid, 'visibility', 'visible');
+        var isT = targets.indexOf(k) >= 0, isM = moves.indexOf(k) >= 0;
+        set(rid, 'fill', isT ? '#fbe3cc' : (isM ? '#dfe6f6' : '#ffffff'));
+        set(rid, 'stroke', isT ? '#e8862a' : (isM ? '#2456c4' : '#e3e7ee'));
+        set(rid, 'stroke-width', (isT || isM) ? '1.8' : '1.2');
+        set(vid, 'x', (cellX(side, k, n) + pitch / 2).toFixed(1));
+        set(vid, 'font-size', n === 8 ? '12' : '11');
+        set(vid, 'visibility', 'visible');
+        txt(vid, String(arr[k]));
+        set(iid, 'x', (cellX(side, k, n) + pitch / 2).toFixed(1));
+        set(iid, 'visibility', 'visible');
+      } else {
+        set(rid, 'visibility', 'hidden');
+        set(vid, 'visibility', 'hidden');
+        set(iid, 'visibility', 'hidden');
+      }
+    }
+    var html = '', j;
+    if (!frozen) {
+      for (j = 0; j < ops.length; j++) {
+        var o = ops[j];
+        var sx = cellX(side, o.s, n) + pitch / 2;
+        var dx = cellX(side, o.d, n) + pitch / 2;
+        var h = 8 + Math.min(22, Math.abs(o.d - o.s) * 2.5);
+        var col = (o.t === 'm') ? '#2456c4' : '#e8862a';
+        var mk = (o.t === 'm') ? 'c11f4b' : 'c11f4a';
+        html += '<path d="M' + sx.toFixed(1) + ',118 Q' + ((sx + dx) / 2).toFixed(1) + ',' + (118 - 2 * h).toFixed(1) + ' ' + dx.toFixed(1) + ',118" fill="none" stroke="' + col + '" stroke-width="1.4" marker-end="url(#' + mk + ')"/>';
+      }
+    }
+    g('c11dm-' + side + 'arrows').innerHTML = html;
+  }
+
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function render() {
+    var a = input(), n = a.length, L = log2(n), T = 2 * L;
+    if (step > T) step = T;
+    var hs = hsRun(a), bl = blRun(a);
+    var t = step;
+    var hf = hs.frames[Math.min(t, L)];
+    var bf = bl.frames[t];
+    txt('c11v-n', String(n));
+    txt('c11v-input', g('c11s-input').value);
+    txt('c11v-speed', g('c11s-speed').value + 'ms');
+    txt('c11dm-hint', '支持键盘 ← / →；共 ' + (T + 1) + ' 帧（0..' + T + '）');
+
+    var hsTargets = [], j;
+    for (j = 0; j < hf.adds.length; j++) hsTargets.push(hf.adds[j][1]);
+    var hsOps = [];
+    if (t >= 1 && t <= L) {
+      for (j = 0; j < hf.adds.length; j++) hsOps.push({ t: 'a', s: hf.adds[j][0], d: hf.adds[j][1] });
+    }
+    drawSide('hs', hf.arr, n, hsTargets, [], hsOps, true, t > L);
+
+    var blTargets = [], blMoves = [];
+    for (j = 0; j < bf.ops.length; j++) {
+      if (bf.ops[j].t === 'a') blTargets.push(bf.ops[j].d);
+      else blMoves.push(bf.ops[j].d);
+    }
+    drawSide('bl', bf.arr, n, blTargets, blMoves, bf.ops, false, false);
+
+    set('c11dm-hsbox', 'stroke', focus === 'hs' ? '#2456c4' : '#e3e7ee');
+    set('c11dm-hsbox', 'stroke-width', focus === 'hs' ? '2' : '1.2');
+    set('c11dm-blbox', 'stroke', focus === 'bl' ? '#2456c4' : '#e3e7ee');
+    set('c11dm-blbox', 'stroke-width', focus === 'bl' ? '2' : '1.2');
+
+    if (t === 0) txt('c11dm-hsphase', 'init · 等待开始');
+    else if (t <= L) txt('c11dm-hsphase', '第 ' + t + ' / ' + L + ' 轮 · stride = ' + Math.pow(2, t - 1));
+    else txt('c11dm-hsphase', '已完成 · 冻结在第 ' + L + ' 轮');
+    txt('c11dm-hsround', t === 0 ? '轮次 0 / ' + L + ' · 等待开始' : (t <= L ? '轮次 ' + t + ' / ' + L + ' · stride s = ' + Math.pow(2, t - 1) : '轮次 ' + L + ' / ' + L + ' · 完成'));
+    txt('c11dm-hswork', '本轮 ' + (t >= 1 && t <= L ? hf.adds.length : 0) + ' 次加 · 累计 ' + hf.work + ' / 理论 ' + hs.total);
+    txt('c11dm-hsstep', '已用步数 ' + Math.min(t, L) + ' · 剩余 ' + Math.max(0, L - t));
+
+    var blAdds = 0;
+    for (j = 0; j < bf.ops.length; j++) if (bf.ops[j].t === 'a') blAdds++;
+    var phaseTxt;
+    if (bf.phase === 'init') phaseTxt = 'init · 等待开始';
+    else if (bf.phase === 'up') phaseTxt = 'up-sweep 第 ' + t + ' / ' + L + ' 轮 · stride = ' + bf.stride;
+    else phaseTxt = 'down-sweep 第 ' + (t - L) + ' / ' + L + ' 轮 · stride = ' + bf.stride + (bf.zero ? ' · 先清零 x[N−1]' : '');
+    if (t === T) phaseTxt = '完成 · exclusive 输出';
+    txt('c11dm-blphase', phaseTxt);
+    txt('c11dm-blround', '阶段 ' + bf.phase + (bf.stride ? ' · stride s = ' + bf.stride : '') + (bf.zero ? ' · 含清零' : ''));
+    txt('c11dm-blwork', '本轮 ' + blAdds + ' 次加 · 累计 ' + bf.work + ' / 理论 ' + bl.total);
+    txt('c11dm-blstep', '已用步数 ' + t + ' · 剩余 ' + (T - t));
+
+    var html = '';
+    html += card('HS 累计加法', hf.work + ' / ' + hs.total, 'N·log₂N−(N−1) = ' + hs.total, hf.work === hs.total ? 'okv' : '');
+    html += card('HS 步数', Math.min(t, L) + ' / ' + L, '剩余 ' + Math.max(0, L - t) + ' 步', t >= L ? 'okv' : '');
+    html += card('BL 累计加法', bf.work + ' / ' + bl.total, '2(N−1) = ' + bl.total + '，up/down 各 N−1', bf.work === bl.total ? 'okv' : '');
+    html += card('BL 步数', t + ' / ' + T, '剩余 ' + (T - t) + ' 步 · ' + bf.phase, t >= T ? 'okv' : '');
+    html += card('理论 work 比', (hs.total / bl.total).toFixed(2) + '×', 'HS 多做这么多倍加法（≈log₂N/2）', hs.total / bl.total > 2 ? 'warnv' : '');
+    html += card('当前帧', t + ' / ' + T, 'step 比恒为 1:2；N=' + n, '');
+    g('c11dm-out').innerHTML = html;
+
+    var zeros = (g('c11s-input').value === 'zeros');
+    var total = 0;
+    for (j = 0; j < n; j++) total += a[j];
+    var hsn;
+    if (t === 0) hsn = 'HS 不变量（初始）：窗口宽 1，x[i] = a[i]。按「下一步」开始第 1 轮（stride 1）。';
+    else {
+      var r = Math.min(t, L);
+      hsn = 'HS 不变量：第 ' + r + ' 轮后，x[i] = 输入在 max(0, i−2^' + r + '+1)..i 上的和，窗口宽 2^' + r + '。';
+      if (t >= L) hsn += '窗口宽 = N，inclusive scan 完成，本侧冻结；看 Blelloch 继续。';
+    }
+    if (zeros) hsn += '全零输入：值恒为 0（单位元），但加法次数一次不少——work 与数据无关。';
+    txt('c11dm-hsnote', hsn);
+
+    var bln;
+    if (t === 0) bln = 'Blelloch（初始）：数组 = 输入；up-sweep 将原地建块和。';
+    else if (t <= L) bln = 'Blelloch up-sweep 第 ' + t + ' 轮：槽位 i=(k+1)·2^' + t + '−1 持有以 i 结尾的 2^' + t + ' 个元素的块和；活跃线程每轮减半（N/2 → 1）。';
+    else if (t === L + 1) bln = 'Blelloch down-sweep 开始：先把 x[N−1] 清零（总和 ' + total + ' → 单位元 0）——漏掉这步全错。本帧 stride N/2：交换 + 累加。';
+    else if (t < T) bln = 'Blelloch down-sweep：活跃槽位 i 持有其 2s 块的 exclusive 偏移；交换把偏移送给左半，偏移+左半块和送给右半。';
+    else bln = 'Blelloch 完成：数组为 exclusive scan。要 inclusive 需逐元素加回输入：out[i] = excl[i] + a[i]。';
+    if (zeros && t > 0) bln += '全零时清零步「总和→0」退化为「0→0」，说明全零单测抓不住漏清零 bug。';
+    txt('c11dm-blnote', bln);
+  }
+
+  function go(d) {
+    var T = 2 * log2(parseInt(g('c11s-n').value, 10));
+    step = Math.max(0, Math.min(T, step + d));
+    render();
+  }
+  function stop() { if (timer) { clearTimeout(timer); timer = null; g('c11p-play').textContent = '播放'; } }
+  function tick() {
+    var T = 2 * log2(parseInt(g('c11s-n').value, 10));
+    if (step >= T) { stop(); return; }
+    go(1);
+    timer = setTimeout(tick, parseInt(g('c11s-speed').value, 10));
+  }
+
+  g('c11p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c11p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c11p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c11p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    var T = 2 * log2(parseInt(g('c11s-n').value, 10));
+    if (step >= T) step = 0;
+    g('c11p-play').textContent = '暂停';
+    timer = setTimeout(tick, parseInt(g('c11s-speed').value, 10));
+  });
+  g('c11s-n').addEventListener('input', function () { stop(); step = 0; render(); });
+  g('c11s-n').addEventListener('change', function () { stop(); step = 0; render(); });
+  g('c11s-input').addEventListener('input', function () { stop(); step = 0; render(); });
+  g('c11s-input').addEventListener('change', function () { stop(); step = 0; render(); });
+  g('c11s-speed').addEventListener('input', render);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = {
+    n8hs: { n: 8, inp: 'std', f: 'hs' },
+    n8bl: { n: 8, inp: 'std', f: 'bl' },
+    n16: { n: 16, inp: 'std', f: '' },
+    zeros: { n: 8, inp: 'zeros', f: '' }
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var p = PRE[this.getAttribute('data-p')];
+      g('c11s-n').value = String(p.n);
+      g('c11s-input').value = p.inp;
+      focus = p.f;
+      stop(); step = 0; render();
+    });
+  }
+
+  window.__c11 = { hs: hsRun, bl: blRun };
+  render();
+})();
+</script>
+</body>
+</html>

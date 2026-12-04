@@ -476,6 +476,188 @@ var REPORTS = [
     "paper": "LeRobot · LIBERO (arXiv:2306.03310) · SimplerEnv (arXiv:2405.05941) · ManiSkill3 (arXiv:2410.00425) · RoboCasa (arXiv:2406.02523)",
     "repo": "https://github.com/huggingface/lerobot",
     "group": "vla"
+  },
+  {
+    "slug": "pmpp/pmpp-t0-overview",
+    "title": "GPU 并行编程 25 章 · 第 0 篇：全景图——记号约定、硬件常数表与 roofline 账本",
+    "date": "2026-12-04",
+    "paper": "系列导读（非书章）：记号约定、A100/H100/RTX 4090 硬件常数表与五个 roofline 账本；骨架对应 Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c01-introduction",
+    "title": "GPU 并行编程 25 章 · 第 1 章：Introduction——GPU 为什么长这样，以及 Amdahl 给你判的死刑",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 1 章（Introduction）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c02-heterogeneous",
+    "title": "GPU 并行编程 25 章 · 第 2 章：Heterogeneous data parallel computing——一个 CUDA 程序怎么写、怎么跑",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 2 章（Heterogeneous data parallel computing）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c03-grids-data",
+    "title": "GPU 并行编程 25 章 · 第 3 章：Multidimensional grids and data——多维索引怎么映射到数据",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 3 章（Multidimensional grids and data）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c04-arch-scheduling",
+    "title": "GPU 并行编程 25 章 · 第 4 章：Compute architecture and scheduling——占用率怎么算，延迟怎么被掩盖",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 4 章（Compute architecture and scheduling）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c05-memory-locality",
+    "title": "GPU 并行编程 25 章 · 第 5 章：Memory architecture and data locality——tiling 为什么省访存，bank conflict 怎么来",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 5 章（Memory architecture and data locality）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c06-performance",
+    "title": "GPU 并行编程 25 章 · 第 6 章：Performance considerations——32 B sector 是计费单位，合并访存与分歧的代价都能算出来",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 6 章（Performance considerations）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c07-convolution",
+    "title": "GPU 并行编程 25 章 · 第 7 章：Convolution——halo 的平方账、constant 广播，和 cuDNN 为什么走 implicit GEMM",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 7 章（Convolution）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c08-stencil",
+    "title": "GPU 并行编程 25 章 · 第 8 章：Stencil——halo 的立方账单：3D tiling 为什么比 2D 难一个量级",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 8 章（Stencil）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c09-histogram",
+    "title": "GPU 并行编程 25 章 · 第 9 章：Parallel histogram——一万个线程要改同一个计数器，怎么办",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 9 章（Parallel histogram）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c10-reduction",
+    "title": "GPU 并行编程 25 章 · 第 10 章：Reduction——把「谁来加」从取模改成前缀，分歧就消失了",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 10 章（Reduction）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c11-scan",
+    "title": "GPU 并行编程 25 章 · 第 11 章：Prefix sum (scan)——省一半步数，还是省一半加法？",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 11 章（Prefix sum (scan)）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c12-merge",
+    "title": "GPU 并行编程 25 章 · 第 12 章：Merge——co-rank 二分把归并从串行模拟里解放出来",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 12 章（Merge）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c13-sorting",
+    "title": "GPU 并行编程 25 章 · 第 13 章：Sorting——为什么 GPU 排序是 radix，位宽怎么选",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 13 章（Sorting）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c14-filtering",
+    "title": "GPU 并行编程 25 章 · 第 14 章：Filtering——谓词选出谁，scan 决定它站哪，选择率决定值不值",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 14 章（Filtering；第 5 版新增章）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c15-sparse",
+    "title": "GPU 并行编程 25 章 · 第 15 章：Sparse matrix computation——CSR/ELL/COO 怎么取舍，负载不均怎么处理",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 15 章（Sparse matrix computation）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c16-wavefront",
+    "title": "GPU 并行编程 25 章 · 第 16 章：Wavefront——对角线依赖怎么变成波前并行，以及小表为什么喂不饱 GPU",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 16 章（Wavefront；第 5 版新增章）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c17-graph-traversal",
+    "title": "GPU 并行编程 25 章 · 第 17 章：Graph traversal——BFS 前沿的负载不均怎么治",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 17 章（Graph traversal）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c18-deep-learning",
+    "title": "GPU 并行编程 25 章 · 第 18 章：Deep learning——你的算子是 compute bound 还是 memory bound",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 18 章（Deep learning）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c19-multi-gpu",
+    "title": "GPU 并行编程 25 章 · 第 19 章：Multi-GPU API——每个原语搬多少字节，ring 与 tree 怎么选",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 19 章（Multi-GPU API；第 5 版新增章）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c20-electrostatic",
+    "title": "GPU 并行编程 25 章 · 第 20 章：Electrostatic potential map——把 O(N·M) 的全对计算搬进共享内存",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 20 章（Electrostatic potential map）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c21-thinking",
+    "title": "GPU 并行编程 25 章 · 第 21 章：Computational thinking——分解策略、work–span 账与粒度窗口",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 21 章（Computational thinking）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c22-cluster",
+    "title": "GPU 并行编程 25 章 · 第 22 章：Heterogeneous cluster——streams 怎样重叠搬运与计算，重叠的口径怎么算",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 22 章（Heterogeneous cluster）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c23-advanced-matmul",
+    "title": "GPU 并行编程 25 章 · 第 23 章：Advanced matmul——三级 tile 分解与寄存器/smem 的双重账本",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 23 章（Advanced matmul；第 5 版新增章）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c24-advanced-practices",
+    "title": "GPU 并行编程 25 章 · 第 24 章：Advanced practices——慢 kernel 的排查顺序，与 Hopper 的新武器",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 24 章（Advanced practices）",
+    "group": "pmpp"
+  },
+  {
+    "slug": "pmpp/pmpp-c25-conclusion",
+    "title": "GPU 并行编程 25 章 · 第 25 章：Conclusion——五条主线、能力自查矩阵与你的下一步",
+    "date": "2026-12-04",
+    "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 25 章（Conclusion）",
+    "group": "pmpp"
   }
 ];
 
@@ -564,6 +746,15 @@ var TOPICS = [
       { "name": "Flash-DWC：Depthwise 卷积上 Tensor Core", "slugs": ["misc/flash-dwc-tensor-core"] },
       { "name": "Kernel 开发路线对比", "slugs": ["misc/triton-cutlass-cute-dsl"] },
       { "name": "Verilog 速成", "slugs": ["misc/verilog-crash-course"] }
+    ]
+  },
+  {
+    "id": "gpu",
+    "name": "GPU 并行编程",
+    "desc": "以 PMPP 第 5 版 25 章骨架组织的原创中文讲解：架构与调度、内存与 tiling、并行模式、GEMM 优化与多卡通信",
+    "hub": "hub/gpu.html",
+    "collections": [
+      { "name": "GPU 并行编程 25 章", "group": "pmpp" }
     ]
   },
   {

@@ -1,0 +1,1735 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 24 章：Advanced practices——慢 kernel 的排查顺序，与 Hopper 的新武器</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 24 章：Advanced practices——慢 kernel 的排查顺序，与 Hopper 的新武器</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">← 23 高级GEMM</a>
+  <a class="here">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a class="here">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 24 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 24 章 Advanced practices</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表与 §7 roofline 账本；<a href="pmpp-c04-arch-scheduling.html">第 4 章</a> occupancy 四资源模型；<a href="pmpp-c05-memory-locality.html">第 5 章</a> tiling 与 bank conflict；<a href="pmpp-c06-performance.html">第 6 章</a> 合并访存与分歧；<a href="pmpp-c23-advanced-matmul.html">第 23 章</a> Tensor Core 与三级 tile。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>全系列的<b>收口章</b>。前 23 章各自交付一件武器，本章交付<b>使用武器的顺序</b>：拿到一个慢 kernel，先判 bound，再按固定次序排查，每一步都指明「用什么工具看什么指标」。后半章讲 Hopper 的六件新硬件（TMA / cluster / DSMEM / mbarrier / warp specialization / FP8），每一件都回答「它替你把哪笔旧账消掉了」。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 把「优化 checklist」升级成<b>有顺序的排查流程</b>——第 0 步判 bound，然后 memory / compute / latency 三条分支各五级，顺序不可颠倒；② 用一个假想 kernel 走完四步演进，每一步的数字都用 python3 复核（AI 2.0 → 8.0 → 16.0，尾 wave 利用率 50.9% → 100%）；③ 讲清 Hopper 六件新硬件各自<b>解决什么旧问题、怎么用、代价是什么</b>，并给出 <code>cp.async</code> 双缓冲与 cluster + DSMEM 两段可读骨架；④ 交付一个「kernel 体检器」计算器：填 12 个指标，立刻得到 bound 判定、四资源 occupancy、wave 利用率，以及<b>按优先级排序的下一步建议</b>。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">为什么「顺序」比「清单」重要</a></li>
+  <li><a href="#step0">第 0 步：先判 bound，不判就是瞎猜</a></li>
+  <li><a href="#mem">第 1 步：memory bound 的五级排查</a></li>
+  <li><a href="#cmp">第 2 步：compute bound 的五级排查</a></li>
+  <li><a href="#lat">第 3 步：latency bound / 喂不饱的五级排查</a></li>
+  <li><a href="#case">完整案例：一个假想 kernel 的四步演进</a></li>
+  <li><a href="#hopper">Hopper 六件套：TMA / cluster / DSMEM / mbarrier / warp specialization / FP8</a></li>
+  <li><a href="#evolution">架构演进对照：Volta → Turing → Ampere → Hopper → Blackwell</a></li>
+  <li><a href="#kernel">两段骨架：cp.async 双缓冲 与 cluster + DSMEM（含 smem 账）</a></li>
+  <li><a href="#demo">交互 demo：kernel 体检器</a></li>
+  <li><a href="#eng">工程侧栏：CUTLASS / FlashAttention-3 / Nsight 工作流</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="why">1. 为什么「顺序」比「清单」重要</h2>
+
+<p>第 0 篇 §8 给了一张 8 条的优化 checklist，第 6 章给了完整版。清单是对的，但清单有一个致命缺陷：<b>它不告诉你先做哪一条</b>。而优化手段之间不是并列关系，它们有依赖、有互斥、甚至会互相抵消。</p>
+
+<h3>1.1 三个必须排序的理由</h3>
+
+<table>
+<tr><th>理由</th><th>具体表现</th><th>不排序的后果</th></tr>
+<tr><td><b>① 手段之间有依赖</b></td><td>occupancy 的意义是「用足够多的驻留 warp 掩盖访存延迟」。但如果访存总量本身还能砍 4 倍，延迟掩盖得再好也只是<b>更快地搬更多的废物</b></td><td>先调 occupancy 再减流量 → 前一半工作白做，寄存器/smem 的取舍要重新来一遍</td></tr>
+<tr><td><b>② 手段之间会互斥</b></td><td>提高 occupancy 要求每线程寄存器更少；而 thread coarsening（每线程算多个输出）要求寄存器更多。两者<b>方向相反</b></td><td>同时朝两个方向调，最后落在一个两边都不讨好的中间点</td></tr>
+<tr><td><b>③ 收益/成本比差几个量级</b></td><td>把 stride-4 访问改成 stride-1 是<b>改一行索引</b>，收益 4 倍；把 FP32 GEMM 改成 wgmma 是<b>重写整个 kernel</b>，收益 14.76 倍但只在 compute bound 时兑现</td><td>先啃硬骨头，可能啃完发现瓶颈根本不在那里</td></tr>
+</table>
+
+<div class="keypoint"><b>本章的第一句话：</b>优化不是「把所有能做的都做一遍」，而是<b>在正确的分支上，按收益/成本比从高到低做，直到边际收益低于改动风险</b>。判断分支只需要两个数：FLOPs 和 HBM 字节数。</div>
+
+<h3>1.2 一个典型的错误顺序</h3>
+
+<p>假设你拿到一个 elementwise kernel，在 A100 上<b>有用字节</b>只跑到峰值带宽的 12.7%（= sector 利用率 25% × 尾波利用率 50.9%，两笔账见 §3.2 与 §5.2）。一个没有方法论的人会这样做：</p>
+
+<ol>
+  <li>看到 occupancy 只有 50%，于是把 <code>blockDim</code> 从 512 降到 256、把寄存器从 64 压到 32 —— 四资源变成 \(\min(65536/(32\times256),\,32,\,2048/256,\,32) = \min(8,32,8,32) = 8\)，occupancy 上到 <b>100%</b>。<b>耗时两天，收益 0</b>（带宽早就被 stride 访问浪费掉了，多驻留 warp 只是多发起浪费的请求）。</li>
+  <li>看到 kernel 时间短，怀疑 launch 开销，于是上 CUDA Graph。<b>耗时一天，收益 0.5%</b>。</li>
+  <li>最后才去看访存模式，发现 <code>idx = threadIdx.x * 4</code>，sector 利用率 25%。改成 <code>idx = threadIdx.x</code>，<b>耗时五分钟，收益 4 倍</b>。</li>
+</ol>
+
+<p>正确的顺序会把第 3 步放在最前面。本章 §6 会把这个案例完整算一遍。</p>
+
+<div class="trap">「优化」了合并度但<b>增加了访存总量</b>，是净负收益。典型例子：为了让 B 矩阵的载入合并，先跑一个 transpose kernel 把 B 转置一遍。转置本身要读一遍 B、写一遍 B（\(2B\) 的额外流量），而主 kernel 只省下了原来浪费的那部分。若原来 sector 利用率是 50%（浪费 \(1\times\) 有用字节），转置的 \(2\times\) 额外流量就<b>吃掉全部收益还倒亏</b>。判据：额外流量必须小于被消除的浪费流量。第 6 章与第 23 章会给出「在 smem 里转置」这个零额外 HBM 流量的替代方案。</div>
+
+<h2 id="step0">2. 第 0 步：先判 bound，不判就是瞎猜</h2>
+
+<h3>2.1 两个数，三个分支</h3>
+
+<p>工具在第 0 篇 §7 已经交付：<a href="pmpp-t0-overview.html#roofline">roofline 账本计算器</a>。这里只复述判据，硬件常数一律取自 <a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a>，本章不重复列表。</p>
+
+<div class="formula">
+\[ \mathrm{AI} = \frac{F}{B},\qquad \mathrm{AI}_{\text{ridge}} = \frac{P_{\text{peak}}}{\beta},\qquad P_{\text{attain}} = \min\!\big(P_{\text{peak}},\ \mathrm{AI}\cdot\beta\big),\qquad t_{\min} = \frac{F}{P_{\text{attain}}} \]
+</div>
+
+<p>\(F\) 是算子语义上必需的 FLOPs，\(B\) 是<b>实测穿过 HBM 的字节数</b>（不是 L2 流量、不是 smem 流量、也不是「算法理想流量」——理想流量和实测流量的差值正是你要优化的东西）。</p>
+
+<table>
+<tr><th>bound 类型</th><th>判据</th><th>物理含义</th><th>该优化什么</th><th>不该优化什么</th></tr>
+<tr><td><b>memory bound</b></td><td>\(\mathrm{AI} &lt; \mathrm{AI}_{\text{ridge}}\)</td><td>带宽先耗尽，算力单元大部分时间在等数据</td><td>减少 \(B\)：tiling、融合、复用、更窄类型、合并度</td><td>换 Tensor Core、降精度算力、提 ILP</td></tr>
+<tr><td><b>compute bound</b></td><td>\(\mathrm{AI} \ge \mathrm{AI}_{\text{ridge}}\)</td><td>算力先耗尽，带宽有余量</td><td>提高 \(P_{\text{attain}}\)：Tensor Core、降精度、消分歧、指令混合、ILP</td><td>继续 tiling（\(B\) 已经不是瓶颈）</td></tr>
+<tr><td><b>latency bound</b></td><td>roofline 之外：机器<b>根本没被喂满</b>——occupancy 极低、grid 不足一波、launch 开销占比高、warp 长期停在 Barrier/Wait</td><td>算力和带宽都没打满，时间在「等」而不是「搬」或「算」</td><td>occupancy、wave 对齐、CUDA Graph、减同步、负载均衡</td><td>算法层减流量（工作量本来就太小）</td></tr>
+</table>
+
+<div class="infer">latency bound <b>不在 roofline 图上</b>。roofline 的两条 ceiling 都假设「机器被充分喂满」，它给的是<b>下界</b>而非预测。一个 kernel 落在 roofline 的斜线段上、却只跑到斜线高度的 10%，roofline 本身不会告诉你为什么——那 90% 的缺口来自 occupancy、wave quantization、launch 开销、同步、分歧。本章把这一整类缺口统称 latency bound，并在 §5 给出五级排查。这个三分法是本系列的教学划分，不是厂商术语。</div>
+
+<h3>2.2 排查决策树</h3>
+
+<div class="fig">
+<svg viewBox="0 0 900 580" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="优化排查决策树：先判 bound，再分 memory / compute / latency 三条有序分支">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c24f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">拿到一个慢 kernel：先判 bound，再按序排查</text>
+
+  <rect x="310" y="44" width="280" height="40" rx="8" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+  <text x="450" y="69" font-size="13" fill="#163a86" text-anchor="middle">第 0 步：AI = F/B，与脊点比大小</text>
+
+  <line x1="450" y1="84" x2="450" y2="100" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="155" y1="100" x2="745" y2="100" stroke="#5a6272" stroke-width="1.2"/>
+  <line x1="155" y1="100" x2="155" y2="118" stroke="#5a6272" stroke-width="1.2" marker-end="url(#c24f1a)"/>
+  <line x1="450" y1="100" x2="450" y2="118" stroke="#5a6272" stroke-width="1.2" marker-end="url(#c24f1a)"/>
+  <line x1="745" y1="100" x2="745" y2="118" stroke="#5a6272" stroke-width="1.2" marker-end="url(#c24f1a)"/>
+
+  <rect x="20" y="120" width="270" height="36" rx="7" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3"/>
+  <text x="155" y="143" font-size="13" font-weight="bold" fill="#8a4d10" text-anchor="middle">memory bound：AI &lt; 脊点</text>
+  <rect x="315" y="120" width="270" height="36" rx="7" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.3"/>
+  <text x="450" y="143" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">compute bound：AI ≥ 脊点</text>
+  <rect x="610" y="120" width="270" height="36" rx="7" fill="#dfe6f6" stroke="#163a86" stroke-width="1.3"/>
+  <text x="745" y="143" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">latency bound：喂不饱</text>
+
+  <rect x="20" y="176" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="32" y="201" font-size="12" fill="#2a3040">① 访存总量：tiling / 融合 / 压缩</text>
+  <rect x="20" y="226" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="32" y="251" font-size="12" fill="#2a3040">② 合并度：32 B sector 利用率</text>
+  <rect x="20" y="276" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="32" y="301" font-size="12" fill="#2a3040">③ L2 命中率与跨 CTA 复用</text>
+  <rect x="20" y="326" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="32" y="351" font-size="12" fill="#2a3040">④ smem bank conflict（第 5 章）</text>
+  <rect x="20" y="376" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="32" y="401" font-size="12" fill="#2a3040">⑤ vectorized load：float4</text>
+
+  <rect x="315" y="176" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="327" y="201" font-size="12" fill="#2a3040">① Tensor Core：mma / wgmma</text>
+  <rect x="315" y="226" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="327" y="251" font-size="12" fill="#2a3040">② 精度可降？fp16/bf16/fp8</text>
+  <rect x="315" y="276" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="327" y="301" font-size="12" fill="#2a3040">③ warp 分歧（第 6 章）</text>
+  <rect x="315" y="326" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="327" y="351" font-size="12" fill="#2a3040">④ 指令混合：FMA 比例 / SFU</text>
+  <rect x="315" y="376" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="327" y="401" font-size="12" fill="#2a3040">⑤ ILP 与 thread coarsening</text>
+
+  <rect x="610" y="176" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="622" y="201" font-size="12" fill="#2a3040">① occupancy：四资源取 min</text>
+  <rect x="610" y="226" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="622" y="251" font-size="12" fill="#2a3040">② wave quantization：grid 对齐</text>
+  <rect x="610" y="276" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="622" y="301" font-size="12" fill="#2a3040">③ launch 开销：CUDA Graph</text>
+  <rect x="610" y="326" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="622" y="351" font-size="12" fill="#2a3040">④ 同步：__syncthreads 频率</text>
+  <rect x="610" y="376" width="270" height="40" rx="6" fill="#fff" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="622" y="401" font-size="12" fill="#2a3040">⑤ 尾效应与负载倾斜</text>
+
+  <line x1="155" y1="216" x2="155" y2="224" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="155" y1="266" x2="155" y2="274" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="155" y1="316" x2="155" y2="324" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="155" y1="366" x2="155" y2="374" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="450" y1="216" x2="450" y2="224" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="450" y1="266" x2="450" y2="274" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="450" y1="316" x2="450" y2="324" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="450" y1="366" x2="450" y2="374" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="745" y1="216" x2="745" y2="224" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="745" y1="266" x2="745" y2="274" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="745" y1="316" x2="745" y2="324" stroke="#c9ced8" stroke-width="1.1"/>
+  <line x1="745" y1="366" x2="745" y2="374" stroke="#c9ced8" stroke-width="1.1"/>
+
+  <rect x="20" y="440" width="860" height="86" rx="8" fill="#f7f8fa" stroke="#e3e7ee" stroke-width="1.1"/>
+  <text x="40" y="464" font-size="12" font-weight="bold" fill="#1a1f2e">工具与指标（只列名字，不编测量值）</text>
+  <text x="40" y="486" font-size="12" fill="#2a3040">Nsight Compute：SpeedOfLight / MemoryWorkloadAnalysis / Occupancy / WarpStateStats / SourceCounters</text>
+  <text x="40" y="508" font-size="12" fill="#2a3040">Nsight Systems：时间线找 gap、launch 间隔、H2D/D2H 与 kernel 的重叠</text>
+
+  <text x="450" y="556" font-size="11" fill="#5a6272" text-anchor="middle">顺序不可颠倒：判错 bound，后面每一步都在错误的方向上用力</text>
+</svg>
+</div>
+<p class="cap"><b>图 24-1</b>｜优化排查决策树。根节点只做一件事：算 AI 并与脊点比大小。三条分支各自<b>有序</b>——序号就是排查顺序，不是重要性排名。底部灰框列出每一步该打开的工具与 section 名；本系列不编造任何具体测量值，所有数字要么来自 <a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a> 的规格推算，要么来自你自己的 profile。</p>
+
+<h3>2.3 工具分工：先 Systems，再 Compute</h3>
+
+<table>
+<tr><th>工具</th><th>看什么</th><th>回答哪个问题</th><th>本章用到它的地方</th></tr>
+<tr><td><b>Nsight Systems</b>（<code>nsys</code>）</td><td>整条时间线：CPU 线程、CUDA API 调用、kernel 区间、H2D/D2H 拷贝、stream 之间的重叠、kernel 之间的 gap</td><td>「时间花在<b>哪个 kernel</b> 上？kernel 之间有没有<b>空转</b>？」</td><td>§5 ③ launch 开销；§11 工程侧栏的工作流第一步</td></tr>
+<tr><td><b>Nsight Compute</b>（<code>ncu</code>）</td><td>单个 kernel 的硬件计数器，按 section 组织</td><td>「这个 kernel <b>内部</b>卡在哪一级？」</td><td>§3–§5 每一级都指名 section</td></tr>
+</table>
+
+<p>Nsight Compute 本章会用到的 section 名（均为官方文档中的 section 标识，这里<b>只列名字</b>）：</p>
+
+<table>
+<tr><th>section</th><th>它告诉你什么</th><th>对应排查级</th></tr>
+<tr><td><code>SpeedOfLight</code></td><td>Compute (SM) Throughput 与 Memory Throughput 两个百分比，以及roofline 图</td><td>第 0 步判 bound 的实测交叉验证</td></tr>
+<tr><td><code>MemoryWorkloadAnalysis</code></td><td>各级存储（DRAM / L2 / L1 / smem）的请求数、sector 数、命中率、带宽利用率</td><td>§3 ①②③⑤</td></tr>
+<tr><td><code>Occupancy</code></td><td>理论 occupancy、实际 achieved occupancy、限制项（registers / shared memory / block size / warps）</td><td>§5 ①</td></tr>
+<tr><td><code>WarpStateStats</code></td><td>每条 warp 平均停在各种 stall 原因上的周期数分布</td><td>§5 ④、§4 ③</td></tr>
+<tr><td><code>SourceCounters</code></td><td>按源码行/指令地址归因的 stall 与访存效率，配合 <code>-lineinfo</code> 编译</td><td>定位到具体哪一行代码</td></tr>
+<tr><td><code>LaunchStats</code> / <code>ComputeWorkloadAnalysis</code></td><td>grid/block 尺寸、每 SM 的 wave 数、指令管线利用率（FMA / ALU / SFU / Tensor）</td><td>§5 ②、§4 ①④</td></tr>
+</table>
+
+<div class="trap"><b>occupancy 高 ≠ 快。</b>occupancy 只是「驻留 warp 数 / 上限」，它衡量的是<b>掩盖延迟的能力</b>，不是吞吐。一个 memory bound kernel 在 25% occupancy 下就可能已经把 HBM 带宽打满——此时把 occupancy 拉到 100% 收益为零，反而可能因为每线程寄存器被压缩而触发 spill（§4 陷阱二）。反过来，一个 compute bound 的大 GEMM 常常<b>故意</b>把 occupancy 压到 12.5%–25%，用寄存器换 ILP 与数据复用。判据永远是 <code>SpeedOfLight</code> 的两个吞吐百分比，不是 <code>Occupancy</code> 的那一个数字。</div>
+
+<h2 id="mem">3. 第 1 步：memory bound 的五级排查</h2>
+
+<p>确认 \(\mathrm{AI} &lt; \mathrm{AI}_{\text{ridge}}\) 之后，目标只有一个：<b>把 \(B\) 变小，或者把 \(B\) 里浪费的部分挤掉</b>。五级按「收益量级 ÷ 改动成本」排序。</p>
+
+<table>
+<tr><th>级</th><th>问什么</th><th>看什么指标（section / metric 名）</th><th>手段</th><th>收益量级</th></tr>
+<tr><td><b>①</b></td><td>访存总量是否<b>已最小</b>？有没有中间结果被物化到 HBM？有没有数据被重复读？</td><td><code>MemoryWorkloadAnalysis</code> 的 DRAM 读/写字节总量；与算法理想流量对比</td><td>tiling（<a href="pmpp-c05-memory-locality.html">第 5 章</a>）、算子融合（<a href="pmpp-c18-deep-learning.html">第 18 章</a>）、量化/压缩、不物化中间矩阵</td><td><b>数倍到数十倍</b>。FlashAttention 把 attention 的 AI 从 124 抬到 4096，一次浮点运算都没减（<a href="pmpp-c18-deep-learning.html">第 18 章</a> §4.1 的账）</td></tr>
+<tr><td><b>②</b></td><td>合并度：warp 内 32 个线程的地址是否落在尽量少的 32 B sector 里？</td><td><code>MemoryWorkloadAnalysis</code> 的 sectors/request；L1↔L2 与 L2↔DRAM 的 sector 数</td><td>改索引映射让 <code>threadIdx.x</code> 对应最内层连续维（<a href="pmpp-c06-performance.html">第 6 章</a>）；AoS → SoA；在 smem 里转置而不是在 HBM 里</td><td>stride 1/2/4/8 → 利用率 100%/50%/25%/12.5%，即流量 <b>1×/2×/4×/8×</b></td></tr>
+<tr><td><b>③</b></td><td>L2 命中率与跨 CTA 复用：同一份数据被多少个 CTA 各读一遍？</td><td><code>MemoryWorkloadAnalysis</code> 的 L2 hit rate；DRAM 流量 ÷ L2 流量</td><td>CTA 光栅化顺序（swizzle / raster order）让相邻 CTA 共享 L2 中的 tile；persistent kernel；L2 residency control（Ampere 起）</td><td>取决于复用度。L2 容量见表 0-1：A100 40 MB、H100 50 MB、4090 72 MB</td></tr>
+<tr><td><b>④</b></td><td>smem bank conflict：tile 载入/读取时是否 32 路冲突？</td><td><code>MemoryWorkloadAnalysis</code> 的 shared memory bank conflict 计数；<code>SourceCounters</code> 定位到行</td><td>padding（<code>tile[32][33]</code>）、swizzle 布局（<a href="pmpp-c05-memory-locality.html">第 5 章</a>）</td><td>32-way 冲突把一次 smem 访问变成 32 次串行；消掉后 smem 吞吐 <b>×32</b>（但 smem 不是 HBM，只有当它成为二级瓶颈时才兑现）</td></tr>
+<tr><td><b>⑤</b></td><td>是否用了 vectorized load？每线程一次搬 4 B 还是 16 B？</td><td><code>MemoryWorkloadAnalysis</code> 的每请求字节数；<code>ComputeWorkloadAnalysis</code> 的 LSU 指令占比</td><td><code>float4</code> / <code>ld.global.v4</code>；<code>cp.async</code> 的 16 B 变体（§9.1）</td><td>指令数 ÷4，地址计算寄存器 ÷4，发射槽压力下降。<b>不减少 HBM 流量</b>，减少的是指令与延迟</td></tr>
+</table>
+
+<h3>3.1 为什么 ① 在 ② 前面</h3>
+
+<p>因为 ① 是<b>算法层</b>的改动，它改变的是「需要搬多少」；② 是<b>实现层</b>的改动，它改变的是「搬的时候浪费多少」。两者相乘：</p>
+
+<div class="formula">
+\[ B_{\text{actual}} = \frac{B_{\text{useful}}}{u_{\text{sector}}},\qquad \mathrm{AI}_{\text{actual}} = \mathrm{AI}_{\text{useful}} \times u_{\text{sector}} \]
+</div>
+
+<p>其中 \(u_{\text{sector}}\) 是 sector 利用率。先做 ① 把 \(B_{\text{useful}}\) 砍掉，再做 ② 把 \(u\) 提到 1，两笔收益<b>相乘</b>。反过来先做 ②，你会发现 ① 之后 tile 形状变了、索引映射要重写，② 的工作要返工。</p>
+
+<div class="trap"><b>不要把 sector 利用率当成一个独立的时间惩罚项再乘一遍。</b>如果你输入的 \(B\) 已经是<b>实测 HBM 流量</b>（Nsight 报的就是这个），那么浪费的字节<b>已经计入 \(B\)</b>，\(t_{\min} = B/\beta\) 已经反映了它。此时再乘一个 \(1/u\) 就是双重计数，会把时间高估 \(1/u\) 倍。\(u\) 的正确用法是<b>诊断</b>：它告诉你「\(B\) 里有 \(B(1-u)\) 字节是废物，修好合并度后 \(B\) 能降到 \(Bu\)」。本章 §10 的体检器严格按这个口径实现，§6 案例会演示这个区别。</div>
+
+<h3>3.2 sector 利用率的小整数账</h3>
+
+<p>一条 warp 32 个线程，每线程读一个 FP32（4 B），有用字节 \(32\times4=128\) B。地址为 <code>(t * stride) * 4</code>，sector 编号 = <code>addr / 32</code>：</p>
+
+<table>
+<tr><th>stride（元素）</th><th>字节跨度</th><th>触及 sector 数</th><th>实际搬运</th><th>利用率</th><th>流量放大</th></tr>
+<tr><td>1</td><td>0…124</td><td>4</td><td>128 B</td><td><b>100%</b></td><td>1×</td></tr>
+<tr><td>2</td><td>0…248</td><td>8</td><td>256 B</td><td>50%</td><td>2×</td></tr>
+<tr><td>4</td><td>0…496</td><td>16</td><td>512 B</td><td><b>25%</b></td><td>4×</td></tr>
+<tr><td>8</td><td>0…992</td><td>32</td><td>1024 B</td><td>12.5%</td><td>8×</td></tr>
+</table>
+
+<p class="cap">口径：32 B sector 是 L1↔L2 与 L2↔DRAM 的传输粒度，128 B cache line 由 4 个 sector 组成。上表与 <code>scripts/pmpp_checks.py</code> 的 <code>sectors()</code> 函数逐值一致（该函数已被第 6 章复用）。注意 stride=1 但起始地址偏移 1 个元素时，sector 数变成 5、利用率降到 80%——<b>对齐</b>和<b>连续</b>是两件事。</p>
+
+<h3>3.3 vectorized load 的真实收益边界</h3>
+
+<p><code>float4</code> 把 4 次 4 B 载入合成 1 次 16 B 载入。它<b>不减少 HBM 流量</b>（字节数一样），减少的是：指令条数（÷4）、地址计算占用的整数指令与寄存器（÷4）、LSU 发射槽压力。所以它的收益在两种情况下才显著：</p>
+
+<ul>
+  <li>kernel 已经接近带宽上限，但 <code>WarpStateStats</code> 显示大量 <code>Stall LG Throttle</code> / <code>Stall MIO Throttle</code>——说明请求发得太碎，队列堵了；</li>
+  <li>kernel 是 latency bound，指令发射本身成了瓶颈（§5）。</li>
+</ul>
+
+<div class="infer">如果一个 memory bound kernel 的 DRAM 吞吐已经接近 <code>SpeedOfLight</code> 的 Memory Throughput 上限，那么 <code>float4</code> 的收益通常很小（个位数百分比量级），因为瓶颈在 DRAM 颗粒而不在指令发射。这是经验判断，不是可查的规格常数，具体幅度必须自己 profile。</div>
+
+<h2 id="cmp">4. 第 2 步：compute bound 的五级排查</h2>
+
+<p>确认 \(\mathrm{AI} \ge \mathrm{AI}_{\text{ridge}}\) 之后，目标是<b>把 \(P_{\text{attain}}\) 推向 \(P_{\text{peak}}\)</b>。注意这里的 \(P_{\text{peak}}\) 是<b>你所用精度与指令路径</b>的峰值——选错路径，峰值本身就低一个量级。</p>
+
+<table>
+<tr><th>级</th><th>问什么</th><th>看什么指标</th><th>手段</th><th>收益量级（表 0-1 稠密峰值之比）</th></tr>
+<tr><td><b>①</b></td><td>是否用了 Tensor Core？还是全部走 FP32 CUDA core？</td><td><code>ComputeWorkloadAnalysis</code> 的 Tensor 管线利用率；SASS 里有没有 <code>HMMA</code>/<code>GMMA</code> 指令（<code>cuobjdump -sass</code>）</td><td><code>mma</code> / <code>wgmma</code>（<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>）；cuBLAS / CUTLASS</td><td>A100 BF16÷FP32 = 312/19.5 = <b>16.00×</b>；H100 = 989/67 = <b>14.76×</b>；4090 = 165.2/82.6 = <b>2.00×</b></td></tr>
+<tr><td><b>②</b></td><td>精度是否可降？输入/权重/累加各用什么？</td><td>数值误差预算；amax 分布（FP8 必需）</td><td>FP32 → TF32 → BF16/FP16 → FP8；混合精度（窄输入 + FP32 累加）</td><td>A100 TF32÷FP32 = 156/19.5 = <b>8.00×</b>；H100 TF32÷FP32 = 494/67 = <b>7.37×</b>；H100 FP8÷BF16 = 1979/989 = <b>2.00×</b></td></tr>
+<tr><td><b>③</b></td><td>warp 分歧：同一 warp 内是否走了不同分支？</td><td><code>WarpStateStats</code> 的 <code>Stall Branch Resolving</code>；<code>SourceCounters</code> 的分支分歧计数</td><td>谓词化、查表替代分支、无分歧归约（<a href="pmpp-c10-reduction.html">第 10 章</a>）、把分歧推到 warp 之间而不是 warp 之内</td><td>分歧比例 \(d\) 大致对应 \(1/(1-d)\) 的算力损失（两分支等长时）；\(d=50\%\) → <b>2×</b></td></tr>
+<tr><td><b>④</b></td><td>指令混合：FMA 占比多少？有没有大量 SFU 指令或整数地址计算？</td><td><code>ComputeWorkloadAnalysis</code> 的 FMA / ALU / SFU（XU）/ LSU 管线利用率</td><td>把 <code>sin/cos/exp/rsqrt</code> 换成快速近似或多项式；把地址计算提到循环外；用 <code>__fmaf_rn</code> 保证融合</td><td>SFU 吞吐远低于 FMA 管线，一条 <code>expf</code> 可能抵掉几十条 FMA 的发射槽</td></tr>
+<tr><td><b>⑤</b></td><td>ILP 够不够？每线程是不是只算一个输出、依赖链太长？</td><td><code>WarpStateStats</code> 的 <code>Stall Wait</code> / <code>Stall Not Selected</code>；<code>Occupancy</code> 的 achieved vs theoretical</td><td>thread coarsening（每线程算 4–8 个输出）、展开累加器、双缓冲（§9.1）</td><td>用寄存器换 ILP，<b>与 occupancy 方向相反</b>，需要实测找平衡点</td></tr>
+</table>
+
+<h3>4.1 精度阶梯与脊点阶梯</h3>
+
+<p>降精度同时改变两件事：分子（峰值算力）和分母（字节数）。所以它对 bound 类型的影响要分开看。下表全部取自 <a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a>，脊点 = 峰值 ÷ 带宽：</p>
+
+<table>
+<tr><th>精度路径</th><th>A100 峰值 / 脊点</th><th>H100 峰值 / 脊点</th><th>RTX 4090 峰值 / 脊点</th></tr>
+<tr><td>FP32 CUDA core</td><td>19.5 TFLOPS / <b>9.56</b></td><td>67 TFLOPS / <b>20.00</b></td><td>82.6 TFLOPS / <b>81.94</b></td></tr>
+<tr><td>TF32 Tensor（稠密）</td><td>156 TFLOPS / <b>76.51</b></td><td>494 TFLOPS / <b>147.46</b></td><td>82.6 TFLOPS / <b>81.94</b></td></tr>
+<tr><td>BF16/FP16 Tensor（稠密）</td><td>312 TFLOPS / <b>153.02</b></td><td>989 TFLOPS / <b>295.22</b></td><td>165.2 TFLOPS / <b>163.89</b></td></tr>
+<tr><td>FP8 Tensor（稠密）</td><td>不支持</td><td>1979 TFLOPS / <b>590.75</b></td><td>330.3 TFLOPS / <b>327.68</b></td></tr>
+</table>
+
+<div class="keypoint"><b>降精度会把脊点推高，从而把更多 kernel 推进 memory bound 区。</b>H100 上从 FP32 换到 BF16 Tensor，脊点从 20 跳到 295（14.76 倍）。一个 AI=100 的 kernel 在 FP32 下是 compute bound，换 BF16 后变成 memory bound——此时继续优化算力毫无意义，必须回头做 §3 的减流量。<b>换精度之后必须重判 bound</b>，这是最常被跳过的一步。</div>
+
+<div class="trap"><b>用 fp16 但累加也 fp16 → 精度崩。</b>fp16 的尾数只有 10 bit，最大正规数 65504。一个 \(K=4096\) 的点积，若每项量级为 1，累加和量级为 4096，此时 fp16 的 ulp 已经是 4，后面加进来的 1 会被<b>整个吞掉</b>。正确做法是 <b>窄输入 + FP32 累加</b>：<code>mma</code>/<code>wgmma</code> 的硬件累加器本来就是 FP32（表 0-1 的 BF16 Tensor 峰值指的就是 bf16 输入 / fp32 累加）。BF16 的尾数只有 7 bit，更容易丢精度，但它的指数位与 FP32 相同（8 bit），所以<b>不会溢出</b>——这是训练偏爱 BF16 的原因。FP8 的 E4M3 最大 448、E5M2 最大 57344，必须配 scaling（§7.6）。</div>
+
+<div class="trap"><b>提高 occupancy 可能降低每线程寄存器 → spill。</b>寄存器文件每 SM 固定 65536 个 32-bit（表 0-1）。要让 2048 个线程全部驻留，每线程只能分到 \(65536/2048 = 32\) 个寄存器。一个需要 8 个累加器 + 地址 + 循环变量的 kernel 根本装不下，编译器会把变量 spill 到 local memory——而 local memory <b>物理上在 HBM 里</b>（经 L1/L2 缓存）。于是「提高 occupancy」这个动作直接<b>制造了新的 HBM 流量</b>，把 memory bound 变得更糟。检查方法：<code>nvcc -Xptxas -v</code> 输出里的 <code>spill stores</code> / <code>spill loads</code> 字节数，非零就要警惕。</div>
+
+<h3>4.2 分歧的代价怎么估</h3>
+
+<p>warp 是 SIMT 执行单位：32 个线程共享一个程序计数器（Volta 起每线程有独立 PC 与调用栈，但<b>发射仍是 warp 粒度</b>）。若 warp 内一半线程走 then、一半走 else，硬件会<b>串行</b>执行两条路径，各自屏蔽掉不参与的 lane。两条路径等长时，有效吞吐减半。</p>
+
+<div class="formula">
+\[ \eta_{\text{div}} \approx 1 - d,\qquad d = \text{分歧造成的无效 lane 比例} \]
+</div>
+
+<div class="infer">\(\eta_{\text{div}} = 1-d\) 是一个<b>教学近似</b>，只在「分支两侧工作量相近、且分歧均匀分布」时成立。真实情况更复杂：短分支会被谓词化（predication）而不产生串行；长分支的代价取决于两侧长度之比；分歧还可能破坏访存合并从而连带影响 §3。所以体检器里用它做<b>估算</b>，绝不用它替代 profile。Nsight Compute 的 <code>SourceCounters</code> 会给出按行归因的分歧计数，那才是权威。</div>
+
+<h2 id="lat">5. 第 3 步：latency bound / 喂不饱的五级排查</h2>
+
+<p>这一支最容易被忽略，因为 roofline 图上看不出来。症状是：<code>SpeedOfLight</code> 的 Compute 与 Memory 吞吐<b>两个都低</b>（比如都不到 40%），但 kernel 时间就是不下降。</p>
+
+<table>
+<tr><th>级</th><th>问什么</th><th>看什么指标</th><th>手段</th></tr>
+<tr><td><b>①</b></td><td>occupancy：四资源里哪一个是限制项？</td><td><code>Occupancy</code> section 的 theoretical occupancy 与 limiter；achieved occupancy</td><td>降寄存器（<code>__launch_bounds__</code> / <code>-maxrregcount</code>）、减 smem、调 <code>blockDim</code>（<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>）</td></tr>
+<tr><td><b>②</b></td><td>wave quantization：grid 是不是「每波容量」的整数倍？</td><td><code>LaunchStats</code> 的 grid 尺寸；自己算 \(\lceil \text{grid} / (N_{SM}\cdot B_{sm}^{\text{active}}) \rceil\)</td><td>把 grid 对齐到整数波；或改 persistent kernel + split-K/stream-K（grid = SM 数 × 每 SM 驻留数，任务粒度切细，见 §5.2 陷阱）</td></tr>
+<tr><td><b>③</b></td><td>launch 开销与 kernel 粒度：单次 launch 几 µs，kernel 本身几 µs？</td><td><b>Nsight Systems</b> 时间线上 kernel 之间的 gap；<code>cudaLaunchKernel</code> 的 CPU 侧耗时</td><td>CUDA Graph（<a href="pmpp-c22-cluster.html">第 22 章</a>）、kernel 融合、batch 化、减少 host 同步</td></tr>
+<tr><td><b>④</b></td><td>同步与依赖：<code>__syncthreads()</code> 多不多？有没有 grid sync？依赖链多长？</td><td><code>WarpStateStats</code> 的 <code>Stall Barrier</code> / <code>Stall Membar</code> / <code>Stall Wait</code> / <code>Stall Long Scoreboard</code></td><td>减同步点、用 warp 级原语（<code>__shfl_sync</code>）替代 block 级归约、异步拷贝 + 双缓冲（§9.1）、cooperative groups 分区</td></tr>
+<tr><td><b>⑤</b></td><td>尾效应与负载倾斜：是不是少数 CTA 干了大部分活？</td><td><code>LaunchStats</code> + 按 CTA 的执行时间分布；<code>Stall Drain</code>（等 store 排空）</td><td>动态任务队列（atomic 取号）、work stealing、按非零元数而非行数划分（<a href="pmpp-c15-sparse.html">第 15 章</a>、<a href="pmpp-c17-graph-traversal.html">第 17 章</a>）</td></tr>
+</table>
+
+<h3>5.1 occupancy 的四资源 min 模型（手算）</h3>
+
+<p>第 4 章给出的模型，这里复述并手算一遍。设每线程寄存器 \(R_t\)、每 CTA 线程数 \(T_b\)、每 CTA 共享内存 \(S_b\)（KB），硬件上限取自表 0-1：</p>
+
+<div class="formula">
+\[ B_{\text{active}} = \min\!\left(\left\lfloor \frac{R_{sm}}{R_t \cdot T_b} \right\rfloor,\ \left\lfloor \frac{S_{sm}}{S_b} \right\rfloor,\ \left\lfloor \frac{T_{sm}}{T_b} \right\rfloor,\ B_{sm}\right),\qquad \text{occupancy} = \frac{B_{\text{active}} \cdot T_b / 32}{W_{sm}} \]
+</div>
+
+<p><b>手算例 1（A100，\(T_b=256\)，\(R_t=64\)，\(S_b=32\) KB）：</b></p>
+<ul>
+  <li>寄存器：\(65536 / (64 \times 256) = 65536/16384 = \mathbf{4}\)</li>
+  <li>共享内存：\(164 / 32 = 5.125 \to \mathbf{5}\)</li>
+  <li>线程：\(2048/256 = \mathbf{8}\)</li>
+  <li>block 上限：\(\mathbf{32}\)</li>
+  <li>取 min = <b>4</b> 个 CTA/SM → \(4\times256/32 = 32\) warp → \(32/64 = \mathbf{50\%}\)</li>
+</ul>
+
+<p><b>手算例 2（A100，\(T_b=256\)，\(R_t=255\)，\(S_b=0\)）：</b>寄存器 \(65536/(255\times256) = 65536/65280 = 1.0039 \to \mathbf{1}\)；其余上限 32 / 8 / 32。min = 1 → 8 warp → <b>12.5%</b>。寄存器从 64 涨到 255（4 倍），occupancy 从 50% 掉到 12.5%（4 倍）——这就是「占用率悬崖」，台阶来自 block 粒度取整。</p>
+
+<div class="infer">四资源 min 模型是<b>近似</b>。真实寄存器分配有 per-warp 粒度（A100/H100 上每 warp 按 8 个寄存器的倍数分配，且每线程上限 255），smem 分配也有粒度与保留开销，驱动还会为每个 CTA 预留少量 smem。权威值请用 <code>cudaOccupancyMaxActiveBlocksPerMultiprocessor</code> 或 Nsight Compute 的 <code>Occupancy</code> section。本系列所有 occupancy 数字都用这个简化模型，并与 <code>scripts/pmpp_checks.py</code> 的 <code>occupancy()</code> 逐值一致。</div>
+
+<h3>5.2 wave quantization：220 与 216 的差别</h3>
+
+<p>设每 SM 驻留 \(B_{\text{active}}\) 个 CTA，则一「波」的容量是 \(N_{SM} \times B_{\text{active}}\)。grid 不是它的整数倍时，最后一波只有零星几个 CTA，其余 SM 空转。</p>
+
+<p><b>手算（A100，108 SM，\(B_{\text{active}}=2\)）：</b>一波容量 \(= 108\times2 = \mathbf{216}\)。</p>
+
+<table>
+<tr><th>grid blocks</th><th>波数 \(\lceil g/216 \rceil\)</th><th>总槽位</th><th>利用率 \(g/(\text{波数}\times216)\)</th><th>相对时间惩罚</th></tr>
+<tr><td>216</td><td>1</td><td>216</td><td><b>100%</b></td><td>1.000×</td></tr>
+<tr><td><b>220</b></td><td>2</td><td>432</td><td><b>50.93%</b></td><td><b>1.964×</b></td></tr>
+<tr><td>432</td><td>2</td><td>432</td><td>100%</td><td>1.000×</td></tr>
+</table>
+
+<p>多出来 <b>4 个 block</b>（220 − 216），让时间几乎<b>翻倍</b>。第二波里 216 个槽位只有 4 个在干活。修法有三种：① 把 grid 改成 216（每 CTA 多干一点活，即 thread/block coarsening）；② 改成 432（每 CTA 少干一点）；③ persistent kernel <b>配合更细的任务粒度</b>（split-K / stream-K）：grid 固定 216，把任务切得比「一个 CTA tile」更细，让余量摊到所有 CTA 上。</p>
+
+<div class="trap"><b>只把 grid 固定成 216 并不能消除尾波。</b>220 个 tile 分给 216 个 CTA，仍有 4 个 CTA 要干 2 份、212 个干 1 份，makespan 还是「2 份」的时间，相对理想 \(220/216 = 1.0185\) 份仍差 1.964×——和原来一模一样。persistent 省掉的是第二波的<b>重新调度与重新载入</b>，不是工作量化的本身。要真正抹平，必须让<b>任务粒度细到余量可以忽略</b>（沿 K 维切开）。§13 习题 3 给了一个 1024 tile / 216 CTA 的完整反例算账。</div>
+
+<div class="keypoint"><b>wave quantization 是「差一点」比「差很多」更糟的典型。</b>grid = 217 和 grid = 432 的时间几乎一样，但 grid = 216 只要一半。所以调 tile 尺寸时，不要只看「tile 越大复用越好」，还要看它产生的 grid 落在波的哪个位置。第 23 章的 CTA tile 选择必须把这一条纳入约束。</div>
+
+<h3>5.3 launch 开销：什么时候它才是主角</h3>
+
+<p>一次 kernel launch 的 CPU 侧 + GPU 侧开销是<b>微秒量级</b>（具体值依驱动、CPU、是否用 Graph 而变，本系列不给定值）。判据是<b>占比</b>：</p>
+
+<div class="formula">
+\[ \text{launch 占比} = \frac{N_{\text{kernel}} \cdot t_{\text{launch}}}{N_{\text{kernel}} \cdot (t_{\text{kernel}} + t_{\text{launch}})} \]
+</div>
+
+<p>若单个 kernel 只跑 0.17 µs 而 launch 要 8 µs，那么 200 次 launch 里 \(8/(0.17+8) = \mathbf{97.9\%}\) 的时间在启动而不是计算（§10 体检器的「latency bound 低 occupancy」预置就是这个场景）。此时唯一有效的方向是<b>减少 launch 次数</b>：CUDA Graph 把一整张 DAG 的启动开销摊成一次、算子融合把多个小 kernel 合成一个、batch 化把 200 个小问题合成一个大问题。</p>
+
+<h3>5.4 stall 原因对照表</h3>
+
+<p><code>WarpStateStats</code> 把每条 warp 的「非发射周期」按原因分类。下表列出本章会引用的原因名与它们的排查指向（<b>只列名字与含义，不给任何测量值</b>）：</p>
+
+<table>
+<tr><th>stall 原因名</th><th>含义</th><th>指向哪一级</th></tr>
+<tr><td><code>Stall Long Scoreboard</code></td><td>等 L1TEX（global/local/surface）返回数据</td><td>§3 ①②③：HBM 延迟没被掩盖，或流量太大</td></tr>
+<tr><td><code>Stall Short Scoreboard</code></td><td>等 MIO（smem / SFU / 常量缓存）返回</td><td>§3 ④ bank conflict；§4 ④ SFU 瓶颈</td></tr>
+<tr><td><code>Stall Barrier</code></td><td>等 <code>__syncthreads()</code> / <code>bar.sync</code></td><td>§5 ④ 同步过多或 CTA 内负载不均</td></tr>
+<tr><td><code>Stall Membar</code></td><td>等内存屏障（<code>__threadfence</code> 等）</td><td>§5 ④ 依赖链 / 原子操作序</td></tr>
+<tr><td><code>Stall Wait</code></td><td>等固定延迟依赖（上一条指令的结果还没就绪）</td><td>§4 ⑤ ILP 不足</td></tr>
+<tr><td><code>Stall Not Selected</code></td><td>warp 就绪但调度器选了别的 warp</td><td>健康的标志：说明有充足并行度可挑</td></tr>
+<tr><td><code>Stall Math Pipe Throttle</code></td><td>数学管线（FMA/ALU）饱和</td><td>§4：真的 compute bound 了</td></tr>
+<tr><td><code>Stall MIO Throttle</code> / <code>Stall LG Throttle</code></td><td>MIO 指令队列 / local-global 指令队列满</td><td>§3 ⑤ 请求太碎，需要 vectorize</td></tr>
+<tr><td><code>Stall Drain</code></td><td>kernel 结尾等 store 排空</td><td>§5 ⑤ 尾效应</td></tr>
+<tr><td><code>Stall No Instruction</code></td><td>指令缓存 miss / 取指跟不上</td><td>循环体过大、过度展开</td></tr>
+</table>
+
+<h2 id="case">6. 完整案例：一个假想 kernel 的四步演进</h2>
+
+<p>下面这个 kernel 是<b>教学构造</b>的，所有指标都是给定的假设值，不是任何真实测量。目的是把 §2–§5 的流程走一遍，每一步的算术都能纸上完成，并由 python3 复核。</p>
+
+<h3>6.1 设定</h3>
+
+<table>
+<tr><th>项</th><th>值</th><th>来源</th></tr>
+<tr><td>GPU</td><td>A100 SXM4 80GB</td><td>表 0-1 / 0-2：108 SM、19.5 TFLOPS FP32、2039 GB/s、\(R_{sm}=65536\)、\(S_{sm}=164\) KB、\(T_{sm}=2048\)、\(W_{sm}=64\)、\(B_{sm}=32\)</td></tr>
+<tr><td>问题规模</td><td>\(N = 2^{24} = 16777216\) 个输出元素</td><td>教学构造</td></tr>
+<tr><td>每元素 FLOPs</td><td>32（16 次 FMA）</td><td>教学构造 → \(F = 32N = 536870912 = 0.536870912\) GFLOP</td></tr>
+<tr><td>每元素<b>有用</b>字节</td><td>4 B</td><td>教学构造 → \(B_{\text{useful}} = 4N = 67108864\) B \(= 67.108864\) MB</td></tr>
+<tr><td>访存模式</td><td><code>idx = threadIdx.x * 4</code>（stride 4，FP32）</td><td>→ sector 利用率 <b>25%</b>（§3.2 表）</td></tr>
+<tr><td>实测 HBM 流量</td><td>\(B = B_{\text{useful}}/0.25 = 16N = 268435456\) B \(= 268.435456\) MB</td><td>由利用率反推</td></tr>
+<tr><td>启动配置</td><td><code>blockDim</code> = 512，每线程 64 寄存器，smem = 0，<b>grid = 220</b></td><td>教学构造。线程总数 \(220\times512 = 112640 \ll N\)，每个线程用 <b>grid-stride 循环</b>处理多个元素；「stride 4」指的是<b>同一 warp 内相邻 lane 的地址间隔</b>，不是循环步长</td></tr>
+<tr><td>launch</td><td>5 µs / 次，1 次</td><td>教学构造</td></tr>
+</table>
+
+<h3>6.2 第 0 步：判 bound</h3>
+
+<p>\(\mathrm{AI} = F/B = 536870912 / 268435456 = \mathbf{2.0}\) FLOP/B。A100 FP32 脊点 \(= 19.5\times10^{12}/(2039\times10^{9}) = \mathbf{9.5635}\)。<b>2.0 ≪ 9.56 → memory bound</b>。可达算力 \(= 2.0\times2039/1000 = 4.078\) TFLOPS，只有峰值的 20.9%。理论最短时间 \(t_{\min} = B/\beta = 268.435456\times10^{6}/(2039\times10^{9}) = \mathbf{131.65}\ \mu s\)。</p>
+
+<p><b>结论：不要去碰 Tensor Core，不要去调 occupancy。先减流量。</b></p>
+
+<h3>6.3 第 1 步 ①：访存总量是否已最小</h3>
+
+<p>有用流量是每元素 4 B，对这个算子已是下界（教学构造：每元素净读 + 净写合计 4 B）。但<b>实测</b>流量是 16 B/元素——多出来的 12 B 全是 sector 浪费。所以 ① 的答案是「有用流量已最小，但浪费巨大」，直接进 ②。</p>
+
+<h3>6.4 第 1 步 ②：修合并度（stride 4 → stride 1）</h3>
+
+<p>把索引从 <code>threadIdx.x * 4</code> 改成 <code>threadIdx.x</code>（并相应调整 grid 覆盖），sector 利用率 25% → 100%，实测流量 \(268.435456 \to 67.108864\) MB，<b>降 4 倍</b>。</p>
+
+<p>重判 bound：\(\mathrm{AI} = 536870912/67108864 = \mathbf{8.0}\)，仍 &lt; 9.5635 → <b>还是 memory bound</b>，但已经很接近脊点（8.0/9.5635 = 83.65%）。\(t_{\min} = 67.108864\times10^{6}/(2039\times10^{9}) = \mathbf{32.91}\ \mu s\)。</p>
+
+<h3>6.5 第 3 步 ①②：occupancy 与 wave quantization</h3>
+
+<p>虽然 memory bound 时 occupancy 不是主角，但 <b>wave quantization 是</b>——它直接乘在时间上。手算 occupancy（§5.1 公式）：</p>
+
+<ul>
+  <li>寄存器：\(65536/(64\times512) = 65536/32768 = \mathbf{2}\)</li>
+  <li>smem：0 → 取 \(B_{sm} = \mathbf{32}\)</li>
+  <li>线程：\(2048/512 = \mathbf{4}\)</li>
+  <li>block 上限：\(\mathbf{32}\)</li>
+  <li>min = <b>2</b> CTA/SM → \(2\times512/32 = 32\) warp → \(32/64 = \mathbf{50\%}\)</li>
+</ul>
+
+<p>一波容量 \(= 108\times2 = 216\)。grid = 220 → \(\lceil 220/216 \rceil = 2\) 波 → 利用率 \(220/432 = \mathbf{50.93\%}\) → 时间惩罚 \(432/220 = \mathbf{1.964\times}\)。</p>
+
+<p>把 grid 改成 <b>216</b>，利用率回到 100%，惩罚消失。这里元素级 grid-stride 循环让 216 个 CTA 可以<b>均分</b> \(N\)，所以「每 CTA 多覆盖一点」是可行的；对比 §5.2 陷阱——若任务是「一个 CTA tile」这种粗粒度单位，只改 grid 并不消除量化。</p>
+
+<h3>6.6 第 1 步 ①（回头）：tiling / 融合把有用流量再砍一半</h3>
+
+<p>假设这个算子能与上下游融合，使每元素的净 HBM 流量从 4 B 降到 2 B。则 \(B = 2N = 33554432\) B \(= 33.554432\) MB，\(\mathrm{AI} = 536870912/33554432 = \mathbf{16.0} &gt; 9.5635\) → <b>翻转成 compute bound</b>。此时 \(t_{\min} = F/P_{\text{peak}} = 0.536870912\times10^{9}/(19.5\times10^{12}) = \mathbf{27.53}\ \mu s\)，收益只剩 1.195×——因为带宽已经不再是瓶颈了。</p>
+
+<div class="keypoint"><b>这就是「边际收益递减」的定量版本：</b>第一次减流量赚 4×，第二次只赚 1.195×，因为第二次把 kernel 推过了脊点。过了脊点之后，§3 的手段全部失效，必须切换到 §4。</div>
+
+<h3>6.7 四步汇总表</h3>
+
+<table>
+<tr><th>步</th><th>改动</th><th>实测 B（MB）</th><th>sector 利用率</th><th>grid</th><th>AI</th><th>bound</th><th>尾波利用率</th><th>\(t_{\min}\)（µs）</th><th>估算实际（µs）</th><th>本步收益</th></tr>
+<tr><td>S0</td><td>原始</td><td>268.4355</td><td>25%</td><td>220</td><td>2.0</td><td>memory</td><td>50.93%</td><td>131.65</td><td><b>258.51</b></td><td>—</td></tr>
+<tr><td>S1</td><td>stride 4 → 1</td><td>67.1089</td><td>100%</td><td>220</td><td>8.0</td><td>memory</td><td>50.93%</td><td>32.91</td><td>64.63</td><td><b>4.000×</b></td></tr>
+<tr><td>S2</td><td>grid 220 → 216</td><td>67.1089</td><td>100%</td><td>216</td><td>8.0</td><td>memory</td><td>100%</td><td>32.91</td><td>32.91</td><td><b>1.964×</b></td></tr>
+<tr><td>S3</td><td>融合，4 B → 2 B/元素</td><td>33.5544</td><td>100%</td><td>216</td><td>16.0</td><td><b>compute</b></td><td>100%</td><td>27.53</td><td>27.53</td><td>1.195×</td></tr>
+</table>
+
+<p>「估算实际」用的模型是 \(t_{\text{est}} = t_{\min}/\eta + N_{\text{kernel}}\cdot t_{\text{launch}}\)，其中 \(\eta = \eta_{\text{bound}} \times \eta_{\text{wave}}\)，memory bound 时 \(\eta_{\text{bound}}=1\)（浪费已计入 \(B\)，见 §3.1 陷阱），compute bound 时 \(\eta_{\text{bound}} = 1-d\)。全程累计 \(258.51/27.53 = \mathbf{9.39\times}\)。</p>
+
+<div class="infer">上表的「估算实际」是<b>教学模型的输出，不是实测</b>。模型只计入了 sector 浪费（通过 \(B\)）与尾波利用率两项，忽略了 L2 命中、bank conflict、分歧、指令混合、DRAM 效率折扣等所有其他因素。真实 kernel 的 \(t_{\text{est}}\) 与实测可以差很多。它的用途是<b>排序</b>——告诉你哪一步的预期收益最大——而不是预测绝对时间。本机无 NVIDIA GPU、无 nvcc，本章所有 CUDA 代码未编译未运行。</div>
+
+<h3>6.8 python3 镜像与实跑输出</h3>
+
+<pre><code class="language-python">import numpy as np, math
+SM, R_SM, S_SM, T_SM, W_SM, B_SM = 108, 65536, 164, 2048, 64, 32   # A100, 表 0-1
+BW, PEAK = 2039.0, 19.5                                            # 表 0-2 / 0-1
+
+def occupancy(threads, regs, smem_kb):
+    by_reg  = R_SM // (regs * threads) if regs else B_SM
+    by_smem = S_SM // smem_kb if smem_kb else B_SM
+    by_thr  = T_SM // threads
+    blocks  = min(by_reg, by_smem, by_thr, B_SM)
+    warps   = blocks * threads // 32
+    return (by_reg, by_smem, by_thr, B_SM), blocks, warps, warps / W_SM
+
+def sectors(stride, width=4, lanes=32):
+    return len({(t * stride * width) // 32 for t in range(lanes)})
+
+print("occupancy(512, 64, 0) =", occupancy(512, 64, 0))
+print("occupancy(256, 64, 32) =", occupancy(256, 64, 32))
+print("occupancy(256, 255, 0) =", occupancy(256, 255, 0))
+for st in (1, 4):
+    s = sectors(st)
+    print(f"stride={st}: sectors={s:2d} moved={s*32:4d}B useful=128B util={128/(s*32)*100:6.2f}%")
+cap = SM * occupancy(512, 64, 0)[1]
+for grid in (220, 216, 432):
+    w = math.ceil(grid / cap)
+    print(f"grid={grid:3d} cap={cap} waves={w} util={grid/(w*cap)*100:6.2f}%")
+N = 2**24; F = 32 * N
+for tag, B in (("S0 stride4", 16 * N), ("S1 stride1", 4 * N), ("S3 tiling", 2 * N)):
+    ai = F / B; ridge = PEAK * 1e12 / (BW * 1e9)
+    attain = min(PEAK, ai * BW / 1000); t = F / (attain * 1e12) * 1e6
+    print(f"{tag}: B={B/1e6:9.4f}MB AI={ai:6.3f} ridge={ridge:.4f} attain={attain:7.4f}TFLOPS t_roof={t:8.4f}us")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，逐字粘贴）：</p>
+<pre><code class="language-plaintext">occupancy(512, 64, 0) = ((2, 32, 4, 32), 2, 32, 0.5)
+occupancy(256, 64, 32) = ((4, 5, 8, 32), 4, 32, 0.5)
+occupancy(256, 255, 0) = ((1, 32, 8, 32), 1, 8, 0.125)
+stride=1: sectors= 4 moved= 128B useful=128B util=100.00%
+stride=4: sectors=16 moved= 512B useful=128B util= 25.00%
+grid=220 cap=216 waves=2 util= 50.93%
+grid=216 cap=216 waves=1 util=100.00%
+grid=432 cap=216 waves=2 util=100.00%
+S0 stride4: B= 268.4355MB AI= 2.000 ridge=9.5635 attain= 4.0780TFLOPS t_roof=131.6505us
+S1 stride1: B=  67.1089MB AI= 8.000 ridge=9.5635 attain=16.3120TFLOPS t_roof= 32.9126us
+S3 tiling: B=  33.5544MB AI=16.000 ridge=9.5635 attain=19.5000TFLOPS t_roof= 27.5318us
+</code></pre>
+<p class="cap">occupancy 与 sector 两项直接复用 <code>scripts/pmpp_checks.py</code> 中已验证的 <code>occupancy()</code> 与 <code>sectors()</code> 的口径与断言值（<code>occupancy("a100",256,96,0)[:3] == (2,16,0.25)</code>、<code>sectors(4,4) == 16</code>、<code>round(220/(2*216)*100,1) == 50.9</code>）。</p>
+
+<h2 id="hopper">7. Hopper 六件套：每件新硬件消掉哪笔旧账</h2>
+
+<p>Hopper（sm_90，H100）引入了一组互相配套的特性。它们不是六个独立的改进，而是<b>一条流水线</b>：TMA 负责搬、cluster + DSMEM 负责跨 CTA 共享、mbarrier 负责同步、warp specialization 负责分工、FP8 负责把算力天花板再抬一倍。理解它们的关键是问：<b>在 Ampere 上，这件事原来要花什么代价？</b></p>
+
+<table>
+<tr><th>特性</th><th>Ampere 上的旧代价</th><th>Hopper 怎么消掉</th><th>新代价</th></tr>
+<tr><td><b>TMA</b></td><td>每线程自己算多维地址：整数乘法/加法占发射槽，地址与描述符占寄存器，边界还要谓词</td><td>host 侧建 tensor map descriptor，device 侧<b>单线程</b>发一条 <code>cp.async.bulk.tensor</code>，硬件 DMA 搬整个多维 box，越界自动填零</td><td>host 要建 descriptor；smem 地址 128 B 对齐；布局受 swizzle 约束；仅 sm_90+</td></tr>
+<tr><td><b>Thread Block Cluster</b></td><td>CTA 之间只能通过 global memory 交换数据（两次 HBM 往返）</td><td>把若干 CTA 组成 cluster，<b>保证共调度到相邻 SM</b>，可以互相访问 smem</td><td>共调度约束降低调度灵活性；grid 必须是 cluster 尺寸的整数倍；portable 上限 8 CTA</td></tr>
+<tr><td><b>DSMEM</b></td><td>跨 CTA 共享 tile 要走 HBM，带宽 2039/3350 GB/s 量级</td><td>cluster 内 CTA 直接读写对方 smem，走 <b>SM-to-SM 网络</b></td><td>只在 cluster 内有效；延迟高于本地 smem；地址要经 <code>mapa</code> 转换</td></tr>
+<tr><td><b>mbarrier（事务屏障）</b></td><td><code>cp.async</code> 的完成用 <code>wait_group</code> 计数，与线程到达同步是两套机制</td><td><code>mbarrier.arrive.expect_tx</code> 把「<b>数据到达</b>」与「<b>线程到达</b>」统一成一个屏障对象</td><td>要管理 phase bit；smem 里额外占 8 B/屏障；语义比 <code>__syncthreads</code> 复杂得多</td></tr>
+<tr><td><b>Warp Specialization</b></td><td>同一批 warp 既发载入又做计算，寄存器预算与发射槽互相争抢</td><td>CTA 内分成 producer warp（专发 TMA）与 consumer warpgroup（专做 <code>wgmma</code>），用 mbarrier 交接</td><td>warp 数增加（如 288 线程 = 9 warp）；两类 warp 寄存器需求不同，需 <code>setmaxnreg</code> 重分配</td></tr>
+<tr><td><b>FP8 + Transformer Engine</b></td><td>BF16 Tensor 峰值 989 TFLOPS（H100）已是上限</td><td>FP8 稠密 <b>1979 TFLOPS</b>（表 0-1），翻倍；配 per-tensor scaling</td><td>动态范围极窄，必须 amax 统计 + scaling；数值风险高；A100 不支持</td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ampere 的 CTA 间数据交换走 HBM 中转，Hopper 的 cluster 内走 DSMEM 直连，载入由 TMA 完成">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c24f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+    <marker id="c24f2b" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M9,0 L0,4.5 L9,9 L7,4.5 z" fill="#2f9e63"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">CTA 之间怎么交换数据：Ampere 走 HBM，Hopper 走 DSMEM</text>
+
+  <text x="225" y="60" font-size="13" font-weight="bold" fill="#8a4d10" text-anchor="middle">Ampere（sm_80）：只有 global 一条路</text>
+  <text x="670" y="60" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">Hopper（sm_90）：cluster 内直连</text>
+
+  <rect x="40" y="90" width="170" height="140" rx="8" fill="#fff" stroke="#e8862a" stroke-width="1.3"/>
+  <text x="125" y="112" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 0 · CTA 0</text>
+  <rect x="55" y="130" width="140" height="48" rx="5" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1"/>
+  <text x="125" y="159" font-size="12" fill="#1f7a49" text-anchor="middle">smem 164 KB</text>
+  <text x="125" y="205" font-size="11" fill="#5a6272" text-anchor="middle">每线程算地址 + ld/st</text>
+
+  <rect x="240" y="90" width="170" height="140" rx="8" fill="#fff" stroke="#e8862a" stroke-width="1.3"/>
+  <text x="325" y="112" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 1 · CTA 1</text>
+  <rect x="255" y="130" width="140" height="48" rx="5" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1"/>
+  <text x="325" y="159" font-size="12" fill="#1f7a49" text-anchor="middle">smem 164 KB</text>
+  <text x="325" y="205" font-size="11" fill="#5a6272" text-anchor="middle">每线程算地址 + ld/st</text>
+
+  <line x1="125" y1="230" x2="125" y2="328" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c24f2a)"/>
+  <line x1="325" y1="330" x2="325" y2="232" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c24f2a)"/>
+  <text x="135" y="285" font-size="11" fill="#b3261e">① 写回</text>
+  <text x="335" y="285" font-size="11" fill="#b3261e">② 读回</text>
+  <text x="225" y="310" font-size="11" fill="#5a6272" text-anchor="middle">往返 2 次 HBM 流量</text>
+  <rect x="40" y="330" width="370" height="46" rx="7" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3"/>
+  <text x="225" y="358" font-size="12" font-weight="bold" fill="#8a4d10" text-anchor="middle">HBM · 2039 GB/s（表 0-2）</text>
+
+  <rect x="470" y="85" width="400" height="195" rx="10" fill="none" stroke="#2456c4" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="670" y="105" font-size="11" fill="#2456c4" text-anchor="middle">thread block cluster（2 CTA，共调度）</text>
+
+  <rect x="485" y="120" width="175" height="130" rx="8" fill="#fff" stroke="#163a86" stroke-width="1.3"/>
+  <text x="572" y="142" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 0 · CTA 0</text>
+  <rect x="500" y="155" width="145" height="44" rx="5" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1"/>
+  <text x="572" y="182" font-size="12" fill="#1f7a49" text-anchor="middle">smem 96 KB</text>
+  <text x="572" y="225" font-size="11" fill="#5a6272" text-anchor="middle">TMA 搬入，不占地址寄存器</text>
+
+  <rect x="680" y="120" width="175" height="130" rx="8" fill="#fff" stroke="#163a86" stroke-width="1.3"/>
+  <text x="767" y="142" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 1 · CTA 1</text>
+  <rect x="695" y="155" width="145" height="44" rx="5" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1"/>
+  <text x="767" y="182" font-size="12" fill="#1f7a49" text-anchor="middle">smem 96 KB</text>
+  <text x="767" y="225" font-size="11" fill="#5a6272" text-anchor="middle">TMA 搬入，不占地址寄存器</text>
+
+  <line x1="647" y1="177" x2="693" y2="177" stroke="#2f9e63" stroke-width="2" marker-end="url(#c24f2a)" marker-start="url(#c24f2b)"/>
+  <line x1="670" y1="182" x2="670" y2="262" stroke="#2f9e63" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="670" y="274" font-size="11" font-weight="bold" fill="#1f7a49" text-anchor="middle">DSMEM：SM-to-SM 直连</text>
+
+  <line x1="572" y1="330" x2="572" y2="252" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c24f2a)"/>
+  <line x1="767" y1="330" x2="767" y2="252" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c24f2a)"/>
+  <text x="582" y="300" font-size="11" fill="#2456c4">cp.async.bulk.tensor</text>
+  <text x="777" y="300" font-size="11" fill="#2456c4">单线程发起</text>
+  <rect x="480" y="330" width="380" height="46" rx="7" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.3"/>
+  <text x="670" y="358" font-size="12" font-weight="bold" fill="#8a4d10" text-anchor="middle">HBM · 3350 GB/s（表 0-2）</text>
+
+  <text x="450" y="412" font-size="11" fill="#5a6272" text-anchor="middle">左图 CTA 间交换要两次 HBM 往返；右图 TMA 一次搬入，cluster 内直接互读</text>
+  <text x="450" y="438" font-size="11" fill="#5a6272" text-anchor="middle">DSMEM 带宽远高于 HBM、低于本地 smem（定性，见下方推断框）</text>
+</svg>
+</div>
+<p class="cap"><b>图 24-2</b>｜两条数据通路的对照。左：Ampere 上 CTA 0 要把 tile 交给 CTA 1，只能写回 HBM 再让对方读回来，两次穿过 2039 GB/s 的显存接口，还要各自花线程算地址。右：Hopper 上 TMA 用一条指令把多维 box 直接搬进 smem（地址计算交给硬件），两个 CTA 因为属于同一个 cluster 而被保证共调度到相邻 SM，之后通过 DSMEM 直接互读对方的 smem。图中 smem 容量 96 KB 来自 §9.3 的手算账，不是任意填的。</p>
+
+<h3>7.1 TMA：把地址计算从线程里搬进硬件</h3>
+
+<h4>解决什么问题</h4>
+
+<p>在 Ampere 上搬一个 2D tile，每个线程要做的事是：算出行列 → 算出全局线性地址（至少一次 64-bit 乘法）→ 判断是否越界 → 发 <code>cp.async</code> → 提交/等待。一个 128×64 的 tile 有 8192 个元素，若每线程搬 4 个，需要 2048 个线程各算一遍地址。这些<b>整数指令与地址寄存器</b>挤占了本该留给累加器的资源，也挤占了发射槽。第 23 章讲的三级 tile 之所以难写，很大一部分难度就在地址管理。</p>
+
+<p>TMA（Tensor Memory Accelerator）是一个<b>硬件多维 DMA 引擎</b>。你在 host 侧把「张量长什么样、要搬哪个 box」编码成一个不透明的 descriptor（<code>CUtensorMap</code>，128 B），device 侧<b>一个线程</b>发一条指令，硬件自己遍历多维坐标、自己处理越界、自己把数据摆进 smem 并做 swizzle。</p>
+
+<h4>怎么用</h4>
+
+<p>host 侧用 driver API <code>cuTensorMapEncodeTiled</code> 建 descriptor（签名依 CUDA Driver API 文档）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：host 侧为一个 row-major 的 BF16 矩阵建 TMA descriptor
+// 本机无 CUDA 工具链，未编译未运行。参数含义以 CUDA Driver API 文档为准。
+#include &lt;cuda.h&gt;
+#include &lt;cudaTypedefs.h&gt;
+
+CUtensorMap make_tma_desc(void* gmem, uint64_t rows, uint64_t cols,
+                          uint32_t boxRows, uint32_t boxCols) {
+  CUtensorMap desc{};
+  uint64_t globalDim[2]     = {cols, rows};        // 最内维在前
+  uint64_t globalStrides[1] = {cols * 2};          // 字节步长，行与行之间
+  uint32_t boxDim[2]        = {boxCols, boxRows};  // 每次搬的 box
+  uint32_t elemStride[2]    = {1, 1};
+  cuTensorMapEncodeTiled(
+      &amp;desc, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, /*tensorRank=*/2,
+      gmem, globalDim, globalStrides, boxDim, elemStride,
+      CU_TENSOR_MAP_INTERLEAVE_NONE,
+      CU_TENSOR_MAP_SWIZZLE_128B,                  // 与 smem 布局约定绑定
+      CU_TENSOR_MAP_L2_PROMOTION_L2_128B,
+      CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);          // 越界填零（整型 box 语义）
+  return desc;
+}
+</code></pre>
+
+<p>device 侧的 PTX 概念片段（<b>教学简化示意</b>，操作数顺序与修饰符以 NVIDIA PTX ISA 文档为准）：</p>
+
+<pre><code class="language-plaintext">// 单线程发起：把 tensorMap 描述的一个 2D box 从 global 搬进 cluster 内 smem
+// 完成时由硬件向 mbarrier 记入 txCount 字节（事务计数）
+cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes
+    [dstSmem], [tensorMap, {crdX, crdY}], [mbar];
+
+// 反方向：smem -> global（写回结果）
+cp.async.bulk.tensor.2d.global.shared::cta.bulk_group
+    [tensorMap, {crdX, crdY}], [srcSmem];
+cp.async.bulk.commit_group;
+cp.async.bulk.wait_group.read 0;
+</code></pre>
+
+<h4>代价</h4>
+
+<table>
+<tr><th>代价</th><th>具体约束</th><th>踩坑表现</th></tr>
+<tr><td>host 侧建 descriptor</td><td>每个张量形状/box 组合都要建一次；descriptor 要传到 device（<code>__grid_constant__</code> 参数或常量内存）</td><td>形状动态变化时 descriptor 重建成为 host 开销；第 22 章的 CUDA Graph 要注意 descriptor 的生命周期</td></tr>
+<tr><td>smem 地址对齐</td><td>目标 smem 地址必须 <b>128 B 对齐</b></td><td>未对齐时行为未定义/报错。16 KB 的 tile = 16384 B = 128 个 128 B 块，天然对齐；但多个 buffer 拼接时要手动 pad</td></tr>
+<tr><td>swizzle 布局约束</td><td>descriptor 里的 swizzle 模式（32B/64B/128B）必须与消费端（<code>wgmma</code> 的 smem 描述符）一致</td><td>不一致时读到的是<b>置换过的数据</b>，结果错但不报错——最难查的一类 bug</td></tr>
+<tr><td>box 尺寸上限</td><td>box 每维有上限（依数据类型与 swizzle 模式），最内维字节数受 swizzle 宽度约束</td><td>tile 形状不能任意选，要反过来迁就 TMA</td></tr>
+<tr><td>架构门槛</td><td>仅 sm_90+（Hopper/Blackwell）。A100、RTX 4090 都没有</td><td>代码要保留 <code>cp.async</code> 回退路径（§9.1）</td></tr>
+</table>
+
+<div class="infer">TMA 省下多少寄存器与指令，<b>取决于原来的地址计算有多复杂</b>：维数越高、box 越小、边界判断越多，省得越多。对一个 1D 连续拷贝，<code>cp.async</code> 本来就只需要一次加法，TMA 的收益接近零甚至为负（多了 descriptor 与 mbarrier 开销）。所以「TMA 一定更快」是错的；它的收益集中在<b>多维、小 box、复杂边界</b>的场景，典型就是 GEMM/attention 的 tile 载入。具体幅度必须自己 profile，本系列不给定值。</div>
+
+<h3>7.2 Thread Block Cluster：把「共调度」变成硬件保证</h3>
+
+<h4>解决什么问题</h4>
+
+<p>CUDA 的编程模型里，CTA 之间<b>没有任何顺序或位置保证</b>：它们可能被调度到任意 SM、任意时间。所以 CTA 间通信只能走 global memory（图 24-2 左）。这带来两笔代价：① 两次 HBM 往返的流量与延迟；② 为了同步还得用原子操作或 cooperative launch 的 grid sync。</p>
+
+<p>Cluster 在 grid 与 CTA 之间插入了一个新的层级：<b>grid → cluster → CTA → warp → thread</b>。同一个 cluster 内的 CTA 被<b>保证同时调度到一个 GPC 内的相邻 SM 上</b>，于是它们的 smem 可以互相寻址（§7.3），还可以用 <code>cluster.sync()</code> 做轻量同步。</p>
+
+<h4>怎么用</h4>
+
+<pre><code class="language-cpp">// 教学简化示意：cluster 维度 2x1x1，用 cooperative_groups 访问 cluster
+#include &lt;cooperative_groups.h&gt;
+namespace cg = cooperative_groups;
+
+__global__ void __cluster_dims__(2, 1, 1) __launch_bounds__(256)
+cluster_kernel(const float* __restrict__ in, float* __restrict__ out) {
+  __shared__ float tile[256];
+  cg::cluster_group cluster = cg::this_cluster();
+  const unsigned rank = cluster.block_rank();     // 0 或 1
+  const unsigned n    = cluster.num_blocks();     // 2
+
+  tile[threadIdx.x] = in[blockIdx.x * 256 + threadIdx.x];
+  cluster.sync();                                 // 只同步本 cluster 的 2 个 CTA
+
+  // 拿到对方 CTA 中「同一偏移」的 smem 指针（DSMEM，见 7.3）
+  float* peer = cluster.map_shared_rank(tile, rank ^ 1u);
+  float  v    = peer[threadIdx.x];                // 直接读对方 smem，不经 HBM
+
+  out[blockIdx.x * 256 + threadIdx.x] = tile[threadIdx.x] + v;
+  cluster.sync();                                 // 退出前再同步，防止对方先释放 smem
+}
+// launch：grid 的 x 维必须是 cluster x 维（2）的整数倍
+// cluster_kernel&lt;&lt;&lt;grid, 256&gt;&gt;&gt;(...)  其中 grid.x % 2 == 0
+</code></pre>
+
+<p>也可以运行时指定：<code>cudaLaunchKernelEx</code> 配 <code>cudaLaunchAttributeClusterDimension</code>。非 portable 的大 cluster 需要显式 opt-in：<code>cudaFuncSetAttribute(kernel, cudaFuncAttributeNonPortableClusterSizeAllowed, 1)</code>。</p>
+
+<h4>代价与上限</h4>
+
+<table>
+<tr><th>项</th><th>值 / 约束</th><th>出处口径</th></tr>
+<tr><td>portable cluster 上限</td><td><b>8 个 CTA</b></td><td>CUDA C++ Programming Guide，Thread Block Clusters：8 是保证在所有支持 cluster 的 GPU 上可移植的上限</td></tr>
+<tr><td>非 portable 上限</td><td>H100 上可到 <b>16 个 CTA</b>，需 opt-in</td><td>见下方推断框</td></tr>
+<tr><td>grid 约束</td><td>grid 各维必须是 cluster 对应维的整数倍</td><td>否则 launch 失败</td></tr>
+<tr><td>调度约束</td><td>整个 cluster 必须能<b>同时</b>放下，否则一起等</td><td>降低了调度器的灵活性，可能反而降低整体吞吐</td></tr>
+<tr><td>smem 约束</td><td>每个 CTA 的 smem 仍受单 SM 上限（H100 228 KB，表 0-1）；cluster 不放宽单 CTA 上限</td><td>cluster 提供的是<b>更大的可寻址池</b>，不是更大的单 CTA 配额</td></tr>
+<tr><td>同步语义</td><td><code>cluster.sync()</code> 只同步本 cluster；退出前必须同步，否则对方可能读到已释放的 smem</td><td>Programming Guide 明确要求</td></tr>
+</table>
+
+<div class="infer">「H100 非 portable cluster 可到 16 CTA」这一条来自 Hopper 架构白皮书与 CUDA 文档中关于 GPC 内 SM 数量的公开描述（H100 一个 GPC 内的 SM 数使 16 成为可能），但<b>具体上限依 SKU 与驱动版本而变</b>，且需要 <code>cudaFuncAttributeNonPortableClusterSizeAllowed</code> 显式开启、并用 <code>cudaOccupancyMaxPotentialClusterSize</code> 查询实际可用值。本系列把 8 当作可移植的设计上限，16 只作为「存在更大可能」的说明，不作为任何账目的输入。</div>
+
+<h3>7.3 Distributed Shared Memory：cluster 内的 smem 池</h3>
+
+<h4>解决什么问题</h4>
+
+<p>有了 cluster 的共调度保证，硬件进一步把 cluster 内所有 CTA 的 smem 组成一个<b>统一可寻址的空间</b>——DSMEM。CTA 0 可以直接 <code>ld</code>/<code>st</code> CTA 1 的 smem，数据走 <b>SM-to-SM 网络</b>，不经过 L2、不经过 HBM。</p>
+
+<p>三个用途：</p>
+<ol>
+  <li><b>跨 CTA 的 tile 共享</b>：GEMM 里把 B tile 拆给两个 CTA 各存一半，双方通过 DSMEM 读对方那一半，等效于每个 CTA 都拥有完整的 B tile，但 smem 占用减半（§9.3 手算账）。</li>
+  <li><b>更大的有效 smem 池</b>：单 CTA 上限仍是 228 KB（H100），但一个 8-CTA cluster 的可寻址池是 \(8\times\) 单 CTA 用量。这不足以放下 3D 大半径 stencil 的整个 tile（第 8 章算过 \(T=124\) 需要 7.6 MB），但足以放下中等规模的共享工作区。</li>
+  <li><b>减少 halo 重复载入</b>：相邻 CTA 的 halo 是重叠的。各自载入会重复读；用 DSMEM 让一方载入、另一方直接读，可以省掉重叠部分（第 8 章）。</li>
+</ol>
+
+<h4>PTX 概念</h4>
+
+<pre><code class="language-plaintext">// mapa：把「本 CTA 的 smem 地址」映射成「cluster 内第 rank 个 CTA 的对应地址」
+mapa.shared::cluster.u32   remoteAddr, localAddr, targetCtaRank;
+
+// 之后就可以像访问本地 smem 一样访问它（走 SM-to-SM 网络）
+ld.shared::cluster.u32     val, [remoteAddr];
+st.shared::cluster.u32     [remoteAddr], val;
+red.shared::cluster.add.u32 [remoteAddr], val;   // 跨 CTA 原子归约
+</code></pre>
+
+<p>C++ 侧的等价物就是 §7.2 里的 <code>cluster.map_shared_rank(ptr, rank)</code>，它内部生成 <code>mapa</code>。</p>
+
+<h4>halo 节省的小整数账</h4>
+
+<p>3D stencil，半径 \(r=1\)，tile 边长 \(T\)，cluster 为 \(2\times2\times2 = 8\) 个 CTA。每个 CTA 独立载入需 \((T+2)^3\) 个元素；8 个 CTA 覆盖的<b>并集</b>只需 \((2T+2)^3\) 个。差额就是 DSMEM 能省掉的重复载入：</p>
+
+<table>
+<tr><th>\(T\)</th><th>每 CTA 载入 \((T+2)^3\)</th><th>8 CTA 合计</th><th>并集 \((2T+2)^3\)</th><th>DSMEM 节省</th></tr>
+<tr><td>8</td><td>1000</td><td>8000</td><td>5832</td><td><b>27.10%</b></td></tr>
+<tr><td>16</td><td>5832</td><td>46656</td><td>39304</td><td><b>15.76%</b></td></tr>
+<tr><td>32</td><td>39304</td><td>314432</td><td>287496</td><td><b>8.57%</b></td></tr>
+</table>
+
+<p class="cap">口径：只算了<b>元素个数</b>的重复，未计 FP32/BF16 字节宽度（乘上宽度即得字节节省），也未计 DSMEM 访问本身的延迟代价。tile 越小，halo 占比越高，DSMEM 的相对收益越大——与第 8 章「小 tile 被 halo 吃掉」的结论一致。上表三行数字由 §9.4 的 python 片段复核。</p>
+
+<div class="infer">DSMEM 的带宽<b>远高于 HBM、低于本地 smem</b>，这是定性判断：它走片上 SM-to-SM 网络，不经过显存接口，所以不受表 0-2 的 2039/3350 GB/s 限制；但它要跨 SM 边界、经 GPC 内互连，延迟与吞吐都不如访问本 SM 的 smem  bank。NVIDIA 没有公布一个可直接引用的「DSMEM GB/s」规格常数，本系列<b>不编造具体数值</b>。实践含义：把最热的访问留在本地 smem，只把「本来必须走 HBM 的跨 CTA 交换」搬到 DSMEM 上，收益才是净正的。</div>
+
+<h3>7.4 mbarrier：把「数据到达」与「线程到达」合成一个屏障</h3>
+
+<p>Ampere 的 <code>cp.async</code> 用 <code>commit_group</code> / <code>wait_group N</code> 来等拷贝完成——这是一个<b>每线程私有的计数机制</b>，与 <code>__syncthreads()</code>（线程到达屏障）是两套东西。要做「载入 warp 通知计算 warp 数据已就绪」，你得自己组合两者，容易出错。</p>
+
+<p>Hopper 的 <code>mbarrier</code> 是一个<b>放在 smem 里的 64-bit 屏障对象</b>，它同时跟踪两件事：</p>
+
+<ul>
+  <li><b>线程到达计数</b>：多少个线程执行了 <code>mbarrier.arrive</code>；</li>
+  <li><b>事务字节计数（transaction count）</b>：还有多少字节的数据没到。<code>mbarrier.arrive.expect_tx</code> 先「预期」会有 <code>txCount</code> 字节到达，TMA 完成时硬件自动 <code>complete_tx</code> 扣减。</li>
+</ul>
+
+<p>两者都归零，屏障才翻转 phase。等待方用 <code>mbarrier.try_wait.parity</code> 检查 phase bit。这就是 TMA + <code>wgmma</code> 流水的同步基础：<b>一条指令同时表达了「线程到齐」和「数据到齐」</b>。</p>
+
+<pre><code class="language-plaintext">// 教学简化示意：producer 侧预期 txCount 字节，然后发 TMA
+mbarrier.arrive.expect_tx.shared::cta.b64   state, [mbar], txCount;
+// TMA 完成时硬件自动向 [mbar] 记入实际到达字节数（complete_tx）
+
+// consumer 侧：等 phase 翻转（parity 交替 0/1）
+mbarrier.try_wait.parity.shared::cta.b64    p, [mbar], phase;
+</code></pre>
+
+<div class="infer">mbarrier 的 phase bit 语义（每次翻转后 parity 取反、等待方必须用<b>上一轮</b>的 parity）是多级流水最容易写错的地方：写错时 kernel 不会崩，而是<b>读到上一轮的旧数据</b>或死等。本系列给出的是概念骨架，真实实现请直接参考 CUTLASS 的 <code>PipelineTmaUmmaAsync</code> / <code>PipelineTmaWarpSpecialized</code>（§11），不要从零手写。每个 mbarrier 占 8 B smem，§9.3 的账里把它计入了。</div>
+
+<h3>7.5 Warp Specialization：让载入与计算各用各的 warp</h3>
+
+<h4>解决什么问题</h4>
+
+<p>传统 kernel 里同一批 warp 既发载入又做计算。后果是：① 寄存器预算必须同时容纳「地址/描述符」与「累加器」，两者互相挤压；② 载入指令与 <code>wgmma</code> 争抢同一个 warp 的发射槽；③ 为了掩盖载入延迟只能靠 occupancy，而 occupancy 又被寄存器压住（§4 陷阱二）。</p>
+
+<p>Warp specialization 把 CTA 内的 warp <b>按角色分开</b>：producer warp 只发 TMA、只等 mbarrier，寄存器需求极低；consumer warpgroup（4 warp = 128 线程，<code>wgmma</code> 的粒度）只做矩阵乘，寄存器全给累加器。Hopper 还提供 <code>setmaxnreg</code> 让两类 warp 在运行时<b>重新分配</b>寄存器配额。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="warp specialization 的 producer-consumer 流水甘特图，对比特化前的串行执行">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c24f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">Warp specialization：producer 与 consumer 各干各的</text>
+
+  <text x="176" y="78" font-size="12" fill="#5a6272" text-anchor="end">特化前（串行）</text>
+  <rect x="180" y="60" width="90" height="26" rx="3" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+  <text x="225" y="77" font-size="11" fill="#8a4d10" text-anchor="middle">L0</text>
+  <rect x="270" y="60" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="315" y="77" font-size="11" fill="#1f7a49" text-anchor="middle">C0</text>
+  <rect x="360" y="60" width="90" height="26" rx="3" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+  <text x="405" y="77" font-size="11" fill="#8a4d10" text-anchor="middle">L1</text>
+  <rect x="450" y="60" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="495" y="77" font-size="11" fill="#1f7a49" text-anchor="middle">C1</text>
+  <rect x="540" y="60" width="90" height="26" rx="3" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+  <text x="585" y="77" font-size="11" fill="#8a4d10" text-anchor="middle">L2</text>
+  <rect x="630" y="60" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="675" y="77" font-size="11" fill="#1f7a49" text-anchor="middle">C2</text>
+
+  <text x="176" y="128" font-size="12" fill="#163a86" text-anchor="end">producer warp</text>
+  <rect x="180" y="110" width="90" height="26" rx="3" fill="#dfe6f6" stroke="#163a86" stroke-width="1"/>
+  <text x="225" y="127" font-size="11" fill="#163a86" text-anchor="middle">TMA0</text>
+  <rect x="270" y="110" width="90" height="26" rx="3" fill="#dfe6f6" stroke="#163a86" stroke-width="1"/>
+  <text x="315" y="127" font-size="11" fill="#163a86" text-anchor="middle">TMA1</text>
+  <rect x="360" y="110" width="90" height="26" rx="3" fill="#dfe6f6" stroke="#163a86" stroke-width="1"/>
+  <text x="405" y="127" font-size="11" fill="#163a86" text-anchor="middle">TMA2</text>
+  <rect x="450" y="110" width="90" height="26" rx="3" fill="#dfe6f6" stroke="#163a86" stroke-width="1"/>
+  <text x="495" y="127" font-size="11" fill="#163a86" text-anchor="middle">TMA3</text>
+  <rect x="540" y="110" width="90" height="26" rx="3" fill="#dfe6f6" stroke="#163a86" stroke-width="1"/>
+  <text x="585" y="127" font-size="11" fill="#163a86" text-anchor="middle">TMA4</text>
+
+  <text x="176" y="178" font-size="12" fill="#1f7a49" text-anchor="end">consumer WG 0</text>
+  <rect x="270" y="160" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="315" y="177" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma0</text>
+  <rect x="360" y="160" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="405" y="177" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma1</text>
+  <rect x="450" y="160" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="495" y="177" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma2</text>
+  <rect x="540" y="160" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="585" y="177" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma3</text>
+
+  <text x="176" y="228" font-size="12" fill="#1f7a49" text-anchor="end">consumer WG 1</text>
+  <rect x="315" y="210" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="360" y="227" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma0</text>
+  <rect x="405" y="210" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="450" y="227" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma1</text>
+  <rect x="495" y="210" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="540" y="227" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma2</text>
+  <rect x="585" y="210" width="90" height="26" rx="3" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="630" y="227" font-size="11" fill="#1f7a49" text-anchor="middle">wgmma3</text>
+
+  <line x1="225" y1="136" x2="290" y2="158" stroke="#2456c4" stroke-width="1.1" stroke-dasharray="3 3" marker-end="url(#c24f3a)"/>
+  <line x1="315" y1="136" x2="380" y2="158" stroke="#2456c4" stroke-width="1.1" stroke-dasharray="3 3" marker-end="url(#c24f3a)"/>
+  <line x1="180" y1="262" x2="860" y2="262" stroke="#5a6272" stroke-width="1.2" marker-end="url(#c24f3a)"/>
+  <text x="180" y="282" font-size="11" fill="#5a6272" text-anchor="middle">0</text>
+  <text x="856" y="282" font-size="11" fill="#5a6272" text-anchor="end">时间 →</text>
+  <text x="450" y="316" font-size="11" fill="#5a6272" text-anchor="middle">mbarrier.arrive.expect_tx：数据到达 + 线程到达统一成一个屏障</text>
+  <text x="450" y="344" font-size="11" fill="#5a6272" text-anchor="middle">stage 数 ≈ ceil(t_load/t_compute)+1；4 级 × 24 KB = 96 KB ≤ 228 KB</text>
+</svg>
+</div>
+<p class="cap"><b>图 24-3</b>｜producer-consumer 流水。第一行是特化前：同一批 warp 交替做 load（L）与 compute（C），两者<b>串行</b>，6 个时间段只完成 3 个 tile。下面三行是特化后：1 条 producer warp 连续发 TMA，2 个 consumer warpgroup 连续做 <code>wgmma</code>，通过 mbarrier 交接，载入与计算<b>重叠</b>。虚线箭头是「stage k 的数据就绪 → consumer 开始算 stage k」。时间轴是示意刻度，不代表任何实测时长。</p>
+
+<h4>stage 数怎么选</h4>
+
+<p>流水深度（stage 数）要同时满足两个约束：</p>
+
+<div class="formula">
+\[ \text{stages} \ge \left\lceil \frac{t_{\text{load}}}{t_{\text{compute}}} \right\rceil + 1,\qquad \text{stages} \le \left\lfloor \frac{S_{sm}}{\text{每 stage 的 smem}} \right\rfloor \]
+</div>
+
+<p>左边是「掩盖载入延迟所需的最小深度」，右边是「smem 装得下的最大深度」。<b>教学构造例</b>：设 \(t_{\text{load}}=0.6\ \mu s\)、\(t_{\text{compute}}=0.28\ \mu s\)（假设值，非实测），则 \(\lceil 0.6/0.28 \rceil + 1 = \lceil 2.143 \rceil + 1 = \mathbf{4}\)。每 stage 若为 A tile 16 KB + B tile 16 KB = 32 KB，4 stage 需 128 KB，H100 的 228 KB 只放得下 <b>1 个 CTA/SM</b>；若用 cluster(2) 把 B 拆半（每 stage 24 KB），4 stage 只需 96 KB，可放 <b>2 个 CTA/SM</b>。完整账见 §9.3。</p>
+
+<div class="infer">\(t_{\text{load}}\) 与 \(t_{\text{compute}}\) 的比值在真实 GEMM 里<b>不是常数</b>：它取决于 tile 形状、K 维长度、L2 命中率、以及该 CTA 分到的 HBM 带宽份额。上面 0.6/0.28 是为演示公式而构造的假设值。实践中 stage 数通常取 3–6，由 CUTLASS 的 collective builder 根据 smem 预算自动选；本系列不给「最优 stage 数」的定值。</div>
+
+<h3>7.6 FP8 与 Transformer Engine</h3>
+
+<p>表 0-1 给出 H100 FP8 Tensor 稠密峰值 <b>1979 TFLOPS</b>，是 BF16 的 \(1979/989 = \mathbf{2.00}\) 倍；RTX 4090 为 330.3 TFLOPS；A100 <b>不支持</b>。FP8 有两种格式：<b>E4M3</b>（4 指数位 + 3 尾数位，最大正规数 448，精度较高）与 <b>E5M2</b>（5 + 2，最大 57344，范围较大但精度更低）。典型用法是前向用 E4M3、梯度用 E5M2。</p>
+
+<h4>为什么 FP8 必须配 scaling</h4>
+
+<p>E4M3 的可表示范围只到 448，而一个隐藏层的激活/权重张量里最大值可能是几千。直接截断会把大值全部钳到 448，把小值全部变成 0。解法是 <b>per-tensor scaling</b>：为每个张量存一个 FP32 的 scale \(s\)，量化时 \(x_{\text{fp8}} = x/s\)，反量化时乘回来。\(s\) 的选取依据是该张量的 <b>amax</b>（绝对值最大值）。</p>
+
+<p>求 amax 是一次<b>归约</b>——正是<a href="pmpp-c10-reduction.html">第 10 章</a>的树形归约，只是算子从 <code>+</code> 换成 <code>max(abs(·))</code>。对一个 \(4096\times4096 = 16777216\) 元素的张量：归约工作量 \(16777215\) 次比较，树高 \(\log_2 16777216 = 24\) 层；若张量以 BF16 存放，读一遍需 \(33554432\) B \(= 33.55\) MB，相当于 §10.1 GEMM 预置流量 134.22 MB 的 <b>25%</b>。这笔开销不小。</p>
+
+<p><b>Delayed scaling</b>（Transformer Engine 的做法）就是为了摊掉它：不在当前 step 求 amax，而是<b>维护一个 amax 历史窗口</b>，用过去若干 step 的最大值来定当前 scale。代价是 scale 滞后于分布突变（例如训练中出现 loss spike），需要配合溢出检测与回退。</p>
+
+<div class="trap"><b>FP8 只对 compute bound 算子有算力收益。</b>memory bound 算子（decode 阶段的 GEMV、elementwise、归约、softmax）的时间由 \(B/\beta\) 决定，峰值算力翻不翻倍与它无关。它们的收益来自<b>字节减半</b>：BF16 → FP8 让 \(B\) 减半，时间减半。这是两笔完全不同的账，别混。判据仍是第 0 步的 AI 与脊点：H100 FP8 脊点 590.75，比 BF16 的 295.22 又高一倍，所以换 FP8 之后<b>更多算子会落进 memory bound 区</b>，此时算力翻倍拿不到，只有字节减半拿得到。详见<a href="pmpp-c18-deep-learning.html">第 18 章</a>与仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>。</div>
+
+<h2 id="evolution">8. 架构演进对照：每一代新增了什么</h2>
+
+<p>下表只列<b>已公开 documented</b> 的特性，用来回答「我这个 kernel 该用哪一代的写法」。计算能力号与峰值见表 0-1。</p>
+
+<table>
+<tr><th>架构 / 计算能力</th><th>代表卡</th><th>新增的编程可见特性</th><th>它消掉的旧代价</th></tr>
+<tr><td><b>Volta</b> sm_70</td><td>V100</td><td>独立线程调度（每线程独立 PC 与调用栈）；第一代 Tensor Core（FP16 输入 / FP32 累加，<code>mma</code> 的前身 <code>wmma</code>）；HBM2</td><td>warp 内分支不再必然死锁（<code>__syncwarp</code> 成为必需）；矩阵乘第一次有了专用硬件</td></tr>
+<tr><td><b>Turing</b> sm_75</td><td>RTX 2080 Ti / T4</td><td>Tensor Core 支持 <b>INT8 / INT4</b>；独立线程调度延续</td><td>推理量化第一次有硬件加速路径</td></tr>
+<tr><td><b>Ampere</b> sm_80 / sm_86</td><td>A100 / RTX 3090</td><td><b>异步拷贝 <code>cp.async</code></b>（global→smem 不经寄存器）；<b>BF16 / TF32</b>；第三代 Tensor Core；<b>2:4 结构化稀疏</b>（峰值翻倍，需权重满足约束）；L2 residency control；<code>cuda::pipeline</code> / <code>__pipeline_*</code> 原语；异步屏障雏形</td><td>载入不再占用寄存器与发射槽；双缓冲流水成为标准写法（§9.1）；BF16 让训练不必再调 loss scaling</td></tr>
+<tr><td><b>Hopper</b> sm_90</td><td>H100 / H200</td><td><b>TMA</b>（<code>cp.async.bulk.tensor</code>）；<b>Thread Block Cluster</b>；<b>DSMEM</b>（<code>mapa</code> / <code>ld.shared::cluster</code>）；<b><code>wgmma</code></b>（warpgroup 级异步矩阵乘，操作数可直接来自 smem）；<b>FP8</b>（E4M3/E5M2）+ Transformer Engine；第四代 Tensor Core；<b>mbarrier 事务计数</b>；<code>setmaxnreg</code>；DPX 指令（动态规划加速）</td><td>多维地址计算交给硬件；CTA 间不必走 HBM；载入与计算可以分给不同 warp；算力天花板再翻一倍</td></tr>
+<tr><td><b>Blackwell</b> sm_100 / sm_120</td><td>B200 / RTX 5090</td><td>第五代 Tensor Core；<b>FP4 / FP6</b> 微缩放格式（MX 系列）；<b><code>tcgen05</code></b> 指令族与 Tensor Memory（TMEM）；第二代 Transformer Engine</td><td>见下方推断框</td></tr>
+</table>
+
+<div class="infer">Blackwell 一行的细节依<b>公开资料</b>（NVIDIA Blackwell 架构白皮书与 PTX ISA 文档中的 <code>tcgen05</code> / FP4 / FP6 / MX 格式条目）归纳，本系列<b>没有 Blackwell 硬件、也没有对应的官方 datasheet 常数纳入表 0-1</b>，所以不给任何 Blackwell 的峰值数字、不给脊点、不做性能推算。列在这里只是为了说明演进方向：<b>数值格式继续变窄（FP8 → FP6 → FP4），矩阵乘的操作数继续从寄存器搬进专用存储（smem → TMEM），异步与专用化继续加深</b>。这三条趋势是从 Volta→Hopper 的已公开特性外推的，属于推断。</div>
+
+<div class="keypoint"><b>演进的三条主线：</b>① <b>数据通路越来越异步</b>——同步 load → <code>cp.async</code> → TMA + mbarrier，载入彻底脱离线程的执行流；② <b>片上可寻址范围越来越大</b>——寄存器 → smem → DSMEM（cluster）→ TMEM，跨单元共享不必再下 HBM；③ <b>数值格式越来越窄</b>——FP32 → TF32/BF16 → FP8 → FP4，算力峰值靠降精度翻倍，而脊点同步抬高，把越来越多的 kernel 推向带宽瓶颈（第 0 篇 §4.4 的核心结论）。<b>这三条主线都指向同一件事：现代 GPU 优化的主战场是「搬得更少」，不是「算得更快」。</b></div>
+
+<h2 id="kernel">9. 两段骨架与 smem 账</h2>
+
+<h3>9.1 cp.async 双缓冲（Ampere 起，最通用）</h3>
+
+<p>为什么先给 <code>cp.async</code> 而不是 TMA？因为它<b>更简单、更通用</b>：sm_80 起就有（A100、RTX 3090/4090 都支持），不需要 host descriptor，不需要 mbarrier，用 <code>&lt;cuda_pipeline.h&gt;</code> 的三个原语就能写出双缓冲。TMA 是它的多维增强版，理解了双缓冲再理解 TMA 只是「谁来算地址」的区别。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：tiled GEMM + cp.async 双缓冲。本机无 nvcc/GPU，未编译未运行。
+// 目的：演示「载入 stage k+1」与「计算 stage k」重叠的骨架，不是性能最优实现。
+#include &lt;cuda_pipeline.h&gt;
+#define T 32
+#define STAGES 2
+
+__global__ void __launch_bounds__(256)
+gemm_cpasync(const float* __restrict__ A, const float* __restrict__ B,
+             float* __restrict__ C, int N) {
+  __shared__ float As[STAGES][T][T];      // 2 x 32 x 32 x 4B = 8 KB
+  __shared__ float Bs[STAGES][T][T];      // 合计 16 KB（见 9.3 的账）
+  const int tid = threadIdx.x;            // 0..255
+  const int r0  = tid / T;                // 0..7，每线程负责 4 行：r0, r0+8, r0+16, r0+24
+  const int c0  = tid % T;                // 0..31
+  const int cRow = blockIdx.y * T, cCol = blockIdx.x * T;
+  const int nTiles = N / T;               // 假设 N 是 T 的整数倍（教学简化）
+  float acc[4] = {0.f, 0.f, 0.f, 0.f};
+
+  // 每线程搬 4 个 A 元素 + 4 个 B 元素，共 8 次 4B 异步拷贝
+  auto loadTile = [&amp;](int buf, int t) {
+    for (int q = 0; q &lt; 4; ++q) {
+      int rr = r0 + 8 * q;
+      __pipeline_memcpy_async(&amp;As[buf][rr][c0], &amp;A[(cRow + rr) * N + t * T + c0], 4);
+      // 注意：B 的这一路访问跨步为 N，不合并。这是本骨架的已知简化，
+      // 真实实现应预转置 B 或改线程映射（第 6 章 / 第 23 章）。
+      __pipeline_memcpy_async(&amp;Bs[buf][rr][c0], &amp;B[(t * T + rr) * N + cCol + c0], 4);
+    }
+  };
+
+  loadTile(0, 0);
+  __pipeline_commit();                    // 提交第 0 组
+  for (int t = 0; t &lt; nTiles; ++t) {
+    int cur = t % STAGES, nxt = (t + 1) % STAGES;
+    if (t + 1 &lt; nTiles) { loadTile(nxt, t + 1); __pipeline_commit(); }
+    // 等到「只剩 1 组未完成」= 当前 stage 已就绪，下一 stage 仍在飞
+    __pipeline_wait_prior(t + 1 &lt; nTiles ? 1 : 0);
+    __syncthreads();
+    for (int k = 0; k &lt; T; ++k)
+      for (int q = 0; q &lt; 4; ++q)
+        acc[q] += As[cur][r0 + 8 * q][k] * Bs[cur][k][c0];
+    __syncthreads();                      // 确保所有线程算完才覆盖 cur buffer
+  }
+  for (int q = 0; q &lt; 4; ++q)
+    C[(cRow + r0 + 8 * q) * N + cCol + c0] = acc[q];
+}
+</code></pre>
+
+<p>对应的 PTX（<code>__pipeline_memcpy_async</code> 的 4 B 变体编译后大致形如，<b>教学简化示意</b>）：</p>
+
+<pre><code class="language-plaintext">cp.async.ca.shared.global [smemAddr], [gmemAddr], 4;   // 16B 变体用 cp.async.cg
+cp.async.commit_group;
+cp.async.wait_group 1;
+bar.sync 0;
+</code></pre>
+
+<p><b>关键点</b>：<code>cp.async</code> 让数据从 global <b>直接进 smem，不经过寄存器</b>。这是它与「<code>ld.global</code> 到寄存器再 <code>st.shared</code>」的本质区别——后者要占 4 个寄存器做中转，且两条指令有依赖。<code>wait_prior(1)</code> 的语义是「等到未完成的组数 ≤ 1」，正好实现「当前 stage 已到、下一 stage 还在飞」的双缓冲。</p>
+
+<h3>9.2 cluster + DSMEM 骨架（Hopper）</h3>
+
+<p>用 1D 三点 stencil 演示「halo 只载入一次，邻居通过 DSMEM 读」。cluster = 2 个 CTA，每 CTA 负责 \(T=32\) 个输出。两个 CTA 覆盖 64 个输出，需要 66 个输入；各自载入 33 个（自己的 32 + 外侧 1 个 halo），内侧 halo 从对方读。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：1D 3-point stencil，cluster(2) + DSMEM 共享内侧 halo。
+// 未编译未运行。cluster/map_shared_rank 语义以 CUDA C++ Programming Guide 为准。
+#include &lt;cooperative_groups.h&gt;
+namespace cg = cooperative_groups;
+#define T 32
+
+__global__ void __cluster_dims__(2, 1, 1) __launch_bounds__(128)
+stencil_dsmem(const float* __restrict__ in, float* __restrict__ out) {
+  __shared__ float s[T + 1];              // 33 个 float = 132 B
+  cg::cluster_group cluster = cg::this_cluster();
+  const unsigned rank = cluster.block_rank();       // 0 或 1
+  const int base = blockIdx.x * T;                  // 本 CTA 的第一个输出下标
+  // rank0 载入 in[base-1 .. base+31]（左 halo + 自己的 32 个）
+  // rank1 载入 in[base   .. base+32]（自己的 32 个 + 右 halo）
+  const int loadBase = (rank == 0) ? base - 1 : base;
+  for (int i = threadIdx.x; i &lt; T + 1; i += blockDim.x)
+    s[i] = in[loadBase + i];              // 边界守卫省略（教学简化）
+  cluster.sync();                         // 两个 CTA 都载入完
+
+  float* peer = cluster.map_shared_rank(s, rank ^ 1u);   // mapa
+  const int off = (rank == 0) ? 1 : 0;    // 自己的 32 个元素在 s 中的起点
+  for (int j = threadIdx.x; j &lt; T; j += blockDim.x) {
+    float center = s[off + j];
+    float left   = (j &gt; 0)     ? s[off + j - 1] : (rank == 0 ? s[0]  : peer[T]);
+    float right  = (j &lt; T - 1) ? s[off + j + 1] : (rank == 1 ? s[T]  : peer[0]);
+    out[base + j] = 0.25f * left + 0.5f * center + 0.25f * right;
+  }
+  cluster.sync();                         // 退出前必须同步：对方可能还要读我的 smem
+}
+// grid.x 必须是 2 的整数倍；每个 cluster 覆盖 64 个输出
+</code></pre>
+
+<p>载入量账：朴素做法每 CTA 载 \(T+2=34\) 个，2 个 CTA 共 68 个；DSMEM 做法共 \(2\times33=66\) 个，省 \(2/68 = \mathbf{2.94\%}\)。1D 的收益很小——<b>维数越高、cluster 越大，收益越大</b>（§7.3 的 3D 8-CTA 表：8.57%–27.10%）。这解释了为什么 DSMEM 在 3D stencil 与 GEMM 的 B tile 拆分上才有明显价值。</p>
+
+<h3>9.3 cluster smem 账（手算，小整数）</h3>
+
+<p>H100，\(S_{sm} = 228\) KB（表 0-1）。GEMM 的 A tile \(128\times64\) BF16、B tile \(64\times128\) BF16：</p>
+
+<ul>
+  <li>A tile：\(128\times64\times2 = 16384\) B = <b>16 KB</b></li>
+  <li>B tile：\(64\times128\times2 = 16384\) B = <b>16 KB</b></li>
+  <li>stage 数 = 4（§7.5 的公式）</li>
+</ul>
+
+<table>
+<tr><th>方案</th><th>每 stage smem</th><th>4 stage 合计</th><th>mbarrier</th><th>\(\lfloor 228 / S_b \rfloor\)</th><th>occupancy（\(T_b=256, R_t=128\)）</th></tr>
+<tr><td>不用 cluster，B 整块存</td><td>\(16+16=32\) KB</td><td><b>128 KB</b></td><td>—</td><td>\(\lfloor 228/128 \rfloor = \mathbf{1}\)</td><td>min(2, 1, 8, 32) = 1 → 8 warp → <b>12.5%</b></td></tr>
+<tr><td>cluster(2)，B 拆半经 DSMEM 互读</td><td>\(16+8=24\) KB</td><td><b>96 KB</b></td><td>\(2\times4\times8 = 64\) B</td><td>\(\lfloor 228/96 \rfloor = \mathbf{2}\)</td><td>min(2, 2, 8, 32) = 2 → 16 warp → <b>25.0%</b></td></tr>
+</table>
+
+<p>寄存器上限：\(65536/(128\times256) = 2\)；线程上限：\(2048/256 = 8\)；block 上限 32。所以<b>不用 cluster 时 smem 是限制项（1），用 cluster 后 smem 与寄存器并列限制（2）</b>，驻留 CTA 翻倍。</p>
+
+<p>另一个视角：cluster(2) 里一个 CTA 可寻址的 smem 池是 \(2\times96 = \mathbf{192}\) KB（自己的 96 + 对方的 96），仍低于单 SM 的 228 KB 上限——<b>cluster 没有放宽任何单 CTA 的配额，它只是让你能用别人的配额</b>。加上 mbarrier 的 64 B，实际申请 \(98304 + 64 = 98368\) B \(= 96.0625\) KB，仍满足 \(\lfloor 228/96.0625 \rfloor = 2\)。</p>
+
+<h3>9.4 python3 镜像与实跑输出</h3>
+
+<pre><code class="language-python">import numpy as np
+S_H100, S_A100 = 228, 164          # KB/SM, 表 0-1
+A = 128 * 64 * 2                   # bf16 A tile 128x64 = 16 KB
+B = 64 * 128 * 2                   # bf16 B tile 64x128 = 16 KB
+stages = 4
+for tag, per_stage in (("no cluster", A + B), ("cluster(2), B split", A + B // 2)):
+    kb = per_stage * stages // 1024
+    print(f"{tag:22s}: per-stage={per_stage:6d}B  x{stages} = {kb:3d}KB  H100 CTA/SM = {S_H100//kb}")
+print("DSMEM pool seen by one CTA =", 2 * ((A + B // 2) * stages // 1024), "KB (local cap 228 KB)")
+print("mbarrier bytes =", 2 * stages * 8, "B")
+one = 2 * 32 * 32 * 4
+print(f"cp.async T=32 fp32: 1 buffer={one}B={one//1024}KB -&gt; A100 {S_A100*1024//one} blocks; "
+      f"2 buffers={2*one}B={2*one//1024}KB -&gt; A100 {S_A100*1024//(2*one)} blocks")
+for T in (8, 16, 32):
+    per = (T + 2)**3; tot = 8 * per; union = (2 * T + 2)**3
+    print(f"3D r=1 cluster 2x2x2 T={T:2d}: 8 CTAs load {tot:6d}, union {union:6d}, "
+          f"DSMEM saves {(tot-union)/tot*100:5.2f}%")
+print("stage need: ceil(0.6/0.28)+1 =", int(np.ceil(0.6 / 0.28)) + 1)
+print("max stages by smem: no-cluster", S_H100 // 32, " cluster(2)", S_H100 // 24)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，逐字粘贴）：</p>
+<pre><code class="language-plaintext">no cluster            : per-stage= 32768B  x4 = 128KB  H100 CTA/SM = 1
+cluster(2), B split   : per-stage= 24576B  x4 =  96KB  H100 CTA/SM = 2
+DSMEM pool seen by one CTA = 192 KB (local cap 228 KB)
+mbarrier bytes = 64 B
+cp.async T=32 fp32: 1 buffer=8192B=8KB -&gt; A100 20 blocks; 2 buffers=16384B=16KB -&gt; A100 10 blocks
+3D r=1 cluster 2x2x2 T= 8: 8 CTAs load   8000, union   5832, DSMEM saves 27.10%
+3D r=1 cluster 2x2x2 T=16: 8 CTAs load  46656, union  39304, DSMEM saves 15.76%
+3D r=1 cluster 2x2x2 T=32: 8 CTAs load 314432, union 287496, DSMEM saves  8.57%
+stage need: ceil(0.6/0.28)+1 = 4
+max stages by smem: no-cluster 7  cluster(2) 9
+</code></pre>
+<p class="cap">§9.1 的 <code>cp.async</code> 双缓冲账：单缓冲 8 KB → A100 每 SM 可放 20 个 CTA；双缓冲 16 KB → 10 个。配 <code>blockDim</code>=256、每线程 40 寄存器时四资源为 (6, 10, 8, 32)，min = 6 → 48 warp → occupancy <b>75%</b>（寄存器成了限制项，双缓冲的 smem 代价没有咬到）。1D stencil 的 \(2/68 = 2.94\%\) 与 §7.3 的三行 3D 数字同口径。</p>
+
+<h2 id="demo">10. 交互 demo：kernel 体检器</h2>
+
+<p>把 §2–§5 的流程做成一个计算器。填 12 个指标，它给出 bound 判定、四资源 occupancy、wave 利用率、两个有效利用率、理论最短时间与估算实际时间，以及<b>按优先级排序的下一步建议</b>。所有硬件常数取自 <a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a>。</p>
+
+<div class="box"><span class="bt">口径声明</span>① <b>「实测 HBM 流量」填 Nsight 报的 DRAM 字节数</b>，不是算法理想流量——sector 浪费已经计入其中，所以模型<b>不再</b>乘 \(1/u\)（§3.1 陷阱）。② sector 利用率的作用是<b>诊断</b>：告诉你流量里有 \(B(1-u)\) 字节可以省掉。③ 估算时间 \(t_{\text{est}} = t_{\min}/(\eta_{\text{bound}}\cdot\eta_{\text{wave}}) + N_{\text{kernel}} t_{\text{launch}}\)，其中 memory bound 时 \(\eta_{\text{bound}}=1\)、compute bound 时 \(\eta_{\text{bound}}=1-d\)。④ bound 判定：launch 占比 ≥ 25%，或 occupancy &lt; 25% 且 grid 不足一波 → latency；否则按 AI 与脊点比大小。</div>
+
+<div class="infer">这个体检器是<b>教学模型</b>，不是性能预测器。它只计入 sector 浪费（通过输入的 \(B\)）、warp 分歧、尾波利用率、launch 开销四项，忽略 L2 命中、bank conflict、指令混合、DRAM 效率折扣、功耗降频等所有其他因素。它的用途是<b>给排查顺序排序</b>，绝对时间不可信。建议列表是<b>通用规则</b>，必须按算子类型过滤：例如它会对任何 FP32 kernel 建议「上 Tensor Core」，但 elementwise 算子根本用不了 Tensor Core（§6.6 的 S3 就是这种情况）。本机无 GPU，所有输出都是规格推算，不是实测。</div>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c24p-mem" data-p="mem">memory bound 低合并度</button>
+    <button type="button" id="c24p-tc" data-p="tc">compute bound 未用 TC</button>
+    <button type="button" id="c24p-lat" data-p="lat">latency bound 低 occupancy</button>
+    <button type="button" id="c24p-wave" data-p="wave">wave quantization 尾效应</button>
+    <button type="button" id="c24p-spill" data-p="spill">寄存器 spill</button>
+    <button type="button" id="c24p-ok" data-p="ok">已优化到位（全绿）</button>
+    <button type="button" id="c24p-fp8" data-p="fp8">FP8 候选（深度 compute）</button>
+    <button type="button" id="c24p-4090" data-p="v4090">4090 向量加法</button>
+  </div>
+  <fieldset>
+    <legend>问题规模与算力口径</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c24s-flops">总 FLOPs（GFLOP）</label><input id="c24s-flops" type="number" value="0.536870912" step="any" min="0"></span>
+      <span class="field"><label for="c24s-bytes">实测 HBM 流量（MB）</label><input id="c24s-bytes" type="number" value="268.435456" step="any" min="0"></span>
+      <span class="field"><label for="c24s-gpu">GPU</label>
+        <select id="c24s-gpu">
+          <option value="a100" selected>A100 SXM4 80GB</option>
+          <option value="h100">H100 SXM5 80GB</option>
+          <option value="4090">RTX 4090</option>
+        </select>
+      </span>
+      <span class="field"><label for="c24s-prec">算力口径</label>
+        <select id="c24s-prec">
+          <option value="fp32" selected>FP32 CUDA core</option>
+          <option value="tf32">TF32 Tensor（稠密）</option>
+          <option value="bf16">BF16/FP16 Tensor（稠密）</option>
+          <option value="fp8">FP8 Tensor（稠密）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>资源与网格（第 4 章四资源模型）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c24s-regs">每线程寄存器</label><input id="c24s-regs" type="number" value="64" step="1" min="0" max="255"></span>
+      <span class="field"><label for="c24s-smem">每 CTA smem（KB）</label><input id="c24s-smem" type="number" value="0" step="any" min="0"></span>
+      <span class="field"><label for="c24s-block">blockDim（线程）</label><input id="c24s-block" type="number" value="512" step="1" min="1" max="1024"></span>
+      <span class="field"><label for="c24s-grid">grid（blocks）</label><input id="c24s-grid" type="number" value="220" step="1" min="1"></span>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>效率与开销（第 6 / 22 章）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c24s-sector">sector 利用率（%）</label><input id="c24s-sector" type="number" value="25" step="any" min="1" max="100"></span>
+      <span class="field"><label for="c24s-div">warp 分歧比例（%）</label><input id="c24s-div" type="number" value="0" step="any" min="0" max="99"></span>
+      <span class="field"><label for="c24s-launch">每次 launch（µs）</label><input id="c24s-launch" type="number" value="5" step="any" min="0"></span>
+      <span class="field"><label for="c24s-nk">kernel 次数</label><input id="c24s-nk" type="number" value="1" step="1" min="1"></span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c24dm-out"></div>
+  <p class="dnote" id="c24dm-note"></p>
+  <h3>下一步该修什么（按优先级排序）</h3>
+  <ol class="checklist" id="c24dm-recs"></ol>
+</div>
+
+<div class="fig">
+<svg id="c24dm-svg" viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="四资源 occupancy 条形图与 wave 利用率条">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">occupancy 四资源取 min ＋ wave 利用率</text>
+
+  <text x="30" y="56" font-size="12" font-weight="bold" fill="#1a1f2e">每 SM 可驻留 block 数（四个上限取 min）</text>
+  <text x="150" y="90" font-size="12" fill="#5a6272" text-anchor="end">寄存器</text>
+  <rect x="160" y="72" width="300" height="26" rx="3" fill="#f0f2f6"/>
+  <rect id="c24dm-b0" x="160" y="72" width="18.75" height="26" rx="3" fill="#b3261e"/>
+  <text id="c24dm-v0" x="470" y="90" font-size="11" fill="#2a3040">2 blocks</text>
+  <text x="150" y="128" font-size="12" fill="#5a6272" text-anchor="end">共享内存</text>
+  <rect x="160" y="110" width="300" height="26" rx="3" fill="#f0f2f6"/>
+  <rect id="c24dm-b1" x="160" y="110" width="300" height="26" rx="3" fill="#2456c4"/>
+  <text id="c24dm-v1" x="470" y="128" font-size="11" fill="#2a3040">32 blocks</text>
+  <text x="150" y="166" font-size="12" fill="#5a6272" text-anchor="end">线程数</text>
+  <rect x="160" y="148" width="300" height="26" rx="3" fill="#f0f2f6"/>
+  <rect id="c24dm-b2" x="160" y="148" width="37.5" height="26" rx="3" fill="#2456c4"/>
+  <text id="c24dm-v2" x="470" y="166" font-size="11" fill="#2a3040">4 blocks</text>
+  <text x="150" y="204" font-size="12" fill="#5a6272" text-anchor="end">block 数</text>
+  <rect x="160" y="186" width="300" height="26" rx="3" fill="#f0f2f6"/>
+  <rect id="c24dm-b3" x="160" y="186" width="300" height="26" rx="3" fill="#2456c4"/>
+  <text id="c24dm-v3" x="470" y="204" font-size="11" fill="#2a3040">32 blocks</text>
+  <line id="c24dm-minline" x1="178.75" y1="66" x2="178.75" y2="218" stroke="#e8862a" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text id="c24dm-mintxt" x="178.75" y="234" font-size="11" font-weight="bold" fill="#e8862a" text-anchor="middle">min = 2 blocks/SM</text>
+  <text id="c24dm-occ" x="30" y="270" font-size="13" font-weight="bold" fill="#163a86">occupancy = 50.0%（32 / 64 warp）</text>
+
+  <text x="600" y="56" font-size="12" font-weight="bold" fill="#1a1f2e">wave quantization</text>
+  <rect x="600" y="72" width="270" height="26" rx="3" fill="#f0f2f6"/>
+  <rect id="c24dm-wavebar" x="600" y="72" width="137.5" height="26" rx="3" fill="#e8862a"/>
+  <text id="c24dm-wavetxt" x="735" y="120" font-size="12" fill="#2a3040" text-anchor="middle">2 波 · 利用率 50.9%</text>
+  <text id="c24dm-captxt" x="735" y="146" font-size="11" fill="#5a6272" text-anchor="middle">grid 220 / 每波 216</text>
+  <text id="c24dm-bound" x="735" y="186" font-size="16" font-weight="bold" fill="#b3261e" text-anchor="middle">memory bound</text>
+  <text id="c24dm-etatxt" x="735" y="214" font-size="11" fill="#5a6272" text-anchor="middle">综合效率 η = 50.9%</text>
+  <text id="c24dm-timetxt" x="735" y="242" font-size="11" fill="#5a6272" text-anchor="middle">t_roof 131.7 µs → 估算 258.5 µs</text>
+  <text id="c24dm-rec0" x="600" y="278" font-size="11" font-weight="bold" fill="#b3261e">优先级 1：减少访存总量（tiling/融合）</text>
+  <text id="c24dm-rec1" x="600" y="300" font-size="11" fill="#b3261e">优先级 2：修合并度（sector 利用率低）</text>
+
+  <text x="450" y="330" font-size="11" fill="#5a6272" text-anchor="middle">条形长度 = 该资源允许的 block/SM；虚线 = 四者最小值，即真实驻留数</text>
+</svg>
+</div>
+<p class="cap"><b>图 24-4</b>｜动态体检图。左侧四条横条是四资源各自允许的每 SM 驻留 block 数（满刻度 32），<b>红色条是当前限制项</b>，橙虚线是四者最小值即真实驻留数。右侧橙条是尾波利用率，下方依次是 bound 判定、综合效率 \(\eta\)、理论最短时间与估算实际时间、以及优先级最高的两条建议。默认状态对应 §6 案例的 S0（AI 2.0、sector 25%、grid 220）。</p>
+
+<h3>10.1 八个预置的账</h3>
+
+<p class="cap"><b>GEMM 预置的输入口径（先交代清楚，再给结果）：</b>\(M=N=K=4096\)，\(F = 2\times4096^3 = 137438953472\) FLOP \(= 137.439\) GFLOP；\(B = 2\times4096^2\times4 = 134217728\) B \(= 134.217728\) MB，即<b>读 A、读 B 两个矩阵各一遍、每元素按 4 B 计</b>，<b>不计 C 的写回、也不计 tiling 的重复读</b>。于是 \(\mathrm{AI} = F/B = 1024\)。这是一个刻意简化的口径：真实 GEMM 的 HBM 流量介于「理想 \(3N^2 w\)」与「完全无复用」之间，取决于 tile 尺寸与 L2 命中（第 5、23 章）。FP32 与 BF16 两个预置<b>共用同一个 \(B\)</b>，是为了让「换精度」这一步只改峰值算力、不改流量，从而把 \(989/67 = 14.76\times\) 的收益单独隔离出来；若同时把输入也换成 BF16 <b>存储</b>，\(B\) 会再减半，那是另一笔账（§7.6 陷阱）。「4090 向量加法」预置：\(N=2^{25}\)，每元素 1 次加法 → \(F = 33554432\) FLOP；读两个输入写一个输出、FP32 → \(B = 3\times2^{25}\times4 = 402653184\) B \(= 402.653184\) MB；\(\mathrm{AI} = 1/12 = 0.0833\)。</p>
+
+<table>
+<tr><th>预置</th><th>关键输入</th><th>体检结果（模型输出，非实测）</th><th>建议序列</th></tr>
+<tr><td>memory bound 低合并度</td><td>A100 FP32，B=268.44 MB，sector 25%，grid 220，blockDim 512，regs 64</td><td>AI 2.0 &lt; 脊点 9.56；occ 50%（限制项 regs=2）；2 波，尾波 50.93%；\(t_{\min}\) 131.65 µs → 估算 258.51 µs；可省流量 201.33 MB</td><td>traffic → sector → reuse → wave</td></tr>
+<tr><td>compute bound 未用 TC</td><td>H100 FP32，GEMM 4096³，B=134.22 MB，regs 64，smem 48 KB，grid 1024</td><td>AI 1024 ≫ 脊点 20.0；occ 50%；2 波，尾波 96.97%；\(t_{\min}\) 2051.33 µs。换 BF16 后 \(t_{\min}\) 138.97 µs（<b>14.76×</b>）</td><td>tc → smem</td></tr>
+<tr><td>latency bound 低 occupancy</td><td>A100，F=0.002 GFLOP，grid 64，regs 96，blockDim 512，launch 8 µs × 200</td><td>occ 25%；grid 64 &lt; 一波 108 → 尾波 59.26%；<b>launch 占比 97.88%</b> → latency bound</td><td>occ → wave → launch → sync → tc</td></tr>
+<tr><td>wave quantization 尾效应</td><td>同 §6 的 S1：B=67.11 MB，sector 100%，grid 220</td><td>AI 8.0，memory bound；尾波 50.93% → 估算 64.63 µs。grid 改 216 → 32.91 µs（<b>1.964×</b>）</td><td>traffic → wave</td></tr>
+<tr><td>寄存器 spill</td><td>A100，regs 255，blockDim 256，grid 1024，sector 25%</td><td>四资源 (1, 32, 8, 32) → occ <b>12.5%</b>；10 波，尾波 94.81%</td><td>traffic → sector → reuse → occ → spill</td></tr>
+<tr><td>已优化到位（全绿）</td><td>H100 BF16，GEMM 4096³，regs 64，smem 32 KB，grid 1056，sector 100%，分歧 0</td><td>AI 1024 &gt; 脊点 295.22；occ 50%；2 波整，尾波 <b>100%</b>；算力利用率 <b>100%</b>；launch 占比 3.47%</td><td><b>ok</b>（无明显短板）</td></tr>
+<tr><td>FP8 候选</td><td>同上但 B=33.55 MB → AI 4096</td><td>AI ≥ 4× 脊点 → 深度 compute bound，FP8 峰值翻倍可兑现</td><td>fp8</td></tr>
+<tr><td>4090 向量加法</td><td>4090 FP32，\(N=2^{25}\)，B=402.65 MB，regs 32，grid 131072</td><td>AI 0.0833 ≪ 脊点 81.94；occ <b>100%</b>；171 波，尾波 99.81%；带宽利用率 99.81%</td><td>traffic → reuse（只能减字节，算力无关）</td></tr>
+</table>
+
+<div class="keypoint"><b>注意「4090 向量加法」这一行：occupancy 100%、尾波 99.81%、带宽利用率 99.81%——三项全绿，但算力利用率只有 0.10%。</b>这不是问题，这是向量加法的<b>宿命</b>（第 0 篇 §7.1 ①）。它说明「全绿」的定义依赖于 bound 类型：memory bound kernel 的目标是打满带宽，不是打满算力。体检器据此只对 memory bound 分支推荐减流量，绝不推荐上 Tensor Core。</div>
+
+<h2 id="eng">11. 工程侧栏</h2>
+
+<div class="eng">
+
+<h3>11.1 CUTLASS 3.x 的 Hopper kernel 就是本章六件套的工业实现</h3>
+
+<p>CUTLASS 3.x 的 Hopper GEMM 把 TMA + <code>wgmma</code> + warp specialization + cluster + mbarrier 全部封装进了 <code>CollectiveMma</code> 与 <code>KernelTmaWarpSpecialized*</code> 调度策略。你不需要手写 §7 的任何 PTX——但你需要理解它们在做什么，才能选对 tile shape、cluster shape 与 stage 数。对应关系：</p>
+
+<table>
+<tr><th>本章概念</th><th>CUTLASS 3.x 里的落点</th></tr>
+<tr><td>TMA descriptor（§7.1）</td><td><code>make_tma_copy</code> / <code>SM90_TMA_LOAD</code>，由 CuTe 的 layout 自动推导 <code>CUtensorMap</code></td></tr>
+<tr><td>mbarrier 流水（§7.4）</td><td><code>PipelineTmaUmmaAsync</code>、<code>PipelineTmaWarpSpecialized</code></td></tr>
+<tr><td>warp specialization（§7.5）</td><td><code>KernelTmaWarpSpecializedPingpong</code> / <code>Cooperative</code>；producer = 1 warp，consumer = 1 或 2 warpgroup</td></tr>
+<tr><td>cluster + DSMEM（§7.2/7.3）</td><td><code>ClusterShape</code> 模板参数；<code>SM90_TMA_LOAD_MULTICAST</code> 把同一份数据广播到 cluster 内多个 CTA 的 smem</td></tr>
+<tr><td>三级 tile（第 23 章）</td><td><code>TileShape</code>（CTA）/ <code>AtomShape</code>（wgmma 指令）/ CuTe layout</td></tr>
+</table>
+
+<p>详见仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS C++ / CuTe DSL 对比</a> 与 <a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。<b>TMA multicast</b> 值得单独一提：它是 §9.3 那笔账的硬件版——同一份 A tile 不必让 cluster 内每个 CTA 各搬一遍，一次 TMA 广播到多个 CTA 的 smem，HBM 流量直接除以 cluster 尺寸。</p>
+
+<h3>11.2 FlashAttention-3 显式用了 warp specialization 与 FP8</h3>
+
+<p>FlashAttention-3 针对 Hopper 做了三件事：① <b>producer-consumer 异步</b>（TMA 载入 warp 与 <code>wgmma</code> 计算 warpgroup 分离，即 §7.5）；② <b>把 softmax 的 exp 与 GEMM 重叠</b>（利用 SFU 与 Tensor Core 是不同管线，正是 §4 ④「指令混合」的反向利用——不是消除 SFU 瓶颈，而是让它与 Tensor Core 并行）；③ <b>FP8 支持</b>（配 per-tensor scaling 与 in-kernel 转置以满足 <code>wgmma</code> 的布局约束）。论文与实现细节见仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>。本系列不引用其加速比数字作为本章的论据——那些是论文作者在特定硬件上的实测，口径与本章的教学模型不同。</p>
+
+<h3>11.3 Nsight 的实际工作流</h3>
+
+<ol>
+  <li><b>先 Systems</b>：<code>nsys profile -t cuda,nvtx,osrt ./app</code>，打开时间线。找三样东西：占总时间最长的 kernel、kernel 之间的 gap、H2D/D2H 与计算有没有重叠。<b>如果 gap 占大头，后面的一切单 kernel 优化都是次要的</b>（§5 ③）。</li>
+  <li><b>再 Compute</b>：<code>ncu --set full -k regex:kernelName -c 1 ./app</code>。先看 <code>SpeedOfLight</code> 的两个吞吐百分比与 roofline 图，交叉验证你手算的 AI/脊点判定。</li>
+  <li><b>按分支深入</b>：memory bound → <code>MemoryWorkloadAnalysis</code>（DRAM 字节、sectors/request、L2 hit rate）；compute bound → <code>ComputeWorkloadAnalysis</code>（Tensor/FMA/ALU/SFU 管线利用率）；两个都低 → <code>Occupancy</code> + <code>WarpStateStats</code>。</li>
+  <li><b>定位到行</b>：编译加 <code>-lineinfo</code>，用 <code>SourceCounters</code> 把 stall 与访存效率归因到源码行。</li>
+  <li><b>改一处，重测一次</b>。同时改多处会让你无法归因，这是 §1.1 理由②的实践版本。</li>
+</ol>
+
+<pre><code class="language-bash"># 教学示意命令，本机无 CUDA 工具链，未执行
+nsys profile -t cuda,nvtx,osrt -o timeline ./app
+ncu --set full -k regex:my_kernel -c 1 --import-source yes -o profile ./app
+ncu --section SpeedOfLight --section MemoryWorkloadAnalysis --section Occupancy ./app
+nvcc -arch=sm_90a -lineinfo -Xptxas -v -o app app.cu   # -v 打印寄存器与 spill 字节数
+</code></pre>
+
+<h3>11.4 Triton 的 num_stages 与自动 TMA</h3>
+
+<p>Triton 把本章的两件事做成了编译期参数：<code>num_stages</code> 就是 §7.5 的流水深度（编译器据此生成多缓冲与异步拷贝），<code>num_warps</code> 决定 CTA 内的 warp 数。在 Ampere 上它生成 <code>cp.async</code>，在 Hopper 上依版本生成 TMA + <code>wgmma</code>。</p>
+
+<div class="infer">Triton 对 TMA / warp specialization 的自动化程度<b>依版本而变</b>：不同版本对 <code>tl.load</code> 是否降级为 TMA、是否自动做 producer-consumer 划分、是否需要显式 <code>tl.async_task</code> 之类的标注，行为不一致。本系列不给「Triton 某版本一定自动生成 TMA」的断言。实践判据：编译后 dump PTX/SASS，看有没有 <code>cp.async.bulk.tensor</code> 与 <code>wgmma</code>；没有就说明走的是 <code>cp.async</code> + <code>mma</code> 路径。详见 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 对比</a>。</div>
+
+<h3>11.5 什么时候不该追新特性</h3>
+
+<table>
+<tr><th>判据</th><th>结论</th><th>理由</th></tr>
+<tr><td>目标卡是 A100 / RTX 4090 / 更早</td><td><b>TMA、cluster、DSMEM、wgmma、FP8 全部用不上</b></td><td>sm_90 门槛。RTX 4090 是 sm_89（Ada），有 FP8 Tensor Core 但<b>没有</b> TMA/cluster/<code>wgmma</code>——这两件事常被混为一谈</td></tr>
+<tr><td>kernel 是 memory bound</td><td>先做 §3，不要先上 TMA</td><td>TMA 省的是地址计算指令与寄存器，<b>不减少 HBM 字节数</b>。带宽瓶颈下收益接近零（multicast 除外，它确实减流量）</td></tr>
+<tr><td>kernel 很小（几 µs）、grid 不足一波</td><td>先做 §5，不要上 cluster</td><td>cluster 的共调度约束会让本来就喂不饱的机器更难调度；TMA 的 descriptor 与 mbarrier 开销可能超过收益</td></tr>
+<tr><td>1D 连续拷贝</td><td><code>cp.async</code> 或普通 vectorized load 就够</td><td>地址计算本来就只有一次加法，TMA 无用武之地（§7.1 推断框）</td></tr>
+<tr><td>需要跨 GPU 共享</td><td>cluster 帮不上</td><td>cluster 只在<b>单 GPU 的一个 GPC 内</b>。跨卡要走 NVLink/NCCL，见 <a href="pmpp-c19-multi-gpu.html">第 19 章</a> 与 <a href="../misc/collective-communication.html">集合通信指南</a></td></tr>
+<tr><td>数值精度预算紧、又没有 amax 统计基础设施</td><td>不要上 FP8</td><td>scaling 与溢出回退的工程量远大于 kernel 本身（§7.6）</td></tr>
+</table>
+
+<h3>11.6 接续阅读</h3>
+
+<p>本章的前置与落点：<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（occupancy 四资源）、<a href="pmpp-c05-memory-locality.html">第 5 章</a>（tiling 与 bank conflict）、<a href="pmpp-c06-performance.html">第 6 章</a>（sector 与分歧）、<a href="pmpp-c18-deep-learning.html">第 18 章</a>（融合与量化）、<a href="pmpp-c22-cluster.html">第 22 章</a>（streams 与 CUDA Graph）、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>（三级 tile 与 <code>wgmma</code>）。硬件参数的更多背景见 <a href="../hub/hardware.html">硬件主题</a>，全站 GPU 索引见 <a href="../hub/gpu.html">GPU 主题</a>。下一章 <a href="pmpp-c25-conclusion.html">第 25 章 结语</a> 把 25 章的能力清单收口。</p>
+
+</div>
+
+<h2 id="check">12. 自查清单</h2>
+
+<p>读完本章，下面每一条你都应当能不看上文答出来。</p>
+
+<ul class="checklist">
+  <li>拿到一个慢 kernel，第 0 步做什么？为什么不能跳过？<span class="ans">→ 算 AI = F/B 并与脊点 \(P_{\text{peak}}/\beta\) 比大小，判定 memory / compute / latency bound。跳过它就可能在一个带宽瓶颈 kernel 上花两周调 occupancy，收益为零（§1.2、§2）。</span></li>
+  <li>memory bound 的五级排查顺序是什么？为什么 ① 在 ② 前面？<span class="ans">→ ① 访存总量（tiling/融合/压缩）② 合并度（32 B sector）③ L2 命中与复用 ④ smem bank conflict ⑤ vectorized load。① 是算法层改「需要搬多少」，② 是实现层改「浪费多少」，两者相乘；先做 ② 会在 ① 改 tile 形状后返工（§3）。</span></li>
+  <li>stride = 4 的 FP32 warp 访问，sector 利用率是多少？流量放大几倍？<span class="ans">→ 32 线程 × 4 B = 128 B 有用，触及 16 个 32 B sector = 512 B，利用率 25%，流量放大 4 倍。stride 1/2/4/8 对应 100%/50%/25%/12.5%（§3.2，与 <code>pmpp_checks.py</code> 的 <code>sectors()</code> 一致）。</span></li>
+  <li>为什么「sector 利用率低」不能在 \(t_{\min}=B/\beta\) 之外再乘一次惩罚？<span class="ans">→ 若 \(B\) 已是实测 HBM 流量，浪费字节已计入 \(B\)，再乘 \(1/u\) 是双重计数。\(u\) 的正确用途是诊断：修好合并度后 \(B\) 可降到 \(Bu\)（§3.1 陷阱、§10 口径声明）。</span></li>
+  <li>compute bound 的五级顺序？为什么换精度之后必须重判 bound？<span class="ans">→ ① Tensor Core ② 降精度 ③ warp 分歧 ④ 指令混合（FMA/SFU）⑤ ILP 与 coarsening。降精度把脊点推高（H100 FP32 20 → BF16 295），原来 compute bound 的 kernel 可能翻成 memory bound，此时继续优化算力无效（§4.1）。</span></li>
+  <li>A100 上 grid = 220、每 SM 驻留 2 个 CTA，尾波利用率是多少？时间惩罚几倍？怎么修？<span class="ans">→ 一波容量 108×2 = 216，\(\lceil 220/216 \rceil = 2\) 波，利用率 220/432 = 50.93%，惩罚 1.964×。修：grid 改 216 或 432，或 persistent + split-K/stream-K（只固定 grid 不切细任务无效，§5.2 陷阱、§6.5）。</span></li>
+  <li>occupancy 100% 但算力利用率 0.1%，是 bug 吗？<span class="ans">→ 不是。向量加法 AI = 0.0833，是极端 memory bound，它的目标是打满带宽而非算力。occupancy 高 ≠ 快，判据是 SpeedOfLight 的两个吞吐百分比（§2.3 陷阱、§10.1）。</span></li>
+  <li>TMA 解决什么问题？它减少 HBM 流量吗？<span class="ans">→ 把多维地址计算与边界处理从线程搬进硬件 DMA，单线程发一条 <code>cp.async.bulk.tensor</code> 搬整个 box，省寄存器与发射槽。<b>不减少 HBM 字节数</b>（multicast 除外）。所以 memory bound kernel 上收益接近零（§7.1、§11.5）。</span></li>
+  <li>cluster 的 portable 上限是几个 CTA？它放宽单 CTA 的 smem 配额吗？<span class="ans">→ 8 个（H100 非 portable 可到 16，需 opt-in，挂推断）。<b>不放宽</b>：单 CTA 仍受单 SM 上限（H100 228 KB）；cluster 提供的是更大的<b>可寻址池</b>，让你能用别人的配额（§7.2、§9.3）。</span></li>
+  <li>§9.3 的账里，cluster(2) 把 B tile 拆半后，每 CTA smem 从多少降到多少？驻留 CTA 数怎么变？<span class="ans">→ 4 stage × 32 KB = 128 KB 降到 4 stage × 24 KB = 96 KB；\(\lfloor 228/128 \rfloor = 1\) 变 \(\lfloor 228/96 \rfloor = 2\)，occupancy 从 12.5% 升到 25%（regs 128、blockDim 256 时寄存器上限也是 2）。</span></li>
+  <li>warp specialization 的 stage 数受哪两个约束？<span class="ans">→ 下界 \(\lceil t_{\text{load}}/t_{\text{compute}} \rceil + 1\)（掩盖载入延迟），上界 \(\lfloor S_{sm}/\text{每 stage smem} \rfloor\)（装得下）。例：0.6/0.28 → 4 级；每级 24 KB → 96 KB ≤ 228 KB（§7.5）。</span></li>
+  <li>FP8 对 memory bound 算子的收益来自哪里？<span class="ans">→ 不是算力翻倍（1979 vs 989 TFLOPS 拿不到），而是<b>字节减半</b>：BF16 → FP8 让 \(B\) 减半，\(t=B/\beta\) 减半。且 FP8 脊点 590.75 比 BF16 的 295.22 更高，会把更多算子推进 memory bound 区（§7.6 陷阱）。</span></li>
+  <li>为什么 FP8 需要 amax 统计？delayed scaling 解决什么？<span class="ans">→ E4M3 最大 448，必须 per-tensor scale 把张量压进可表示范围，scale 由 amax 定。amax 是一次归约（第 10 章），4096² 张量读一遍 33.55 MB，占同规模 GEMM 理想流量的 25%。delayed scaling 用历史 amax 窗口摊掉这笔开销，代价是 scale 滞后于分布突变（§7.6）。</span></li>
+  <li>Nsight Systems 与 Nsight Compute 的分工？先用哪个？<span class="ans">→ Systems 看整条时间线（哪个 kernel 占时间、有没有 gap、拷贝与计算是否重叠）；Compute 看单 kernel 的硬件计数器（SpeedOfLight / MemoryWorkloadAnalysis / Occupancy / WarpStateStats / SourceCounters）。<b>先 Systems</b>：若 gap 占大头，单 kernel 优化都是次要的（§2.3、§11.3）。</span></li>
+</ul>
+
+<h2 id="ex">13. 习题</h2>
+
+<ol>
+  <li><b>排查顺序辨析。</b>某 kernel 在 H100 上：AI = 40，精度口径为 BF16 Tensor，sector 利用率 50%，occupancy 25%，grid = 270（每 SM 驻留 2 CTA），launch 占比 2%。(a) 判 bound。(b) 给出前两条该做的优化及理由。(c) 若有人建议「先把 occupancy 拉到 50%」，评价这个建议。(d) 若把精度换成 FP8，bound 会变吗？</li>
+  <li><b>cluster smem 账。</b>H100，A tile \(128\times128\) BF16、B tile \(128\times128\) BF16，stage 数 3。(a) 不用 cluster 时每 CTA smem 多少 KB？每 SM 驻留几个 CTA？(b) 用 cluster(2) 把 B 拆半后呢？(c) 若 blockDim = 256、每线程 128 寄存器，两种方案的 occupancy 各是多少？(d) cluster 内一个 CTA 可寻址的 smem 池是多大？</li>
+  <li><b>wave quantization 与 tile 尺寸联动。</b>A100（108 SM），某 GEMM 每 SM 驻留 2 个 CTA。输出矩阵 \(M=N=4096\)，CTA tile 为正方形边长 \(t\)。(a) \(t=128\) 时 grid 是多少？尾波利用率？(b) \(t=64\) 时呢？(c) 从「复用」角度 \(t\) 越大越好，从「尾波」角度呢？给出一个同时兼顾两者的 \(t\)（提示：让 grid 接近 216 的整数倍）。</li>
+  <li><b>合并度与总流量的净收益。</b>某 kernel 读一个 \(4096\times4096\) 的 FP32 矩阵 B，访问 stride = 2（sector 利用率 50%）。方案 A：先跑一个 transpose kernel 把 B 转置（读一遍写一遍），主 kernel 再 stride-1 读转置后的 B。方案 B：不转置，主 kernel 载入 smem 后在 smem 里转置。(a) 分别算两方案相对「朴素 stride-2 直接读」的 HBM 流量。(b) 哪个是净正收益？(c) 用 §1.2 的判据说明。</li>
+  <li><b>诚实性辨析。</b>下面五句话哪些可以合法写进本系列，哪些不可以？说明理由。(a)「原书在第 24 章给出了 TMA 的完整示例」；(b)「本章对应 PMPP 第 5 版第 24 章 Advanced practices」；(c)「我们在 H100 上实测 warp specialization 带来 1.4× 加速」；(d)「按表 0-1，H100 FP8 稠密峰值 1979 TFLOPS，是 BF16 的 2.00 倍」；(e)「DSMEM 带宽约 12 TB/s」。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) H100 BF16 脊点 = 989/3.35 = <b>295.22</b>。AI = 40 ≪ 295.22 → <b>memory bound</b>。(b) 第一条：<b>减访存总量</b>（§3 ①）——AI 只有脊点的 13.5%，说明数据被反复搬运或中间结果被物化，做 tiling / 融合。第二条：<b>修合并度</b>（§3 ②）——sector 利用率 50% 意味着实测流量里一半是废物，改成连续访问可让 \(B\) 减半、AI 翻倍到 80。(c) <b>不建议先做</b>。memory bound 时 occupancy 25% 可能已经足够打满带宽；且提高 occupancy 会压缩每线程寄存器，可能触发 spill 反而增加 HBM 流量（§4 陷阱二）。正确顺序是先减流量，再看 SpeedOfLight 的 Memory Throughput 是否已接近上限，只有确认「带宽没打满且 stall 原因是 Long Scoreboard」时才动 occupancy。(d) FP8 脊点 = 1979/3.35 = <b>590.75</b>，AI = 40 仍远小于它 → <b>还是 memory bound</b>，而且更深。所以换 FP8 拿不到算力翻倍的收益，只能拿到字节减半的收益（若数据真的以 FP8 存放）。</li>
+  <li>A tile \(128\times128\times2 = 32768\) B = <b>32 KB</b>；B tile 同样 <b>32 KB</b>。(a) 不用 cluster：每 stage \(32+32=64\) KB，3 stage = <b>192 KB</b>。\(\lfloor 228/192 \rfloor = \mathbf{1}\) 个 CTA/SM。(b) cluster(2) 拆 B：每 stage \(32+16=48\) KB，3 stage = <b>144 KB</b>。\(\lfloor 228/144 \rfloor = \mathbf{1}\)——<b>仍然是 1</b>！因为 \(2\times144 = 288 &gt; 228\)。这是一个重要的反例：<b>cluster 拆半不一定能翻倍驻留数</b>，要看拆完是否跨过 \(\lfloor S_{sm}/S_b \rfloor\) 的台阶。要拿到 2 个 CTA/SM 需 \(S_b \le 114\) KB，即 stage 数降到 2（\(2\times48=96\) KB → \(\lfloor 228/96 \rfloor = 2\)）。(c) 寄存器上限 \(65536/(128\times256) = 2\)，线程上限 \(2048/256 = 8\)，block 上限 32。192 KB 方案：min(2, 1, 8, 32) = 1 → 8 warp → <b>12.5%</b>；144 KB 方案：min(2, 1, 8, 32) = 1 → 同样 <b>12.5%</b>；改成 2 stage 的 96 KB 方案：min(2, 2, 8, 32) = 2 → 16 warp → <b>25%</b>。(d) cluster(2) 且每 CTA 144 KB 时，可寻址池 \(2\times144 = \mathbf{288}\) KB——<b>超过了单 SM 的 228 KB</b>，这正是 cluster 的价值：池可以大于单 SM 配额，因为它横跨两个 SM。但每个 CTA 自己仍只申请 144 KB ≤ 228 KB。</li>
+  <li>一波容量 \(108\times2 = 216\)。(a) \(t=128\)：grid \(= (4096/128)^2 = 32^2 = \mathbf{1024}\)。\(\lceil 1024/216 \rceil = 5\) 波，槽位 \(5\times216 = 1080\)，利用率 \(1024/1080 = \mathbf{94.81\%}\)，惩罚 1.0547×。(b) \(t=64\)：grid \(= 64^2 = \mathbf{4096}\)。\(\lceil 4096/216 \rceil = 19\) 波，槽位 4104，利用率 \(4096/4104 = \mathbf{99.81\%}\)，惩罚 1.002×。(c) 复用角度：tile 越大，A/B 在片上被复用越充分，HBM 流量越小（第 5 章：tiled GEMM 流量 \(\propto 1/t\)），所以 \(t=128\) 优于 \(t=64\)。尾波角度：\(t=64\) 的 grid 更大，相对尾波损失更小。<b>两者冲突</b>。能不能靠改 tile 尺寸让 grid 正好是 216 的倍数？<b>这个例子里不能</b>：4096 的约数全是 2 的幂，所以 \(4096/t\) 必是 2 的幂，grid \(=(4096/t_m)(4096/t_n)\) 也必是 2 的幂；而 \(216 = 2^3\times3^3\) 含因子 27，2 的幂永远不可能被 27 整除。<b>这正是 persistent / stream-K 调度存在的理由</b>。但要注意一个常见误解：把 grid 固定成 216（正好一波）、1024 个 tile 静态分下去，得到 160 个 CTA 各 5 个 tile、56 个各 4 个（\(160\times5+56\times4=1024\)），makespan 仍是 5 个 tile 的时间，相对理想 \(1024/216=4.7407\) 仍差 <b>1.0547×</b>——<b>persistent 本身并不消除量化</b>，它省掉的是第二波的重新调度与重新载入。真正抹平尾波的是 <b>stream-K</b>：把余下 tile 的 K 维切开分给空闲 CTA，让每个 CTA 的总工作量都趋近 4.7407 个 tile。<b>结论：大 tile 保住复用，stream-K 保住尾波</b>，这也是 CUTLASS 的 stream-K / persistent 调度在做的事。</li>
+  <li>设矩阵 \(4096^2 = 16777216\) 元素，FP32 每元素 4 B，一遍完整读 = \(67108864\) B = 67.11 MB。朴素 stride-2 读：sector 利用率 50% → 实际流量 \(2\times67.11 = \mathbf{134.22}\) MB。<br>(a) <b>方案 A</b>：transpose kernel 读 67.11 MB + 写 67.11 MB = 134.22 MB（假设转置本身合并良好），主 kernel stride-1 读 67.11 MB → 合计 <b>201.33 MB</b>。<b>方案 B</b>：主 kernel 仍 stride-2 读入 smem（134.22 MB），在 smem 里转置后计算，<b>不产生额外 HBM 流量</b> → 合计 <b>134.22 MB</b>。若方案 B 还能通过改线程映射让载入本身合并（例如按列分块载入），则可进一步降到 67.11 MB。<br>(b) 相对朴素 134.22 MB：方案 A 是 \(201.33/134.22 = \mathbf{1.5\times}\) <b>更慢</b>（净负收益 50%）；方案 B 是 \(1.0\times\)（不亏），若载入也修合并则 \(0.5\times\)（净正收益 2×）。<br>(c) §1.2 判据：<b>额外流量必须小于被消除的浪费流量</b>。方案 A 的额外流量 = 134.22 MB（转置的读+写），被消除的浪费 = 134.22 − 67.11 = 67.11 MB。\(134.22 &gt; 67.11\) → 净负。方案 B 的额外 HBM 流量 = 0 → 恒不亏。<b>这就是为什么「在 smem 里转置」是标准做法</b>（第 5、6、23 章），也是为什么 CUTLASS 用 swizzle 布局而不是真的转置数据。</li>
+  <li>(a) <b>不可以</b>——原书正文未获取，不知道第 24 章里有什么示例，编造内容违反章级引用纪律。(b) <b>可以</b>——章号与章标题取自公开目录，属章级对应，且 <code>.meta</code> 已声明「仅目录级对应，原书正文未获取」。(c) <b>不可以</b>——本机 darwin/arm64，无 nvcc 无 NVIDIA GPU，未编译未运行，「我们实测」是虚假声明。若要引用 1.4× 必须归给具体论文/项目并给链接，且说明其硬件与口径。(d) <b>可以</b>——1979 与 989 都是表 0-1 收录的官方 datasheet 稠密值，比值 2.0010 是纯算术，标明输入即合规。(e) <b>不可以</b>——NVIDIA 未公布可直接引用的 DSMEM 带宽规格常数，「约 12 TB/s」是编造。正确写法是 §7.3 的定性推断框：远高于 HBM、低于本地 smem，并挂 <code>.infer</code>。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 24 章 Advanced practices</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，小节划分为本系列自拟）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Thread Block Clusters、Distributed Shared Memory、Tensor Memory Accelerator (TMA)、Asynchronous Barrier、<code>cp.async</code> / <code>cuda::pipeline</code>、Cooperative Groups（<code>cluster_group</code>、<code>map_shared_rank</code>）、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA Driver API</i> — <code>cuTensorMapEncodeTiled</code>、<code>CUtensorMap</code>、swizzle / interleave / OOB fill 枚举。<a href="https://docs.nvidia.com/cuda/cuda-driver-api/">docs.nvidia.com/cuda/cuda-driver-api</a>。</li>
+  <li>NVIDIA. <i>Parallel Thread Execution ISA</i> — <code>cp.async.bulk.tensor</code>、<code>cp.async</code>、<code>mbarrier</code>（含 <code>arrive.expect_tx</code> / <code>try_wait.parity</code>）、<code>mapa</code>、<code>ld.shared::cluster</code>、<code>wgmma.mma_async</code>、<code>setmaxnreg</code>、<code>tcgen05</code>。<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">docs.nvidia.com/cuda/parallel-thread-execution</a>。本章所有 PTX 片段为教学简化示意，操作数与修饰符以该文档为准。</li>
+  <li>NVIDIA. <i>NVIDIA H100 Tensor Core GPU Architecture</i>（Hopper GH100 白皮书）— TMA、thread block cluster、DSMEM、第四代 Tensor Core、FP8 与 Transformer Engine、GPC 内 SM 组织。</li>
+  <li>NVIDIA. <i>NVIDIA A100 Tensor Core GPU Architecture</i>（Ampere GA100 白皮书）— <code>cp.async</code>、BF16/TF32、2:4 结构化稀疏、第三代 Tensor Core、L2 residency control。</li>
+  <li>NVIDIA. <i>NVIDIA Blackwell Architecture</i> 公开资料 — 第五代 Tensor Core、FP4/FP6 与 MX 微缩放格式、Tensor Memory。<b>本章 §8 的 Blackwell 行仅作定性演进说明，未纳入任何数值推算</b>。</li>
+  <li>NVIDIA. <i>Nsight Compute</i> 文档 — section 与 metric 名（SpeedOfLight、MemoryWorkloadAnalysis、Occupancy、WarpStateStats、SourceCounters、LaunchStats、ComputeWorkloadAnalysis）与 stall 原因名。<a href="https://docs.nvidia.com/nsight-compute/">docs.nvidia.com/nsight-compute</a>。本章只引用名字，不引用任何测量值。</li>
+  <li>NVIDIA. <i>Nsight Systems</i> 文档 — 时间线采集、CUDA API / kernel / memcpy 追踪、NVTX。<a href="https://docs.nvidia.com/nsight-systems/">docs.nvidia.com/nsight-systems</a>。</li>
+  <li>NVIDIA. <i>CUTLASS</i> 仓库 — Hopper <code>CollectiveMma</code>、<code>KernelTmaWarpSpecialized*</code>、<code>PipelineTmaUmmaAsync</code>、<code>SM90_TMA_LOAD_MULTICAST</code>、<code>ClusterShape</code>。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a>。</li>
+  <li>Shah, Bikshandi, Zhang, Thakkar, Ramani, Dao. <i>FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</i>. arXiv:2407.08608 — warp specialization、GEMM/softmax 重叠、FP8 attention 的出处。本仓库详解见 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>。</li>
+  <li>Williams, Waterman, Patterson. <i>Roofline: An Insightful Visual Performance Model for Multicore Architectures</i>. CACM 2009 — §2 判 bound 的模型出处。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html">第 0 篇</a>（表 0-1 / 0-2 硬件常数、§7 roofline 账本、§8 checklist 总览）；<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>、<a href="pmpp-c05-memory-locality.html">第 5 章</a>、<a href="pmpp-c06-performance.html">第 6 章</a>、<a href="pmpp-c08-stencil.html">第 8 章</a>、<a href="pmpp-c10-reduction.html">第 10 章</a>、<a href="pmpp-c18-deep-learning.html">第 18 章</a>、<a href="pmpp-c22-cluster.html">第 22 章</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</li>
+  <li>本仓库报告：<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS C++ / CuTe DSL 对比</a>、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>、<a href="../misc/collective-communication.html">集合通信零基础指南</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../hub/hardware.html">硬件主题</a>、<a href="../hub/gpu.html">GPU 主题</a>。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> — 本章复用其中已验证的 <code>occupancy()</code>（四资源 min）与 <code>sectors()</code>（32 B sector 计数）口径与断言值；§6.8 与 §9.4 的 python 片段为本机实跑，输出逐字粘贴。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c25-conclusion.html">第 25 章 Conclusion</a>——全系列收口：25 章的能力自查图、从「会写 kernel」到「会读 CUTLASS / FlashAttention 源码」的阅读路线、以及官方文档与开源项目的下一步清单。本章的排查流程与 Hopper 六件套，是那份清单里「进阶实践」一栏的全部内容。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 24 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var HW = {
+    a100: { sm: 108, regs: 65536, smem: 164, tsm: 2048, wsm: 64, bsm: 32, bw: 2039.0 },
+    h100: { sm: 132, regs: 65536, smem: 228, tsm: 2048, wsm: 64, bsm: 32, bw: 3350.0 },
+    '4090': { sm: 128, regs: 65536, smem: 100, tsm: 1536, wsm: 48, bsm: 24, bw: 1008.0 }
+  };
+  var PEAK = {
+    fp32: { a100: 19.5, h100: 67.0, '4090': 82.6 },
+    tf32: { a100: 156.0, h100: 494.0, '4090': 82.6 },
+    bf16: { a100: 312.0, h100: 989.0, '4090': 165.2 },
+    fp8: { a100: 0, h100: 1979.0, '4090': 330.3 }
+  };
+  var PREC_NAME = { fp32: 'FP32 CUDA core', tf32: 'TF32 Tensor', bf16: 'BF16/FP16 Tensor', fp8: 'FP8 Tensor' };
+  var GPU_NAME = { a100: 'A100', h100: 'H100', '4090': 'RTX 4090' };
+
+  function model(p) {
+    var h = HW[p.gpu];
+    var fallback = (p.gpu === 'a100' && p.prec === 'fp8');
+    var peak = fallback ? PEAK.bf16.a100 : PEAK[p.prec][p.gpu];
+    var F = p.flopsGF * 1e9, B = p.bytesMB * 1e6;
+    var ai = F / B, ridge = peak * 1e12 / (h.bw * 1e9);
+    var attain = Math.min(peak, ai * h.bw / 1000);
+    var tRoof = F / (attain * 1e12) * 1e6;
+    var byReg = p.regs > 0 ? Math.floor(h.regs / (p.regs * p.blockDim)) : h.bsm;
+    var bySmem = p.smemKB > 0 ? Math.floor(h.smem / p.smemKB) : h.bsm;
+    var byThr = Math.floor(h.tsm / p.blockDim);
+    var blocks = Math.min(byReg, bySmem, byThr, h.bsm);
+    var warps = Math.floor(blocks * p.blockDim / 32);
+    var occ = warps / h.wsm;
+    var cap = h.sm * blocks;
+    var waves = cap > 0 ? Math.ceil(p.grid / cap) : 0;
+    var wu = waves > 0 ? p.grid / (waves * cap) : 0;
+    var su = p.suPct / 100, dv = p.divPct / 100;
+    var etaB = ai < ridge ? 1 : (1 - dv);
+    var saveMB = B * (1 - su) / 1e6;
+    var tRoofFix = tRoof * su;
+    var eta = etaB * wu;
+    var tK = eta > 0 ? tRoof / eta : Infinity;
+    var tTot = p.nk * (tK + p.launchUs);
+    var ls = tTot > 0 && isFinite(tTot) ? p.nk * p.launchUs / tTot : 0;
+    var bwU = isFinite(tK) && tK > 0 ? (B / (tK * 1e-6)) / (h.bw * 1e9) : 0;
+    var cmU = isFinite(tK) && tK > 0 ? (F / (tK * 1e-6)) / (peak * 1e12) : 0;
+    var bound;
+    if (blocks === 0) bound = 'latency';
+    else if (ls >= 0.25) bound = 'latency';
+    else if (occ < 0.25 && p.grid <= cap) bound = 'latency';
+    else bound = ai < ridge ? 'memory' : 'compute';
+    var R = {
+      nolaunch: blocks === 0,
+      traffic: bound === 'memory',
+      sector: su < 0.90,
+      reuse: bound === 'memory' && ai < ridge * 0.5,
+      tc: p.prec === 'fp32',
+      fp8: p.gpu === 'h100' && p.prec === 'bf16' && bound === 'compute' && ai >= ridge * 4,
+      div: dv > 0.05,
+      occ: occ < 0.50,
+      wave: wu < 0.90,
+      launch: ls >= 0.10,
+      sync: bound === 'latency',
+      spill: p.regs > 128,
+      smem: p.smemKB > 0 && bySmem === blocks && blocks > 0
+    };
+    var ORD = {
+      memory: ['nolaunch', 'traffic', 'sector', 'reuse', 'smem', 'wave', 'occ', 'launch', 'div', 'spill'],
+      compute: ['nolaunch', 'tc', 'fp8', 'div', 'occ', 'wave', 'sector', 'launch', 'spill', 'smem'],
+      latency: ['nolaunch', 'occ', 'wave', 'launch', 'sync', 'spill', 'smem', 'traffic', 'sector', 'tc', 'div']
+    };
+    var recs = [], ord = ORD[bound];
+    for (var i = 0; i < ord.length; i++) if (R[ord[i]]) recs.push(ord[i]);
+    if (recs.length === 0) recs.push('ok');
+    return { peak: peak, fallback: fallback, ai: ai, ridge: ridge, attain: attain, tRoof: tRoof,
+      limits: [byReg, bySmem, byThr, h.bsm], blocks: blocks, warps: warps, occ: occ, cap: cap,
+      waves: waves, wu: wu, etaB: etaB, eta: eta, tK: tK, tTot: tTot, ls: ls, bwU: bwU, cmU: cmU,
+      bound: bound, recs: recs, sm: h.sm, wsm: h.wsm, saveMB: saveMB, tRoofFix: tRoofFix, su: su, dv: dv };
+  }
+
+  var SHORT = {
+    nolaunch: '寄存器超限，放不下 CTA', traffic: '减少访存总量（tiling/融合）',
+    sector: '修合并度（sector 利用率低）', reuse: '提高 L2 / smem 复用',
+    tc: '上 Tensor Core（mma/wgmma）', fp8: '评估 FP8（峰值翻倍）',
+    div: '消除 warp 分歧', occ: '查 occupancy 限制项',
+    wave: 'grid 对齐到 wave 整数倍', launch: 'CUDA Graph / 融合减 launch',
+    sync: '查同步与依赖链', spill: '查寄存器 spill',
+    smem: 'smem 是 occupancy 限制项', ok: '无明显短板'
+  };
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function num(id, d) { var v = parseFloat(g(id).value); return isFinite(v) ? v : d; }
+  function fmt(x) {
+    if (!isFinite(x)) return '∞';
+    if (x >= 1000) return x.toFixed(0);
+    if (x >= 100) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(3);
+    return x.toFixed(4);
+  }
+  function us(x) {
+    if (!isFinite(x)) return '∞';
+    if (x >= 1e6) return (x / 1e6).toFixed(2) + ' s';
+    if (x >= 1000) return (x / 1000).toFixed(2) + ' ms';
+    return x.toFixed(2) + ' µs';
+  }
+  function shortUs(x) {
+    if (!isFinite(x)) return '∞';
+    if (x >= 1000) return (x / 1000).toFixed(2) + ' ms';
+    return x.toFixed(1) + ' µs';
+  }
+  function pct(x) { return isFinite(x) ? (x * 100).toFixed(2) + '%' : '—'; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  function params() {
+    return {
+      flopsGF: Math.max(num('c24s-flops', 0), 1e-9),
+      bytesMB: Math.max(num('c24s-bytes', 0), 1e-9),
+      gpu: g('c24s-gpu').value, prec: g('c24s-prec').value,
+      regs: Math.max(Math.round(num('c24s-regs', 0)), 0),
+      smemKB: Math.max(num('c24s-smem', 0), 0),
+      blockDim: Math.min(Math.max(Math.round(num('c24s-block', 256)), 1), 1024),
+      grid: Math.max(Math.round(num('c24s-grid', 1)), 1),
+      suPct: Math.min(Math.max(num('c24s-sector', 100), 1), 100),
+      divPct: Math.min(Math.max(num('c24s-div', 0), 0), 99),
+      launchUs: Math.max(num('c24s-launch', 0), 0),
+      nk: Math.max(Math.round(num('c24s-nk', 1)), 1)
+    };
+  }
+
+  function recText(id, r, p) {
+    var lim = ['寄存器', '共享内存', '线程数', 'block 上限'];
+    var bind = 0;
+    for (var i = 0; i < 4; i++) if (r.limits[i] === r.blocks) { bind = i; break; }
+    switch (id) {
+      case 'nolaunch': return '<b>放不下任何 CTA</b>：四资源上限为 (' + r.limits.join(', ') + ')，寄存器或 smem 超限，kernel 无法启动。降 regs / 减 smem / 减 blockDim。';
+      case 'traffic': return '<b>减少访存总量</b>：AI = ' + fmt(r.ai) + ' &lt; 脊点 ' + fmt(r.ridge) + '，带宽先耗尽。优先做 tiling（第 5 章）、算子融合（第 18 章）、更窄的数据类型。此时提高算力无效。';
+      case 'sector': return '<b>修合并度</b>：sector 利用率 ' + (r.su * 100).toFixed(1) + '%，实测流量里有 <b>' + r.saveMB.toFixed(3) + ' MB</b> 是浪费。改成连续访问后 B 可降到 ' + (p.bytesMB * r.su).toFixed(3) + ' MB，t_roof 从 ' + us(r.tRoof) + ' 降到 ' + us(r.tRoofFix) + '（第 6 章）。';
+      case 'reuse': return '<b>提高复用</b>：AI 不到脊点的一半（' + fmt(r.ai) + ' vs ' + fmt(r.ridge * 0.5) + '），说明数据被反复从 HBM 读。查 L2 命中率、CTA 光栅化顺序、smem tiling（第 5 章）。';
+      case 'tc': return '<b>上 Tensor Core</b>：当前按 FP32 CUDA core 计峰值 ' + r.peak + ' TFLOPS。若算子是矩阵乘，改 mma / wgmma 后峰值可跳一个量级（表 0-1）。<i>注意：elementwise / 归约类算子用不了 Tensor Core，此建议需按算子类型过滤。</i>';
+      case 'fp8': return '<b>评估 FP8</b>：AI = ' + fmt(r.ai) + ' ≥ 4× 脊点 ' + fmt(r.ridge) + '，深度 compute bound。H100 FP8 稠密 1979 TFLOPS 是 BF16 的 2.00 倍，需 amax 统计 + per-tensor scaling（第 10、18 章）。';
+      case 'div': return '<b>消除 warp 分歧</b>：分歧比例 ' + (r.dv * 100).toFixed(1) + '%，估算损失同比例算力。改谓词化 / 查表 / 无分歧归约（第 6、10 章）。';
+      case 'occ': return '<b>查 occupancy 限制项</b>：当前 ' + pct(r.occ) + '，限制项是<b>' + lim[bind] + '</b>（上限 ' + r.blocks + ' CTA/SM）。memory bound 时高 occupancy 未必有收益，先看 SpeedOfLight（§2.3 陷阱）。';
+      case 'wave': return '<b>修 wave quantization</b>：grid ' + p.grid + ' / 每波容量 ' + r.cap + ' → ' + r.waves + ' 波，尾波利用率 ' + pct(r.wu) + '。把 grid 对齐到 ' + r.cap + ' 的整数倍（如 ' + (r.waves * r.cap) + '），或改 persistent + split-K/stream-K（§5.2 陷阱）。';
+      case 'launch': return '<b>减少 launch 开销</b>：launch 占总时间 ' + pct(r.ls) + '（' + p.nk + ' 次 × ' + p.launchUs + ' µs）。用 CUDA Graph（第 22 章）或融合 kernel。';
+      case 'sync': return '<b>查同步与依赖</b>：__syncthreads 频率、grid sync、长依赖链会让 warp 停在 Barrier / Wait / Long Scoreboard（WarpStateStats）。用双缓冲（§9.1）或 warp 级原语替代 block 级同步。';
+      case 'spill': return '<b>查寄存器 spill</b>：每线程 ' + p.regs + ' 个寄存器。用 <code>nvcc -Xptxas -v</code> 看 spill stores / loads 字节数；降到 128 以下通常能明显改善 occupancy（§4 陷阱二）。';
+      case 'smem': return '<b>smem 是 occupancy 限制项</b>：每 CTA ' + p.smemKB + ' KB，每 SM 只放下 ' + r.blocks + ' 个。减小 tile、减 stage 数、或用 cluster 拆分 B tile（§7.2 / §9.3）。';
+      default: return '<b>无明显短板</b>：合并度、occupancy、wave 对齐、launch 占比都在阈值内。下一步只能靠算法层减少工作量，或换更窄的数值格式。';
+    }
+  }
+
+  function render() {
+    var p = params(), r = model(p), h = HW[p.gpu];
+    var bn = { memory: 'memory bound', compute: 'compute bound', latency: 'latency bound' }[r.bound];
+    var bcls = r.bound === 'compute' ? 'okv' : 'warnv';
+    var html = '';
+    html += card('算术强度 AI', fmt(r.ai), 'F / B，B 为实测 HBM 流量', r.ai < r.ridge ? 'warnv' : 'okv');
+    html += card('脊点 AI_ridge', fmt(r.ridge), GPU_NAME[p.gpu] + ' · ' + PREC_NAME[p.prec] + '（表 0-1/0-2）');
+    html += card('bound 判定', bn, r.bound === 'latency' ? '机器没被喂满，roofline 之外' : (r.ai < r.ridge ? 'AI < 脊点 → 减字节' : 'AI ≥ 脊点 → 提算力'), bcls);
+    html += card('occupancy', pct(r.occ), r.warps + ' / ' + h.wsm + ' warp，' + r.blocks + ' CTA/SM', r.occ < 0.25 ? 'warnv' : '');
+    html += card('四资源上限', r.limits.join(' / '), 'reg / smem / thr / blk（CTA per SM）');
+    html += card('wave 数', String(r.waves), 'grid ' + p.grid + ' / 每波容量 ' + r.cap);
+    html += card('尾 wave 利用率', pct(r.wu), r.waves > 0 ? '槽位 ' + (r.waves * r.cap) + '，实占 ' + p.grid : '放不下 CTA', r.wu < 0.9 ? 'warnv' : 'okv');
+    html += card('有效带宽利用率', pct(r.bwU), 'B / t_est / 峰值带宽 ' + h.bw + ' GB/s', r.bwU < 0.5 && r.bound === 'memory' ? 'warnv' : '');
+    html += card('有效算力利用率', pct(r.cmU), 'F / t_est / 峰值 ' + r.peak + ' TFLOPS', r.cmU < 0.5 && r.bound === 'compute' ? 'warnv' : '');
+    html += card('理论最短 t_roof', us(r.tRoof), 'F / min(P_peak, AI·β)，下界');
+    html += card('估算实际 t_est', us(r.tK), 't_roof / η，η = ' + pct(r.eta) + '（教学模型）', r.eta < 0.6 ? 'warnv' : '');
+    html += card('合并度可省流量', r.saveMB.toFixed(3) + ' MB', '修好后 t_roof → ' + us(r.tRoofFix), r.su < 0.9 ? 'warnv' : 'okv');
+    g('c24dm-out').innerHTML = html;
+
+    var lim = ['寄存器', '共享内存', '线程数', 'block 上限'], bind = 0;
+    for (var i = 0; i < 4; i++) if (r.limits[i] === r.blocks) { bind = i; break; }
+    var note = '限制项：' + lim[bind] + '（' + r.blocks + ' CTA/SM）。';
+    if (r.fallback) note += ' A100 无 FP8 Tensor Core，已按 BF16 稠密峰值 312 TFLOPS 计（表 0-1）。';
+    note += ' 全程 ' + p.nk + ' 次 launch，总时间 ' + us(r.tTot) + '，launch 占比 ' + pct(r.ls) + '。';
+    note += ' 估算时间为教学模型输出，非实测；建议列表是通用规则，须按算子类型过滤。';
+    txt('c24dm-note', note);
+
+    var rl = '';
+    for (var j = 0; j < r.recs.length; j++) {
+      var cls = r.recs[j] === 'ok' ? 'okv' : (j < 2 ? 'warnv' : '');
+      rl += '<li><span class="' + cls + '">' + recText(r.recs[j], r, p) + '</span></li>';
+    }
+    g('c24dm-recs').innerHTML = rl;
+
+    var colors = ['#b3261e', '#2456c4', '#2456c4', '#2456c4'];
+    for (var k = 0; k < 4; k++) {
+      var w = Math.max(Math.min(r.limits[k], 32) / 32 * 300, 1);
+      set('c24dm-b' + k, 'width', w.toFixed(2));
+      set('c24dm-b' + k, 'fill', r.limits[k] === r.blocks ? '#b3261e' : '#2456c4');
+      txt('c24dm-v' + k, r.limits[k] + ' blocks');
+    }
+    var mx = 160 + Math.min(r.blocks, 32) / 32 * 300;
+    set('c24dm-minline', 'x1', mx.toFixed(2)); set('c24dm-minline', 'x2', mx.toFixed(2));
+    var lx = Math.max(75, Math.min(mx, 505));
+    set('c24dm-mintxt', 'x', lx.toFixed(2));
+    txt('c24dm-mintxt', 'min = ' + r.blocks + ' blocks/SM');
+    txt('c24dm-occ', 'occupancy = ' + pct(r.occ) + '（' + r.warps + ' / ' + h.wsm + ' warp）');
+
+    set('c24dm-wavebar', 'width', Math.max(r.wu * 270, 1).toFixed(2));
+    set('c24dm-wavebar', 'fill', r.wu < 0.9 ? '#e8862a' : '#2f9e63');
+    txt('c24dm-wavetxt', r.waves + ' 波 · 利用率 ' + (r.wu * 100).toFixed(1) + '%');
+    txt('c24dm-captxt', 'grid ' + p.grid + ' / 每波 ' + r.cap);
+    txt('c24dm-bound', bn);
+    set('c24dm-bound', 'fill', r.bound === 'compute' ? '#1f7a49' : '#b3261e');
+    txt('c24dm-etatxt', '综合效率 η = ' + (r.eta * 100).toFixed(1) + '%');
+    txt('c24dm-timetxt', 't_roof ' + shortUs(r.tRoof) + ' → 估算 ' + shortUs(r.tK));
+    txt('c24dm-rec0', '优先级 1：' + SHORT[r.recs[0]]);
+    set('c24dm-rec0', 'fill', r.recs[0] === 'ok' ? '#1f7a49' : '#b3261e');
+    txt('c24dm-rec1', r.recs.length > 1 ? '优先级 2：' + SHORT[r.recs[1]] : '（只有一条建议）');
+    set('c24dm-rec1', 'fill', r.recs.length > 1 ? '#b3261e' : '#1f7a49');
+  }
+
+  var PRE = {
+    mem:   { flopsGF: 0.536870912, bytesMB: 268.435456, prec: 'fp32', gpu: 'a100', regs: 64, smemKB: 0, blockDim: 512, grid: 220, suPct: 25, divPct: 0, launchUs: 5, nk: 1 },
+    tc:    { flopsGF: 137.438953472, bytesMB: 134.217728, prec: 'fp32', gpu: 'h100', regs: 64, smemKB: 48, blockDim: 256, grid: 1024, suPct: 100, divPct: 0, launchUs: 5, nk: 1 },
+    lat:   { flopsGF: 0.002, bytesMB: 0.024, prec: 'fp32', gpu: 'a100', regs: 96, smemKB: 0, blockDim: 512, grid: 64, suPct: 100, divPct: 0, launchUs: 8, nk: 200 },
+    wave:  { flopsGF: 0.536870912, bytesMB: 67.108864, prec: 'fp32', gpu: 'a100', regs: 64, smemKB: 0, blockDim: 512, grid: 220, suPct: 100, divPct: 0, launchUs: 5, nk: 1 },
+    spill: { flopsGF: 0.536870912, bytesMB: 268.435456, prec: 'fp32', gpu: 'a100', regs: 255, smemKB: 0, blockDim: 256, grid: 1024, suPct: 25, divPct: 0, launchUs: 5, nk: 1 },
+    ok:    { flopsGF: 137.438953472, bytesMB: 134.217728, prec: 'bf16', gpu: 'h100', regs: 64, smemKB: 32, blockDim: 256, grid: 1056, suPct: 100, divPct: 0, launchUs: 5, nk: 1 },
+    fp8:   { flopsGF: 137.438953472, bytesMB: 33.554432, prec: 'bf16', gpu: 'h100', regs: 64, smemKB: 32, blockDim: 256, grid: 1056, suPct: 100, divPct: 0, launchUs: 5, nk: 1 },
+    v4090: { flopsGF: 0.033554432, bytesMB: 402.653184, prec: 'fp32', gpu: '4090', regs: 32, smemKB: 0, blockDim: 256, grid: 131072, suPct: 100, divPct: 0, launchUs: 5, nk: 1 }
+  };
+  var IDS = ['flops', 'bytes', 'regs', 'smem', 'block', 'grid', 'sector', 'div', 'launch', 'nk'];
+  var KEYS = ['flopsGF', 'bytesMB', 'regs', 'smemKB', 'blockDim', 'grid', 'suPct', 'divPct', 'launchUs', 'nk'];
+  function apply(v) {
+    for (var i = 0; i < IDS.length; i++) g('c24s-' + IDS[i]).value = v[KEYS[i]];
+    g('c24s-gpu').value = v.gpu; g('c24s-prec').value = v.prec;
+    render();
+  }
+  for (var q = 0; q < IDS.length; q++) {
+    g('c24s-' + IDS[q]).addEventListener('input', render);
+    g('c24s-' + IDS[q]).addEventListener('change', render);
+  }
+  g('c24s-gpu').addEventListener('change', render);
+  g('c24s-prec').addEventListener('change', render);
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var b = 0; b < btns.length; b++) {
+    btns[b].addEventListener('click', function () { apply(PRE[this.getAttribute('data-p')]); });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

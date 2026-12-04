@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 2 章：Heterogeneous data parallel computing——一个 CUDA 程序怎么写、怎么跑</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 2 章：Heterogeneous data parallel computing——一个 CUDA 程序怎么写、怎么跑</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">← 1 引言</a>
+  <a class="here">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a class="here">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 2 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 2 章 Heterogeneous data parallel computing</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a>的 §3 记号约定与 <a href="pmpp-t0-overview.html#hw">§4 硬件常数表</a>；<a href="pmpp-c01-introduction.html">第 1 章</a>的「吞吐 vs 延迟」与 §7.3 的 PCIe 搬运账。会写 C（指针、数组）即可，不需要 CUDA 经验。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「怎么写、怎么跑」。host/device 分工、kernel 启动、数据搬运——CUDA 程序的完整骨架在本章定稿，后面 24 章的所有 kernel 都装进这个骨架里跑。本章的<b>向上取整除法与边界守卫</b>是全系列第一个必须亲手算对的算术点。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 理解 host 与 device 是<b>两套独立地址空间</b>，数据必须显式搬运，以及 CPU/GPU 各自擅长什么；② 掌握最小完整 CUDA 程序的五步骨架：<code>cudaMalloc</code> → H2D 拷贝 → kernel 启动 → D2H 拷贝 → <code>cudaFree</code>，并逐行读懂一段完整的 vecAdd；③ 掌握 <code>&lt;&lt;&lt;grid, block&gt;&gt;&gt;</code> 启动语法与四个内建变量，会手算<b>向上取整除法</b>：N=20、blockDim=8 → 3 个 block、24 个线程、4 个被 mask；④ 理解 kernel 的<b>异步启动语义</b>，知道为什么「launch 返回 cudaSuccess」不代表 kernel 没错；⑤ 工程侧栏：复用第 1 章 §7.3 的 PCIe 账，讲清 pinned memory 与真异步拷贝的条件。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#split">host 与 device：两套地址空间，一份显式契约</a></li>
+  <li><a href="#program">最小完整程序：五步骨架与完整 vecAdd</a></li>
+  <li><a href="#qualifiers">__global__ / __device__ / __host__ 与异步启动</a></li>
+  <li><a href="#launch">启动语法与四个内建变量：一个线程一个输出元素</a></li>
+  <li><a href="#ceil">向上取整除法与边界守卫：本章最重要的手算</a></li>
+  <li><a href="#errors">错误检查：launch 成功 ≠ 执行成功</a></li>
+  <li><a href="#managed">统一内存 cudaMallocManaged：省事的对照路线</a></li>
+  <li><a href="#demo">交互 demo：CUDA 程序六阶段步进器</a></li>
+  <li><a href="#eng">工程侧栏：PCIe 拷贝 vs kernel 时间的账</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="split">1. host 与 device：两套地址空间，一份显式契约</h2>
+
+<p>第 1 章回答了「为什么用 GPU」，本章回答「怎么用」。第一个必须建立的观念：<b>CUDA 程序里有两个世界</b>——host（CPU 及其内存）与 device（GPU 及其显存）。它们各自有独立的物理内存和独立的地址空间：一个 <code>float*</code> 指针的值只在它所属的那个世界里有意义。host 代码解引用 device 指针、或 kernel 解引用普通 host 指针，都是非法访问（统一内存与映射 pinned 内存是后面 §7、§9 讲的受控例外）。</p>
+
+<p>为什么必须这样设计？因为独立显卡的显存（HBM/GDDR）焊在 GPU 板卡上，与 host 的 DDR 内存之间隔着 PCIe 总线，<b>没有缓存一致性</b>。GPU 不能像 CPU 访问自己内存那样直接访问 host 内存——每一次跨界都要么显式拷贝，要么走特殊的页迁移机制。这不是 CUDA 故意刁难你，而是硬件拓扑的直接后果：<a href="pmpp-t0-overview.html#hw">表 0-2</a> 里 PCIe Gen4 ×16 单向理论约 32 GB/s，而 H100 的 HBM3 带宽是 3350 GB/s——<b>跨界通路比 GPU 内部通路慢两个数量级</b>，所以「什么时候搬、搬多少」必须由程序员显式决策，而不能交给硬件隐式处理。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 408" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="host 与 device 两个独立地址空间，以及 H2D、kernel 启动、D2H、cudaFree 四步往返">
+  <defs>
+    <marker id="c02f1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e8862a"/>
+    </marker>
+    <marker id="c02f1b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6272"/>
+    </marker>
+    <marker id="c02f1c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2456c4"/>
+    </marker>
+  </defs>
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">host 与 device：两套独立地址空间，四步往返</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">指针值不能跨界互用：host 指针在 device 上无效，device 指针在 host 上无效</text>
+
+  <rect x="40" y="50" width="300" height="290" fill="#eef3fc" stroke="#2456c4" stroke-width="1.6" rx="10"/>
+  <text x="190" y="76" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">host（CPU）内存 · malloc / new</text>
+  <rect x="70" y="95" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="85" y="122" font-size="12" fill="#1a1f2e">h_A : float[N]，输入 a</text>
+  <rect x="70" y="150" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="85" y="177" font-size="12" fill="#1a1f2e">h_B : float[N]，输入 b</text>
+  <rect x="70" y="205" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="85" y="232" font-size="12" fill="#1a1f2e">h_C : float[N]，接收结果</text>
+  <text x="190" y="290" font-size="11" fill="#5a6272" text-anchor="middle">CPU 可直接读写 h_*</text>
+  <text x="190" y="310" font-size="11" fill="#5a6272" text-anchor="middle">h_C 在拷贝回来之前是旧值</text>
+
+  <rect x="560" y="50" width="300" height="290" fill="#f4f7fd" stroke="#2f9e63" stroke-width="1.6" rx="10"/>
+  <text x="710" y="76" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">device（GPU）显存 · cudaMalloc</text>
+  <rect x="590" y="95" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="605" y="122" font-size="12" fill="#1a1f2e">d_A : float[N]，a 的副本</text>
+  <rect x="590" y="150" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="605" y="177" font-size="12" fill="#1a1f2e">d_B : float[N]，b 的副本</text>
+  <rect x="590" y="205" width="240" height="44" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text x="605" y="232" font-size="12" fill="#1a1f2e">d_C : float[N]，kernel 写入</text>
+  <text x="710" y="290" font-size="11" fill="#5a6272" text-anchor="middle">只有 kernel 能解引用 d_*</text>
+  <text x="710" y="310" font-size="11" fill="#5a6272" text-anchor="middle">cudaMalloc 不清零，内容未定义</text>
+
+  <text x="450" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">① H2D：搬入 a、b（同步）</text>
+  <line x1="342" y1="115" x2="558" y2="115" stroke="#e8862a" stroke-width="2" marker-end="url(#c02f1a)"/>
+  <text x="450" y="165" font-size="12" fill="#1a1f2e" text-anchor="middle">② 启动 kernel（异步，立即返回）</text>
+  <line x1="342" y1="175" x2="558" y2="175" stroke="#5a6272" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#c02f1b)"/>
+  <text x="450" y="225" font-size="12" fill="#1a1f2e" text-anchor="middle">③ D2H：搬回 c（同步）</text>
+  <line x1="558" y1="235" x2="342" y2="235" stroke="#2456c4" stroke-width="2" marker-end="url(#c02f1c)"/>
+  <text x="450" y="285" font-size="12" fill="#1a1f2e" text-anchor="middle">④ cudaFree：释放显存</text>
+  <text x="450" y="305" font-size="11" fill="#5a6272" text-anchor="middle">device 指针失效，host 数据不受影响</text>
+
+  <text x="450" y="370" font-size="11" fill="#5a6272" text-anchor="middle">实线箭头 = 数据拷贝（cudaMemcpy，同步阻塞）；虚线箭头 = 控制流（kernel 启动，异步）</text>
+  <text x="450" y="390" font-size="11" fill="#5a6272" text-anchor="middle">cudaMalloc / cudaFree 只改变分配状态，不搬数据；四步往返 = H2D → launch → D2H → free</text>
+</svg>
+</div>
+<p class="cap"><b>图 2-1</b>｜一个 CUDA 程序的完整数据回路。左右两个框是两套独立地址空间：同一段 <code>float[N]</code> 数据在两边各有一份实体（h_A 与 d_A），靠 ① 的显式拷贝保持一致。注意 ② 是虚线——kernel 启动只是把任务提交给 GPU，host 不等它算完；而 ③ 的 D2H 拷贝是同步的，会隐式等待 kernel 完成，所以结果搬回 host 时一定是算完的。④ 之后 device 指针全部失效。口径限制：本图画的是独立显卡 + 显式拷贝的经典模型，统一内存（§7）与 pinned 映射内存会改变「谁能解引用谁」的规则，但 PCIe 的物理带宽上限不变。</p>
+
+<h3>1.1 CPU 与 GPU 各自擅长什么</h3>
+
+<p>「异构」（heterogeneous）的含义不是「GPU 是加速器、CPU 是主人」这么简单，而是<b>两种为不同目标优化的处理器协作</b>。第 1 章讲过设计哲学：CPU 把晶体管花在缓存与分支预测上，压低单线程延迟；GPU 把晶体管花在算术单元上，用海量线程堆吞吐。落到编程分工上：</p>
+
+<table>
+<tr><th>维度</th><th>host（CPU）擅长</th><th>device（GPU）擅长</th></tr>
+<tr><td>控制流</td><td>复杂分支、递归、状态机、OS 交互、I/O</td><td>规整的、每个元素走同样路径的计算</td></tr>
+<tr><td>任务粒度</td><td>少量重任务（每核一个线程，乱序执行）</td><td>海量轻任务（成千上万个线程，同一 kernel）</td></tr>
+<tr><td>内存</td><td>大容量 DDR（百 GB 级），延迟低</td><td>高带宽 HBM/GDDR（容量小得多），延迟高、靠并行掩盖</td></tr>
+<tr><td>典型职责</td><td>读数据、预处理、决定启动什么 kernel、后处理、写回</td><td>数据并行的主体计算：GEMM、卷积、elementwise、归约</td></tr>
+<tr><td>不擅长</td><td>上万路同构浮点运算（核数太少）</td><td>串行依赖链、指针追逐、频繁小任务（启动与搬运开销吃掉收益）</td></tr>
+</table>
+
+<p>所以一个健康的 CUDA 程序形状是：<b>host 做薄薄的一层编排，device 做厚厚的计算</b>，数据尽量常驻显存、少跨界。第 1 章 §6 的负载判断表已经给出「什么该上 GPU」；本章 §9 会把「搬一次数据算一次」为什么不划算算成具体的账。</p>
+
+<div class="keypoint"><b>本节一句话：</b>host 与 device 之间没有隐式共享——<b>每一次数据跨界都是你显式写下的拷贝</b>，这份「显式契约」既是 CUDA 样板代码多的原因，也是你控制性能的最大抓手。</div>
+
+<h2 id="program">2. 最小完整程序：五步骨架与完整 vecAdd</h2>
+
+<p>现在把图 2-1 落成代码。任何显式内存管理的 CUDA 程序都是这五步（加上 host 侧的准备与收尾）：</p>
+
+<table>
+<tr><th>步</th><th>API</th><th>做什么</th><th>同步性</th><th>漏掉会怎样</th></tr>
+<tr><td>1</td><td><code>cudaMalloc(&amp;d_p, bytes)</code></td><td>在 device 上分配字节数</td><td>同步</td><td>kernel 写野指针 → 非法访问</td></tr>
+<tr><td>2</td><td><code>cudaMemcpy(d_p, h_p, bytes, cudaMemcpyHostToDevice)</code></td><td>输入搬上 GPU（H2D）</td><td>同步阻塞</td><td>kernel 读到未定义内容，结果错但不报错</td></tr>
+<tr><td>3</td><td><code>kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(args)</code></td><td>启动计算</td><td><b>异步</b>（相对 host）</td><td>—</td></tr>
+<tr><td>4</td><td><code>cudaMemcpy(h_p, d_p, bytes, cudaMemcpyDeviceToHost)</code></td><td>结果搬回 host（D2H）</td><td>同步阻塞（隐式等 kernel）</td><td>host 拿到旧值/垃圾</td></tr>
+<tr><td>5</td><td><code>cudaFree(d_p)</code></td><td>释放 device 分配</td><td>同步</td><td>显存泄漏，长跑进程耗尽显存</td></tr>
+</table>
+
+<h3>2.1 完整 vecAdd：host main + __global__ kernel</h3>
+
+<p>下面是本章的基准程序，后面所有手算、demo、习题都围绕它。取 <b>N=20、blockDim=8</b>——故意选一个不整齐的小规模，让边界守卫真正生效（整齐情形 N=1024、blockDim=256 在 §5.2 对照）。代码为<b>教学简化示意</b>：本机是 darwin/arm64，无 nvcc、无 NVIDIA GPU，未编译未运行；其数值行为由 §5.3 的 python3/numpy 镜像独立验证。</p>
+
+<pre><code class="language-cpp">// vecadd.cu —— 教学简化示意，未在本地编译运行（本机无 nvcc / GPU）
+// 编译参考：nvcc -O2 -arch=sm_80 vecadd.cu -o vecadd
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+
+// 错误检查宏：每个 runtime API 调用都包一层（§6 详述）
+#define CHECK(call)                                                        \
+    do {                                                                   \
+        cudaError_t err_ = (call);                                         \
+        if (err_ != cudaSuccess) {                                         \
+            fprintf(stderr, "CUDA error %s at %s:%d\n",                    \
+                    cudaGetErrorString(err_), __FILE__, __LINE__);         \
+            exit(EXIT_FAILURE);                                            \
+        }                                                                  \
+    } while (0)
+
+// device 侧：每个线程算一个输出元素
+__global__ void vecAdd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;   // 全局索引（§4）
+    if (i &lt; n) {                                     // 边界守卫（§5）
+        c[i] = a[i] + b[i];
+    }
+}
+
+int main(void) {
+    const int N = 20;                                // 故意不整除 blockDim
+    const int bytes = N * sizeof(float);             // 80 字节，不是 20！
+    const int block = 8;
+    const int grid  = (N + block - 1) / block;       // 向上取整 = 3（§5）
+
+    // host 侧准备：h_C 的内容此刻是未定义的旧值
+    float* h_A = (float*)malloc(bytes);
+    float* h_B = (float*)malloc(bytes);
+    float* h_C = (float*)malloc(bytes);
+    for (int i = 0; i &lt; N; ++i) { h_A[i] = (float)i; h_B[i] = (float)(10 * i); }
+
+    // 步 1：device 分配（内容未定义，cudaMalloc 不清零）
+    float *d_A, *d_B, *d_C;
+    CHECK(cudaMalloc((void**)&amp;d_A, bytes));
+    CHECK(cudaMalloc((void**)&amp;d_B, bytes));
+    CHECK(cudaMalloc((void**)&amp;d_C, bytes));
+
+    // 步 2：H2D，输入搬上去
+    CHECK(cudaMemcpy(d_A, h_A, bytes, cudaMemcpyHostToDevice));
+    CHECK(cudaMemcpy(d_B, h_B, bytes, cudaMemcpyHostToDevice));
+
+    // 步 3：启动 kernel —— 异步！host 立刻执行下一行
+    vecAdd&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_A, d_B, d_C, N);
+    CHECK(cudaGetLastError());        // 只查「启动配置」错误（§6）
+    CHECK(cudaDeviceSynchronize());   // 等 kernel 真正执行完，暴露执行期错误
+
+    // 步 4：D2H，结果搬回来（同步拷贝本身也会等 kernel 完成）
+    CHECK(cudaMemcpy(h_C, d_C, bytes, cudaMemcpyDeviceToHost));
+
+    // 验证：c[i] 应为 11*i
+    for (int i = 0; i &lt; N; ++i) {
+        if (h_C[i] != (float)(11 * i)) {
+            fprintf(stderr, "MISMATCH at %d: got %g\n", i, h_C[i]);
+            return EXIT_FAILURE;
+        }
+    }
+    printf("grid = %d, block = %d, total threads = %d (masked %d)\n",
+           grid, block, grid * block, grid * block - N);
+    printf("c[0..4] = %g %g %g %g %g\n", h_C[0], h_C[1], h_C[2], h_C[3], h_C[4]);
+    printf("PASS: all %d elements correct\n", N);
+
+    // 步 5：释放两侧内存
+    CHECK(cudaFree(d_A)); CHECK(cudaFree(d_B)); CHECK(cudaFree(d_C));
+    free(h_A); free(h_B); free(h_C);
+    return 0;
+}
+</code></pre>
+
+<p>编译与运行命令（供有 CUDA 环境的读者参考；<b>本机未执行</b>）：</p>
+
+<pre><code class="language-bash"># 需要 nvcc 与 NVIDIA GPU；-arch 按目标卡选（A100=sm_80，H100=sm_90，4090=sm_89）
+nvcc -O2 -arch=sm_80 vecadd.cu -o vecadd
+./vecadd</code></pre>
+
+<p>按代码逻辑<b>推导</b>的输出（非实测；数值行为已由 §5.3 的 numpy 镜像验证）：</p>
+
+<pre><code class="language-plaintext">grid = 3, block = 8, total threads = 24 (masked 4)
+c[0..4] = 0 11 22 33 44
+PASS: all 20 elements correct</code></pre>
+
+<h3>2.2 逐段读代码时该注意的四个细节</h3>
+
+<ol>
+  <li><code>cudaMalloc</code> 的第一个参数是 <code>void**</code>——它要<b>修改你的指针变量</b>，所以传地址。这与 <code>malloc</code> 返回指针的风格不同，是 C API 的「输出参数」惯例。</li>
+  <li>所有 size 参数都是<b>字节</b>：<code>N * sizeof(float)</code> = 80，不是 20。这是本章最高频的初学者 bug，§9 有专门的陷阱框。</li>
+  <li>kernel 启动后紧跟的 <code>cudaGetLastError()</code> 与 <code>cudaDeviceSynchronize()</code> 分工不同：前者查启动配置，后者等执行并暴露执行期错误。§6 展开。</li>
+  <li><code>cudaMemcpy</code>（不带 Async 后缀）是<b>同步</b>的：D2H 那一步返回时，kernel 一定已经算完。所以严格说，验证正确性可以省掉显式的 <code>cudaDeviceSynchronize</code>——但调试期保留它能让错误在<b>离出错点最近的地方</b>暴露，而不是拖到下一次拷贝。</li>
+</ol>
+
+<h2 id="qualifiers">3. __global__ / __device__ / __host__ 与异步启动</h2>
+
+<p>CUDA C++ 用三个函数修饰符划分「这段代码编译给谁、能被谁调用」。nvcc 把一份 <code>.cu</code> 源文件拆成两条编译路径：host 代码交给普通 C++ 编译器，device 代码编译成 GPU 指令（PTX/SASS）。修饰符就是这条分界线的标记：</p>
+
+<table>
+<tr><th>修饰符</th><th>编译到</th><th>谁能调用它</th><th>返回值</th><th>典型用途</th></tr>
+<tr><td><code>__global__</code></td><td>device</td><td>host 用 <code>&lt;&lt;&lt;&gt;&gt;&gt;</code> 启动（开启动态并行时也可由 device 启动）</td><td><b>必须 void</b></td><td>kernel：并行任务的入口</td></tr>
+<tr><td><code>__device__</code></td><td>device</td><td>只能由 device 代码（kernel 或其他 __device__ 函数）调用</td><td>任意</td><td>kernel 内部的辅助函数</td></tr>
+<tr><td><code>__host__</code>（默认，可省略）</td><td>host</td><td>只能由 host 代码调用</td><td>任意</td><td>main、编排逻辑</td></tr>
+<tr><td><code>__host__ __device__</code></td><td>两边各编译一份</td><td>host 与 device 都能调用</td><td>任意</td><td>两边复用的纯函数（如索引计算、数学工具）</td></tr>
+</table>
+
+<pre><code class="language-cpp">// 教学简化示意：三种修饰符的调用方向
+__device__ float square(float x) { return x * x; }   // 只能被 device 代码调用
+
+__host__ __device__ int clampIdx(int i, int n) {      // 两边各编译一份，都能调
+    return i &lt; n ? i : n - 1;
+}
+
+__global__ void k(const float* a, float* c, int n) {  // host 启动，必须 void
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) c[i] = square(a[i]);                   // kernel 内调 __device__，合法
+}
+
+int main(void) {
+    // float x = square(2.0f);   // 错！host 不能调 __device__ 函数（编译期报错）
+    // k(d_a, d_c, n);           // 错！kernel 必须用 &lt;&lt;&lt;grid, block&gt;&gt;&gt; 启动
+    return 0;
+}</code></pre>
+
+<h3>3.1 为什么 kernel 必须返回 void：异步启动语义</h3>
+
+<p><code>vecAdd&lt;&lt;&lt;grid, block&gt;&gt;&gt;(...)</code> 这一行执行时，host 做的事情是：把「启动哪个 kernel、什么配置、参数是什么」打包提交给 GPU 的命令队列，然后<b>立刻返回</b>——此时 GPU 可能一个线程都还没开始跑。这就是异步启动：</p>
+
+<ul>
+  <li><b>没有返回值通道。</b>host 不等 kernel 完成，自然拿不到返回值，所以 <code>__global__</code> 函数必须声明为 <code>void</code>。kernel 的「输出」只能写进 device 内存，由 host 之后拷回。</li>
+  <li><b>host 与 device 默认并行推进。</b>启动之后 host 可以继续做别的事（准备下一批数据、启动下一个 kernel），GPU 在后台算。这是第 22 章 streams 重叠的基础。</li>
+  <li><b>错误也是异步的。</b>启动行返回 <code>cudaSuccess</code> 只说明「提交成功」，kernel 执行期的错误（如非法地址）要等到后续某个同步点才暴露。§6 专门讲。</li>
+</ul>
+
+<div class="keypoint"><b>本节一句话：</b><code>__global__</code> 是 host 向 device <b>提交任务的入口</b>，不是普通函数调用——它没有返回值、立即返回、错误延迟暴露。把 kernel 当「异步消息」而不是「函数调用」来理解，后面很多语义就顺了。</div>
+
+<h2 id="launch">4. 启动语法与四个内建变量：一个线程一个输出元素</h2>
+
+<h3>4.1 &lt;&lt;&lt;gridDim, blockDim&gt;&gt;&gt;：两级并行配置</h3>
+
+<p>启动语法 <code>kernel&lt;&lt;&lt;gridDim, blockDim&gt;&gt;&gt;(args)</code> 里的两个配置参数定义了线程的组织方式：<b>grid 由若干 block 组成，block 由若干 thread 组成</b>。同一 block 内的线程可以通过共享内存协作、用 <code>__syncthreads()</code> 同步（第 5 章）；不同 block 之间默认互不通信、执行顺序不确定——这个「block 内可协作、block 间独立」的契约是 GPU 能随意把 block 撒到任意多个 SM 上调度而不影响正确性的前提（第 4 章）。</p>
+
+<p>两个配置都可以是 1D/2D/3D（<code>dim3</code> 类型），本章只用 1D；多维索引映射是<a href="pmpp-c03-grids-data.html">第 3 章</a>的主题。block 大小有硬件上限：<b>每 block 最多 1024 线程</b>（<a href="pmpp-t0-overview.html#hw">表 0-1</a>，三代卡相同）。</p>
+
+<h3>4.2 四个内建变量与全局索引</h3>
+
+<p>kernel 里每个线程都能读到四个内建变量（均为 <code>uint3</code> 结构，1D 情形只用 <code>.x</code> 分量），它们回答「我是谁、我在哪」：</p>
+
+<table>
+<tr><th>变量</th><th>含义</th><th>对每个线程而言</th><th>N=20、grid=3、block=8 时的取值</th></tr>
+<tr><td><code>threadIdx.x</code></td><td>线程在 block 内的编号</td><td>各不相同</td><td>0–7</td></tr>
+<tr><td><code>blockIdx.x</code></td><td>block 在 grid 内的编号</td><td>同 block 内相同</td><td>0 / 1 / 2</td></tr>
+<tr><td><code>blockDim.x</code></td><td>每 block 的线程数</td><td>全体相同（=启动配置）</td><td>8</td></tr>
+<tr><td><code>gridDim.x</code></td><td>grid 的 block 数</td><td>全体相同（=启动配置）</td><td>3</td></tr>
+</table>
+
+<p>数据并行的标准分解是<b>一个线程负责一个输出元素</b>。线程用自己的坐标算出全局索引，然后只读写属于它的那个元素：</p>
+
+<div class="formula">
+\[ i = \texttt{blockIdx.x} \times \texttt{blockDim.x} + \texttt{threadIdx.x} \]
+</div>
+
+<p>这个分解为什么成立？因为 vecAdd 的每个输出 <code>c[i]</code> 只依赖 <code>a[i]</code> 与 <code>b[i]</code>，<b>输出元素之间零依赖</b>——谁先算、谁后算、在哪个 SM 上算都不影响结果。这正是第 1 章说的 embarrassingly parallel。反过来，如果输出之间有依赖（归约、scan、stencil），就不能简单「一线程一元素」，需要第 10、11、8 章的模式。</p>
+
+<div class="box"><span class="bt">另一种分解</span>「一线程一元素」不是唯一选择。当 N 极大或想控制 grid 规模时，可以让一个线程用循环处理多个元素（grid-stride loop，步长 = gridDim×blockDim）。它改变的是索引映射，不变的是「每个输出元素恰好被一个线程写一次」的所有权划分。第 3 章给出完整写法。</div>
+
+<h3>4.3 SIMD 与 SIMT：一句话区分（为第 4 章埋线）</h3>
+
+<p><b>SIMD</b>（单指令多数据）是 CPU 向量指令的模型：一条指令显式操作一个向量寄存器里的多个 lane，向量宽度写进指令（如 AVX-512 的 512 位），程序员要按宽度组织数据。<b>SIMT</b>（单指令多线程）是 GPU 的模型：程序员写的是<b>标量线程代码</b>，硬件把 32 个线程编成一条 warp、以锁步方式发射同一条指令——「向量宽度」对程序员透明，由硬件调度。</p>
+
+<table>
+<tr><th></th><th>SIMD（CPU 向量）</th><th>SIMT（GPU warp）</th></tr>
+<tr><td>编程视角</td><td>显式向量：一条指令处理 8/16 个 float</td><td>标量线程：每个线程只写「我这一个元素」</td></tr>
+<tr><td>宽度暴露</td><td>写在指令集里（128/256/512 位）</td><td>隐藏在硬件里（warp = 32 线程）</td></tr>
+<tr><td>分支处理</td><td>程序员手动 mask/predication</td><td>硬件自动按 warp 分歧串行化两条路径（第 6 章）</td></tr>
+</table>
+
+<p>一句话：<b>SIMD 是「一条指令喂多个数据」，SIMT 是「一条指令喂多个线程」</b>；后者把前者包装成了更好写的标量编程模型。warp 怎么调度、分歧代价多大，是<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>与<a href="pmpp-c06-performance.html">第 6 章</a>的正题。这里先记住一个推论：<b>blockDim 最好取 32 的倍数</b>，因为硬件按 warp 粒度分配执行资源——§5.4 会用 N=20 的例子算给你看。</p>
+
+<h2 id="ceil">5. 向上取整除法与边界守卫：本章最重要的手算</h2>
+
+<h3>5.1 手算 N=20、blockDim=8</h3>
+
+<p>问题：20 个输出元素，每 block 8 个线程，需要几个 block？直接除：20/8 = 2.5。block 数必须是整数，而且<b>必须覆盖所有元素</b>——向下取整得 2 个 block、16 个线程，<code>c[16..19]</code> 永远没人算，结果静默错误。所以要<b>向上取整</b>。C 的整数除法是截断（向下），于是用经典技巧「先加除数减一，再整除」：</p>
+
+<div class="formula">
+\[ \texttt{gridDim} = \left\lceil \frac{N}{\texttt{blockDim}} \right\rceil = \frac{N + \texttt{blockDim} - 1}{\texttt{blockDim}} \quad \text{（右侧为 C 整数除法）} \]
+</div>
+
+<p>代入 N=20、blockDim=8，纸上三步：</p>
+
+<ol>
+  <li>分子：20 + 8 − 1 = <b>27</b>；</li>
+  <li>整除：27 / 8 = <b>3</b>（截断 3.375 → 3）；</li>
+  <li>总线程：3 × 8 = <b>24</b>；活跃线程 = N = <b>20</b>；被 mask 的线程 = 24 − 20 = <b>4</b>；浪费率 = 4/24 ≈ <b>16.7%</b>。</li>
+</ol>
+
+<p>逐 block 展开全局索引 <code>i = blockIdx.x*8 + threadIdx.x</code>：</p>
+
+<table>
+<tr><th>block</th><th>threadIdx.x</th><th>全局索引 i</th><th>状态</th></tr>
+<tr><td>0</td><td>0–7</td><td>0–7</td><td>全部活跃，写 c[0..7]</td></tr>
+<tr><td>1</td><td>0–7</td><td>8–15</td><td>全部活跃，写 c[8..15]</td></tr>
+<tr><td>2</td><td>0–3</td><td>16–19</td><td>活跃，写 c[16..19]</td></tr>
+<tr><td>2</td><td>4–7</td><td>20–23</td><td><b>i ≥ N，被 if (i &lt; n) 守卫跳过</b>：不读不写，直接退出</td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="N=20 blockDim=8 的 grid 划分：3 个 block 共 24 个线程，尾部 4 个线程被 mask">
+  <defs>
+    <pattern id="c02f2a" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="6" height="6" fill="#eceef2"/>
+      <line x1="0" y1="0" x2="0" y2="6" stroke="#9aa1ad" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">N=20，blockDim=8：向上取整给出 3 个 block、24 个线程</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">grid = (20+8−1)/8 = 27/8 = 3（C 整数除法截断，等效 ceil）</text>
+
+  <text x="130" y="95" font-size="12" fill="#163a86" text-anchor="end">数据索引 i</text>
+  <g>
+    <rect x="140" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="154" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">0</text>
+    <rect x="170" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="184" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">1</text>
+    <rect x="200" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="214" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+    <rect x="230" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="244" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">3</text>
+    <rect x="260" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="274" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">4</text>
+    <rect x="290" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="304" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">5</text>
+    <rect x="320" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="334" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+    <rect x="350" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="364" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+    <rect x="380" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="394" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">8</text>
+    <rect x="410" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="424" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">9</text>
+    <rect x="440" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="454" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+    <rect x="470" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="484" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+    <rect x="500" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="514" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">12</text>
+    <rect x="530" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="544" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">13</text>
+    <rect x="560" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="574" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">14</text>
+    <rect x="590" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="604" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">15</text>
+    <rect x="620" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="634" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">16</text>
+    <rect x="650" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="664" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">17</text>
+    <rect x="680" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="694" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">18</text>
+    <rect x="710" y="75" width="28" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1"/><text x="724" y="95" font-size="11" fill="#1a1f2e" text-anchor="middle">19</text>
+  </g>
+
+  <text x="259" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">block 0 · threadIdx 0–7</text>
+  <text x="499" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">block 1 · threadIdx 0–7</text>
+  <text x="739" y="132" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">block 2 · threadIdx 0–7</text>
+
+  <rect x="140" y="140" width="238" height="64" fill="none" stroke="#163a86" stroke-width="1.6" rx="6"/>
+  <rect x="380" y="140" width="238" height="64" fill="none" stroke="#163a86" stroke-width="1.6" rx="6"/>
+  <rect x="620" y="140" width="238" height="64" fill="none" stroke="#163a86" stroke-width="1.6" rx="6"/>
+
+  <g>
+    <rect x="143" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="156" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">0</text>
+    <rect x="173" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="186" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">1</text>
+    <rect x="203" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="216" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+    <rect x="233" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="246" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">3</text>
+    <rect x="263" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="276" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">4</text>
+    <rect x="293" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="306" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">5</text>
+    <rect x="323" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="336" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">6</text>
+    <rect x="353" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="366" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">7</text>
+    <rect x="383" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="396" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">8</text>
+    <rect x="413" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="426" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">9</text>
+    <rect x="443" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="456" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">10</text>
+    <rect x="473" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="486" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">11</text>
+    <rect x="503" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="516" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">12</text>
+    <rect x="533" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="546" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">13</text>
+    <rect x="563" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="576" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">14</text>
+    <rect x="593" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="606" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">15</text>
+    <rect x="623" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="636" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">16</text>
+    <rect x="653" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="666" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">17</text>
+    <rect x="683" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="696" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">18</text>
+    <rect x="713" y="150" width="27" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/><text x="726" y="170" font-size="11" fill="#1a1f2e" text-anchor="middle">19</text>
+    <rect x="743" y="150" width="27" height="30" fill="url(#c02f2a)" stroke="#9aa1ad" stroke-width="1"/><text x="756" y="170" font-size="11" fill="#5a6272" text-anchor="middle">20</text>
+    <rect x="773" y="150" width="27" height="30" fill="url(#c02f2a)" stroke="#9aa1ad" stroke-width="1"/><text x="786" y="170" font-size="11" fill="#5a6272" text-anchor="middle">21</text>
+    <rect x="803" y="150" width="27" height="30" fill="url(#c02f2a)" stroke="#9aa1ad" stroke-width="1"/><text x="816" y="170" font-size="11" fill="#5a6272" text-anchor="middle">22</text>
+    <rect x="833" y="150" width="27" height="30" fill="url(#c02f2a)" stroke="#9aa1ad" stroke-width="1"/><text x="846" y="170" font-size="11" fill="#5a6272" text-anchor="middle">23</text>
+  </g>
+
+  <text x="259" y="228" font-size="11" fill="#5a6272" text-anchor="middle">i = 0·8 + t → 0–7，全活跃</text>
+  <text x="499" y="228" font-size="11" fill="#5a6272" text-anchor="middle">i = 1·8 + t → 8–15，全活跃</text>
+  <text x="739" y="228" font-size="11" fill="#5a6272" text-anchor="middle">i = 2·8 + t → 16–23，20–23 被 mask</text>
+
+  <rect x="140" y="262" width="18" height="14" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="164" y="274" font-size="11" fill="#5a6272">活跃线程（i&lt;20，读写数据）</text>
+  <rect x="400" y="262" width="18" height="14" fill="url(#c02f2a)" stroke="#9aa1ad" stroke-width="1"/>
+  <text x="424" y="274" font-size="11" fill="#5a6272">被 mask 线程（i≥20，守卫跳过）</text>
+
+  <text x="450" y="308" font-size="12" fill="#1a1f2e" text-anchor="middle">浪费 = 3×8 − 20 = 4 线程，浪费率 4/24 ≈ 16.7%；对照 N=1024、bd=256 → 4 block 1024 线程，零浪费</text>
+</svg>
+</div>
+<p class="cap"><b>图 2-2</b>｜上排是 20 个数据元素，下排是 3 个 block 共 24 个线程槽位，上下按全局索引 i 对齐。block 2 的后 4 个线程（i=20–23，灰色斜纹）没有对应数据，被 <code>if (i &lt; n)</code> 守卫跳过——它们<b>不读不写任何内存</b>，但仍然被硬件创建、调度、占用 warp 槽位（§5.4）。这就是「浪费线程」的准确含义：浪费的是调度与执行资源，不是正确性。</p>
+
+<h3>5.2 对照：整齐情形 N=1024、blockDim=256</h3>
+
+<p>grid = (1024+255)/256 = 1279/256 = <b>4</b>（截断 4.996 → 4）；总线程 4×256 = 1024 = N，<b>零浪费</b>，守卫 <code>if (i &lt; n)</code> 对所有线程都为真。此时守卫看似多余——但<b>永远不要删掉它</b>：N 是运行时变量，今天整齐不代表明天整齐；守卫的代价是每线程一次比较，而删掉它的代价是越界写（可能静默破坏别的数据，也可能直接非法访问）。工程上「N 恰好整除」是特例，「不整除」才是常态。</p>
+
+<h3>5.3 python3 镜像：复核 ceil 除法、逐线程映射与浪费率</h3>
+
+<p>下面的片段用 numpy 独立重演 §2.1 程序的全部数值行为（a[i]=i、b[i]=10i、N=20、bd=8），并扫描 blockDim 从 1 到 1024 的浪费率。在本机 python3（numpy 2.0.2）真实运行，输出原样粘贴：</p>
+
+<pre><code class="language-python">import numpy as np
+
+N, bd = 20, 8
+grid = (N + bd - 1) // bd          # 向上取整除法：先加 bd-1 再整除
+total = grid * bd
+print(f"grid = ({N}+{bd}-1)//{bd} = {N+bd-1}//{bd} = {grid}")
+print(f"total threads = {total}, active = {N}, masked = {total-N}, "
+      f"waste rate = {(total-N)/total*100:.2f}%")
+
+a = np.arange(N, dtype=np.float32)          # a[i] = i
+b = np.arange(N, dtype=np.float32) * 10     # b[i] = 10i
+c = np.full(total, np.nan, dtype=np.float32)  # 模拟 cudaMalloc 后的 d_C：内容未定义
+for blk in range(grid):
+    for t in range(bd):
+        i = blk * bd + t                    # 全局索引
+        if i &lt; N:                           # 边界守卫
+            c[i] = a[i] + b[i]
+print("c[:20] =", c[:20].astype(int).tolist())
+print("c[20:] all NaN (masked by guard, never written):", bool(np.isnan(c[20:]).all()))
+print("matches numpy vectorized a+b:", np.array_equal(c[:N], a + b))
+print("cudaMemcpy byte count = N*sizeof(float) =", N * 4)
+
+for bd2 in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]:
+    g = (N + bd2 - 1) // bd2
+    tot = g * bd2
+    print(f"bd={bd2:4d}  grid={g:3d}  threads={tot:4d}  "
+          f"waste={tot-N:4d}  rate={(tot-N)/tot*100:6.2f}%")</code></pre>
+
+<p class="cap"><b>真实运行输出</b>（python3 + numpy 2.0.2，darwin/arm64）：</p>
+
+<pre><code class="language-plaintext">grid = (20+8-1)//8 = 27//8 = 3
+total threads = 24, active = 20, masked = 4, waste rate = 16.67%
+c[:20] = [0, 11, 22, 33, 44, 55, 66, 77, 88, 99, 110, 121, 132, 143, 154, 165, 176, 187, 198, 209]
+c[20:] all NaN (masked by guard, never written): True
+matches numpy vectorized a+b: True
+cudaMemcpy byte count = N*sizeof(float) = 80
+bd=   1  grid= 20  threads=  20  waste=   0  rate=  0.00%
+bd=   2  grid= 10  threads=  20  waste=   0  rate=  0.00%
+bd=   4  grid=  5  threads=  20  waste=   0  rate=  0.00%
+bd=   8  grid=  3  threads=  24  waste=   4  rate= 16.67%
+bd=  16  grid=  2  threads=  32  waste=  12  rate= 37.50%
+bd=  32  grid=  1  threads=  32  waste=  12  rate= 37.50%
+bd=  64  grid=  1  threads=  64  waste=  44  rate= 68.75%
+bd= 128  grid=  1  threads= 128  waste= 108  rate= 84.38%
+bd= 256  grid=  1  threads= 256  waste= 236  rate= 92.19%
+bd= 512  grid=  1  threads= 512  waste= 492  rate= 96.09%
+bd=1024  grid= 1  threads=1024  waste=1004  rate= 98.05%</code></pre>
+
+<p>两个值得盯住的规律：</p>
+
+<ul>
+  <li><b>浪费率随 blockDim 增大而恶化（N 固定且很小时）。</b>N=20 时 bd=1024 要启动 1024 个线程只为算 20 个元素，浪费 98.05%。极端预置「N=1、bd=1024」更夸张：1023/1024 = 99.9% 的线程被 mask——demo 里可以亲手拖出来。</li>
+  <li><b>浪费率不是 bd 的单调函数。</b>bd=1/2/4 都能整除 20，零浪费；bd=8 浪费 16.67%；bd=16 与 32 同为 37.5%。浪费 = grid×bd − N，取决于「ceil 之后超出多少」，没有「bd 越大越浪费」的简单规律——只有「N 远小于 bd 时必然巨浪费」这一条铁律。</li>
+</ul>
+
+<h3>5.4 第二层口径：warp 槽位的浪费（为第 4 章埋线）</h3>
+
+<p>上面的浪费率是<b>grid 级</b>口径：被 mask 的线程 / 总线程。但硬件按 <b>warp = 32 线程</b>的粒度分配执行资源（§4.3），block 不足 32 线程时也会占满一个 warp 槽位。N=20、bd=8 时：每 block 8 线程 → 各占 1 条 warp，3 个 block 共 3 条 warp、96 个 lane，真正干活的只有 20 个——<b>lane 利用率 20/96 ≈ 20.8%</b>，比 grid 级的 83.3% 难看得多。这就是「blockDim 取 32 的倍数」这条工程惯例的来源：bd=32 时虽然 grid 级浪费率升到 37.5%，但只需 1 条 warp，lane 利用率 20/32 = 62.5%，硬件效率反而更高。两种口径的完整辨析放在<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（occupancy）与<a href="pmpp-c06-performance.html">第 6 章</a>（分歧）。</p>
+
+<div class="keypoint"><b>本节一句话：</b><code>grid = (N + bd − 1) / bd</code> 保证<b>覆盖</b>，<code>if (i &lt; N)</code> 保证<b>不越界</b>——前者宁可多启动线程，后者把多出来的线程无害化。这一对组合是几乎所有 elementwise kernel 的标准开头，必须练到不用想。</div>
+
+<h2 id="errors">6. 错误检查：launch 成功 ≠ 执行成功</h2>
+
+<p>CUDA runtime API 几乎都返回 <code>cudaError_t</code>，但 kernel 启动行本身不返回错误码——它的错误要靠 <code>cudaGetLastError()</code> 取。更重要的是，<b>两类错误暴露的时机完全不同</b>：</p>
+
+<table>
+<tr><th></th><th>启动配置错误</th><th>执行期错误</th></tr>
+<tr><td>例子</td><td>blockDim 超过 1024、grid 维非法、共享内存超限</td><td>kernel 里非法地址访问、断言失败、非法指令</td></tr>
+<tr><td>何时能查到</td><td>启动后<b>立刻</b>：<code>cudaGetLastError()</code></td><td><b>异步</b>：要等到下一个同步点（<code>cudaDeviceSynchronize()</code>、同步 <code>cudaMemcpy</code> 等）才返回</td></tr>
+<tr><td>性质</td><td>非 sticky：改对配置即可继续</td><td>多数是 <b>sticky</b>：context 已损坏，之后所有 API 都返回同一错误，只能重启进程</td></tr>
+<tr><td>检查手段</td><td><code>cudaGetLastError()</code>（取走并清除最近一次错误）</td><td><code>cudaDeviceSynchronize()</code>（等全部 device 工作完成并返回执行错误）</td></tr>
+</table>
+
+<div class="trap"><code>vecAdd&lt;&lt;&lt;grid, block&gt;&gt;&gt;(...)</code> 之后 <code>cudaGetLastError()</code> 返回 <code>cudaSuccess</code>，<b>只代表「提交成功」，不代表 kernel 算对了、甚至不代表 kernel 跑完了</b>。kernel 里的越界写可能发生在几百微秒之后，错误要等到下一次同步 API 才浮出来——而且浮出来的位置离真正的出错点很远。调试期在每个 kernel 后加 <code>cudaDeviceSynchronize()</code> + 错误检查，就是为了让错误在离案发现场最近的地方暴露。</div>
+
+<pre><code class="language-cpp">// 教学简化示意：调试期的标准检查序列
+vecAdd&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_A, d_B, d_C, N);
+CHECK(cudaGetLastError());        // 第一道：启动配置错了吗？（同步可得）
+CHECK(cudaDeviceSynchronize());   // 第二道：执行期错了吗？（等 kernel 跑完）
+// 生产性能路径上通常去掉显式 sync：它会打断 host/device 异步重叠（第 22 章），
+// 错误改由后续必然存在的同步点（如 D2H 拷贝）兜底暴露。</code></pre>
+
+<p>两个函数的分工再压缩一次：<code>cudaGetLastError</code> 是<b>查回执</b>（提交成功没有），<code>cudaDeviceSynchronize</code> 是<b>等完工</b>（算完没有、算错没有）。只查回执不等完工，执行期错误就会漏到后面；只等完工不查回执，启动配置错误虽然也会在 sync 时暴露，但你失去了「错误分类」的信息。调试期两个都要。</p>
+
+<h2 id="managed">7. 统一内存 cudaMallocManaged：省事的对照路线</h2>
+
+<p>显式五步骨架的样板代码不少。CUDA 提供了一条对照路线：<b>统一内存（Unified Memory）</b>——<code>cudaMallocManaged</code> 分配一个<b>host 与 device 都能解引用</b>的指针，数据在两边之间的迁移由驱动按页自动处理，程序员不再写 <code>cudaMemcpy</code>：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：统一内存版 vecAdd（无 cudaMemcpy / 无 d_ 指针）
+__global__ void vecAdd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) c[i] = a[i] + b[i];
+}
+
+int main(void) {
+    const int N = 20, bytes = N * sizeof(float);
+    float *a, *b, *c;
+    CHECK(cudaMallocManaged((void**)&amp;a, bytes));   // 一个指针，两边通用
+    CHECK(cudaMallocManaged((void**)&amp;b, bytes));
+    CHECK(cudaMallocManaged((void**)&amp;c, bytes));
+    for (int i = 0; i &lt; N; ++i) { a[i] = (float)i; b[i] = (float)(10 * i); }
+
+    vecAdd&lt;&lt;&lt;(N + 7) / 8, 8&gt;&gt;&gt;(a, b, c, N);        // 直接用同一组指针
+    CHECK(cudaGetLastError());
+    CHECK(cudaDeviceSynchronize());                // 必须等：host 马上要读 c
+    printf("c[4] = %g\n", c[4]);                   // host 直接读，触发页迁移回 host
+
+    CHECK(cudaFree(a)); CHECK(cudaFree(b)); CHECK(cudaFree(c));
+    return 0;
+}</code></pre>
+
+<p>机制上发生了什么：统一内存的页在<b>首次被某一侧访问时</b>按需迁移。上面 host 先写 a、b（页驻留 host），kernel 启动后 GPU 访问这些页触发 <b>page fault → 驱动把页迁到显存</b>；kernel 完成后 host 读 c，又触发反向迁移。省掉的是代码，不是物理——<b>数据仍然要过 PCIe，字节数一个不少</b>，只是搬运的时机从「你显式指定」变成「访问触发」。</p>
+
+<div class="infer">统一内存的具体代价<b>依访问模式而定</b>，无法给一个通用数字：host 与 device 交替细粒度访问同一批页会引发反复迁移（乒乓），代价可能远超显式拷贝；而「host 初始化一次 → GPU 算很久 → host 收一次结果」的模式迁移次数与显式拷贝相同，代价接近。page fault 的处理延迟、迁移粒度（页大小）、是否用 <code>cudaMemPrefetchAsync</code> 提前批量迁移、GPU 是否支持并发访问管理内存，都会改变结果。本机无 GPU，未做任何测量；以上为机制层面的定性推断。经验法则：学习期与原型期用 managed 省事，性能敏感路径回到显式拷贝 + 预取，把迁移时机攥在自己手里。</div>
+
+<table>
+<tr><th></th><th>显式拷贝（§2）</th><th>统一内存（本节）</th></tr>
+<tr><td>代码量</td><td>五步骨架，样板多</td><td>一个指针走天下，样板少</td></tr>
+<tr><td>搬运时机</td><td>程序员显式指定，可预测</td><td>访问触发，隐式</td></tr>
+<tr><td>性能控制</td><td>完全可控（可配 pinned + async，§9）</td><td>依赖驱动页迁移；可用 prefetch/advise 提示</td></tr>
+<tr><td>超额分配</td><td>受显存容量硬限制</td><td>可分配超过显存容量的管理内存（按页换入换出）</td></tr>
+<tr><td>适用</td><td>性能敏感的生产 kernel</td><td>教学、原型、访问模式简单的负载</td></tr>
+</table>
+
+<h2 id="demo">8. 交互 demo：CUDA 程序六阶段步进器</h2>
+
+<p>把 §2 的五步骨架（加上 host 准备，共六个阶段）做成状态机：用「下一步 / ←→ 键」一帧一帧推进，观察<b>每一帧时刻 host 与 device 上各块内存的状态</b>——谁就绪、谁还是垃圾、谁已释放。kernel 阶段逐 block 点亮 grid 图，尾部被 mask 的线程始终画成灰色斜纹。拖动 N 与 blockDim 滑块（或点预置按钮），ceil 除法、活跃/浪费线程数与浪费率实时重算。每帧下方的 <code>.dnote</code> 写明当前<b>不变量</b>。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="tidy">整齐情形 N=1024 / bd=256</button>
+    <button type="button" data-p="tail">尾部情形 N=20 / bd=8</button>
+    <button type="button" data-p="extreme">极端浪费 N=1 / bd=1024</button>
+    <button type="button" data-p="big">大 N=2²⁴ / bd=256</button>
+  </div>
+  <div class="ctl">
+    <label>N <input id="c02s-n" type="range" min="1" max="1024" step="1" value="20"><span class="val" id="c02v-n">20</span></label>
+    <label>blockDim <input id="c02s-bd" type="range" min="0" max="10" step="1" value="3"><span class="val" id="c02v-bd">8</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c02p-prev">← 上一步</button>
+    <button type="button" id="c02p-next" class="pri">下一步 →</button>
+    <button type="button" id="c02p-play">播放</button>
+    <button type="button" id="c02p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；kernel 阶段逐 block 推进，总帧数随 block 数变化（最多画 12 个 block）</span>
+  </div>
+  <div class="out-grid" id="c02dm-out"></div>
+  <p class="dnote" id="c02dm-note">未开始：host 尚未准备数据，device 上没有任何分配。按「下一步」或 → 键逐帧推进。</p>
+</div>
+
+<div class="fig">
+<svg id="c02dm-svg" viewBox="0 0 900 452" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CUDA 程序六阶段状态机：host/device 内存状态与 grid 逐 block 点亮">
+  <defs>
+    <marker id="c02f3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e8862a"/>
+    </marker>
+    <marker id="c02f3c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2456c4"/>
+    </marker>
+    <pattern id="c02f3b" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="6" height="6" fill="#eceef2"/>
+      <line x1="0" y1="0" x2="0" y2="6" stroke="#9aa1ad" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="22" font-size="14" font-weight="bold" fill="#1a1f2e" text-anchor="middle">CUDA 程序的六个阶段：从 host 数据到结果收回</text>
+
+  <rect id="c02dm-phr0" x="30" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht0" x="98" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">① host 准备</text>
+  <rect id="c02dm-phr1" x="174" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht1" x="242" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">② cudaMalloc</text>
+  <rect id="c02dm-phr2" x="318" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht2" x="386" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">③ H2D 拷贝</text>
+  <rect id="c02dm-phr3" x="462" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht3" x="530" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">④ kernel 启动</text>
+  <rect id="c02dm-phr4" x="606" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht4" x="674" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">⑤ D2H 拷贝</text>
+  <rect id="c02dm-phr5" x="750" y="34" width="136" height="28" fill="#fff" stroke="#c9d2e0" stroke-width="1.2" rx="6"/>
+  <text id="c02dm-pht5" x="818" y="53" font-size="12" fill="#1a1f2e" text-anchor="middle">⑥ cudaFree</text>
+
+  <rect x="30" y="78" width="250" height="110" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4" rx="8"/>
+  <text x="155" y="98" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">host 内存</text>
+  <rect id="c02dm-hAr" x="45" y="106" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-hAt" x="55" y="121" font-size="11" fill="#5a6272">h_A：未填充</text>
+  <rect id="c02dm-hBr" x="45" y="130" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-hBt" x="55" y="145" font-size="11" fill="#5a6272">h_B：未填充</text>
+  <rect id="c02dm-hCr" x="45" y="154" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-hCt" x="55" y="169" font-size="11" fill="#5a6272">h_C：未分配</text>
+
+  <rect x="620" y="78" width="250" height="110" fill="#f4f7fd" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="745" y="98" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">device 显存</text>
+  <rect id="c02dm-dAr" x="635" y="106" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-dAt" x="645" y="121" font-size="11" fill="#5a6272">d_A：未分配</text>
+  <rect id="c02dm-dBr" x="635" y="130" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-dBt" x="645" y="145" font-size="11" fill="#5a6272">d_B：未分配</text>
+  <rect id="c02dm-dCr" x="635" y="154" width="220" height="20" fill="#fff" stroke="#c9d2e0" stroke-width="1" rx="4"/>
+  <text id="c02dm-dCt" x="645" y="169" font-size="11" fill="#5a6272">d_C：未分配</text>
+
+  <text id="c02dm-cfg" x="450" y="98" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">&lt;&lt;&lt;3, 8&gt;&gt;&gt;</text>
+  <text id="c02dm-h2dt" x="450" y="122" font-size="11" fill="#5a6272" text-anchor="middle">H2D：a、b（8N 字节）</text>
+  <line id="c02dm-h2d" x1="283" y1="130" x2="617" y2="130" stroke="#e8862a" stroke-width="2" opacity="0.22" marker-end="url(#c02f3a)"/>
+  <text id="c02dm-d2ht" x="450" y="160" font-size="11" fill="#5a6272" text-anchor="middle">D2H：c（4N 字节）</text>
+  <line id="c02dm-d2h" x1="617" y1="168" x2="283" y2="168" stroke="#2456c4" stroke-width="2" opacity="0.22" marker-end="url(#c02f3c)"/>
+  <text id="c02dm-kstat" x="450" y="184" font-size="11" fill="#5a6272" text-anchor="middle">kernel：未启动</text>
+
+  <text x="30" y="214" font-size="12" font-weight="bold" fill="#163a86">grid 划分（每格 = 一个线程；灰色斜纹 = 被 if(i&lt;N) mask）</text>
+  <g id="c02dm-blocks">
+    <text x="30" y="262" font-size="11" fill="#5a6272">grid 预览（渲染后按当前 N / blockDim 显示划分）</text>
+  </g>
+  <text id="c02dm-more" x="450" y="352" font-size="11" fill="#5a6272" text-anchor="middle">共 3 个 block，全部画出</text>
+
+  <rect x="30" y="366" width="16" height="12" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1"/>
+  <text x="52" y="377" font-size="11" fill="#5a6272">已完成</text>
+  <rect x="120" y="366" width="16" height="12" fill="#fbe3cc" stroke="#e8862a" stroke-width="1"/>
+  <text x="142" y="377" font-size="11" fill="#5a6272">进行中</text>
+  <rect x="230" y="366" width="16" height="12" fill="#fff" stroke="#c9d2e0" stroke-width="1"/>
+  <text x="252" y="377" font-size="11" fill="#5a6272">未开始</text>
+  <rect x="340" y="366" width="16" height="12" fill="url(#c02f3b)" stroke="#9aa1ad" stroke-width="1"/>
+  <text x="362" y="377" font-size="11" fill="#5a6272">被 mask（i≥N）</text>
+
+  <text id="c02dm-formula" x="450" y="406" font-size="12" fill="#1a1f2e" text-anchor="middle">grid = (20+8−1)/8 = 27/8 = 3；线程 24，活跃 20，浪费 4（16.7%）</text>
+  <text id="c02dm-step" x="450" y="432" font-size="12" font-weight="bold" fill="#163a86" text-anchor="middle">帧 0 · 当前阶段：未开始</text>
+</svg>
+</div>
+<p class="cap"><b>图 2-3</b>｜动态状态机。顶部六个阶段芯片随步进变色（绿 = 已过，橙 = 当前）；中部左右两框实时显示 h_A/h_B/h_C 与 d_A/d_B/d_C 的状态，中间箭头在对应拷贝阶段点亮；下方 grid 图在 kernel 阶段逐 block 点亮，尾部被 mask 的线程始终为灰色斜纹。注意「kernel 启动」阶段 host 侧箭头早已熄灭——<b>启动是异步的，图上的逐 block 推进是 GPU 侧的逻辑进度，host 此刻早已返回</b>。block 数超过 12 时只画前 12 个，总数在图中标注。</p>
+
+<h3>8.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>盯住 h_C 这一行。</b>从第 ① 帧到第 ④ 帧结束，它一直是「旧值」——kernel 在 GPU 上算得再热闹，host 的结果缓冲区也不会有任何变化，直到第 ⑤ 帧 D2H 完成。这就是「两套地址空间」最直观的形态。</li>
+  <li><b>盯住 d_C 这一行。</b>cudaMalloc 之后它是「内容未定义」，kernel 阶段逐 block 变成「已写」——如果你在第 ④ 帧中途做 D2H（现实中同步拷贝会等 kernel 全部完成，不会真的发生），拿到的就是半新半旧的数据。demo 把「哪些段已就绪」画出来，就是为了建立这种分段就绪的直觉。</li>
+  <li><b>点「极端浪费 N=1 / bd=1024」。</b>grid 只有 1 个 block，但 1024 个线程里 1023 个是斜纹——浪费率 99.9%。再点「大 N=2²⁴」：65536 个 block、零浪费。blockDim 的选择要匹配问题规模，这是第 4 章 occupancy 讨论的起点。</li>
+</ol>
+
+<h2 id="eng">9. 工程侧栏：PCIe 拷贝 vs kernel 时间的账</h2>
+
+<div class="eng">
+<h3>9.1 复用第 1 章 §7.3 的账，并独立复核</h3>
+
+<p>场景与<a href="pmpp-c01-introduction.html#eng">第 1 章 §7.3</a> 完全相同：\(N = 2^{24} = 16777216\) 个 fp32 元素的 vecAdd，数据初始在 host，算完搬回。带宽取数自 <a href="pmpp-t0-overview.html#hw">表 0-2</a>：PCIe Gen4 ×16 理论约 32 GB/s 单向，<b>有效带宽按 25 GB/s 计</b>；H100 SXM5 的 HBM3 为 3350 GB/s。三段时间：</p>
+
+<table>
+<tr><th>段</th><th>流量（字节口径）</th><th>带宽</th><th>时间</th></tr>
+<tr><td>H2D（搬入 a、b）</td><td>\(8N = 134.2\,\text{MB}\)</td><td>25 GB/s（PCIe 有效值）</td><td><b>5.37 ms</b></td></tr>
+<tr><td>kernel（读 a、读 b、写 c）</td><td>\(12N = 201.3\,\text{MB}\)</td><td>3350 GB/s（HBM3）</td><td><b>60.1 µs</b></td></tr>
+<tr><td>D2H（搬回 c）</td><td>\(4N = 67.1\,\text{MB}\)</td><td>25 GB/s（PCIe 有效值）</td><td><b>2.68 ms</b></td></tr>
+<tr><td>合计</td><td>—</td><td>—</td><td><b>≈ 8.11 ms，kernel 占 0.74%</b></td></tr>
+</table>
+
+<div class="infer">25 GB/s 是<b>保守有效值假设</b>：约为理论 31.5 GB/s 的八成，沿用第 1 章 §7.3 的口径。实际折扣取决于平台（芯片组/IOMMU/驱动/是否跨 NUMA），可能更好也可能更差；本系列统一用 25 GB/s 做工程估算，不声称任何实测值。kernel 流量取<b>最小口径</b> \(12N\)（读 a、读 b、写 c 各 \(4N\)），与第 1 章 §7.3 一致；它假设每个元素恰好读写一次、无缓存重复流量，因此是<b>下界</b>——真实 kernel 只会更慢，不会更快，结论方向不变。</div>
+
+<p>python3 独立复核（真实运行，输出原样粘贴）：</p>
+
+<pre><code class="language-python">N = 2**24                      # 16777216
+pcie = 25e9                    # B/s，保守有效值（见 infer 标注）
+hbm  = 3350e9                  # H100 SXM5 HBM3，表 0-2
+h2d, d2h = 8*N, 4*N            # 字节：搬入 a,b；搬回 c
+k = 12*N                       # kernel 最小流量：读 a、读 b、写 c（第 1 章口径）
+t_h2d, t_d2h = h2d/pcie, d2h/pcie
+t_k = k/hbm
+print(f"H2D = {h2d/1e6:.1f} MB -&gt; {t_h2d*1e3:.2f} ms")
+print(f"D2H = {d2h/1e6:.1f} MB -&gt; {t_d2h*1e3:.2f} ms")
+print(f"kernel = {k/1e6:.1f} MB -&gt; {t_k*1e6:.1f} us")
+tot = t_h2d + t_k + t_d2h
+print(f"total = {tot*1e3:.2f} ms, kernel share = {t_k/tot*100:.2f}%, "
+      f"copy share = {(1-t_k/tot)*100:.2f}%")
+print(f"HBM3 / PCIe effective = {hbm/pcie:.0f}x")
+# 习题 4：搬一次、复用 k 次，GPU 何时赢过 CPU（400 GB/s）
+k_star = (1/pcie) / (1/400e9 - 1/hbm)
+print(f"break-even k* = {k_star:.2f} -&gt; GPU wins only when k &gt;= {int(k_star)+1}")</code></pre>
+
+<p class="cap"><b>真实运行输出</b>（python3，darwin/arm64）：</p>
+
+<pre><code class="language-plaintext">H2D = 134.2 MB -&gt; 5.37 ms
+D2H = 67.1 MB -&gt; 2.68 ms
+kernel = 201.3 MB -&gt; 60.1 us
+total = 8.11 ms, kernel share = 0.74%, copy share = 99.26%
+HBM3 / PCIe effective = 134x
+break-even k* = 18.17 -&gt; GPU wins only when k &gt;= 19</code></pre>
+
+<h3>9.2 为什么「每次调用都搬数据」的 GPU 版可能比 CPU 还慢</h3>
+
+<p>上表的结论直接复用第 1 章：<b>为 60 µs 的计算付 8 ms 的搬运，搬运占 99.26%</b>。而且这不是「N 不够大」的问题——第 1 章习题 2 已经证明：在「每次调用都搬入搬回」的前提下，GPU 每元素耗时 \(\frac{12}{25\text{e}9} + \frac{12}{3350\text{e}9} \approx 4.84\times10^{-10}\,\text{s}\)，CPU（内存带宽按第 1 章口径 400 GB/s）每元素 \(\frac{12}{400\text{e}9} = 3.0\times10^{-11}\,\text{s}\)，<b>左边恒大于右边，与 N 无关，不存在盈亏平衡点</b>。直觉版本：PCIe 有效带宽 25 GB/s 只有 HBM3 的 1/134，甚至比 CPU 内存带宽还低一个量级——数据只要每次都过 PCIe，GPU 的带宽优势就被通路短板整个吃掉。</p>
+
+<p>那 GPU 什么时候赢？<b>摊薄搬运</b>。设数据搬上去一次、被 kernel 复用 \(k\) 次（权重常驻显存就是典型：搬一次，服务成千上万个 token），GPU 总时间 \(\frac{12N}{25\text{e}9} + k\cdot\frac{12N}{3350\text{e}9}\) 对 CPU 的 \(k\cdot\frac{12N}{400\text{e}9}\)。解不等式得 \(k > 18.17\)，即<b>复用 19 次起 GPU 开始划算</b>（上面 python 输出最后一行）。LLM 推理里权重被复用几百万次，搬运成本摊到近乎为零——这就是「数据常驻显存」作为第一设计原则的定量依据。解法清单沿用第 1 章 §7.3：常驻复用、kernel 融合、streams 重叠、或干脆用 CPU。</p>
+
+<h3>9.3 pinned memory 与真异步拷贝</h3>
+
+<p>既然搬运是大头，能不能搬得快一点、并且边搬边算？两个工具：</p>
+
+<ul>
+  <li><b>pinned memory（页锁定内存，<code>cudaHostAlloc</code>）。</b>普通 <code>malloc</code> 的 host 内存是可分页的，OS 可能把它换出，DMA 引擎不能直接安全访问。拷贝时驱动要先把数据 staging 到内部的 pinned 缓冲区再 DMA——多一次 CPU 参与的拷贝。预先用 <code>cudaHostAlloc</code> 分配页锁定内存，DMA 引擎就能<b>直达</b>这段内存，省掉 staging，拷贝带宽更高。代价：pinned 内存挤占 OS 可分页内存，分配过多会拖慢整个系统。</li>
+  <li><b><code>cudaMemcpyAsync</code> + stream。</b>把拷贝提交到指定 stream 后立即返回，host 继续干活，拷贝与 kernel 在 GPU 的不同引擎上重叠。<b>真异步的条件：pinned host 内存 + 非默认 stream</b>——对可分页内存，<code>cudaMemcpyAsync</code> 可能退化为同步行为（驱动仍需 staging）。这是第 22 章「H2D / kernel / D2H 三段流水」的地基，也是<a href="pmpp-c19-multi-gpu.html">第 19 章</a>多卡通信重叠的前置概念。</li>
+</ul>
+
+<pre><code class="language-cpp">// 教学简化示意：pinned + async 的骨架（完整流水在第 22 章）
+float* h_A;
+CHECK(cudaHostAlloc((void**)&amp;h_A, bytes, cudaHostAllocDefault));  // 页锁定
+cudaStream_t s;
+CHECK(cudaStreamCreate(&amp;s));
+CHECK(cudaMemcpyAsync(d_A, h_A, bytes, cudaMemcpyHostToDevice, s)); // 提交即返回
+vecAdd&lt;&lt;&lt;grid, block, 0, s&gt;&gt;&gt;(d_A, d_B, d_C, N);                     // 同一 stream，顺序保证
+CHECK(cudaMemcpyAsync(h_C, d_C, bytes, cudaMemcpyDeviceToHost, s));
+CHECK(cudaStreamSynchronize(s));                                    // 在流水末端等一次
+CHECK(cudaFreeHost(h_A)); CHECK(cudaStreamDestroy(s));</code></pre>
+
+<div class="trap"><code>cudaMemcpy(dst, src, size, kind)</code> 的 size 参数是<b>字节</b>，不是元素数。N 个 float 要传 <code>N * sizeof(float)</code>：N=20 是 <b>80</b> 字节而不是 20；\(N = 2^{20}\) 是 4194304 字节而不是 1048576。误传元素数的症状非常隐蔽：拷贝「成功」、kernel「成功」、结果<b>前 1/4 正确后 3/4 是垃圾</b>——因为只搬了四分之一的字节。所有 size 一律写成 <code>N * sizeof(T)</code> 的形式，让单位在代码里显式可见。</div>
+
+<h3>9.4 接续阅读</h3>
+
+<p>带宽瓶颈负载在 LLM 上的具体后果见 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>；多卡场景下 PCIe 被 NVLink 取代后的通信账见<a href="../misc/collective-communication.html">集合通信零基础指南</a>（本系列第 19 章讲它的编程接口）。本章的「搬一次算多次」原则在第 22 章升级为「边搬边算」的流水。</p>
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>为什么 host 代码不能直接解引用 <code>cudaMalloc</code> 返回的指针？<span class="ans">→ host 与 device 是两套独立地址空间，device 指针只在 GPU 侧有效；跨界必须显式拷贝（或走统一内存/映射 pinned 的受控机制），见 §1、图 2-1。</span></li>
+  <li>默写显式内存管理的五步骨架及每步的同步性。<span class="ans">→ cudaMalloc（同步）→ cudaMemcpy H2D（同步）→ kernel 启动（异步）→ cudaMemcpy D2H（同步，隐式等 kernel）→ cudaFree（同步），见 §2 表。</span></li>
+  <li><code>__global__</code>、<code>__device__</code>、<code>__host__</code> 的调用方向各是什么？为什么 kernel 必须返回 void？<span class="ans">→ __global__ 由 host 启动（动态并行时也可由 device 启动）；__device__ 只能被 device 代码调；__host__ 只能被 host 调。启动是异步提交，host 不等完成，没有返回值通道，输出只能写显存，见 §3。</span></li>
+  <li>手算：N=20、blockDim=8 的 grid、总线程、被 mask 线程与浪费率。<span class="ans">→ grid=(20+7)/8=27/8=3；总线程 24；mask 4（i=20–23）；浪费率 4/24≈16.7%。对照 N=1024、bd=256：4 block、1024 线程、零浪费，见 §5。</span></li>
+  <li>kernel 启动后 <code>cudaGetLastError()</code> 返回 cudaSuccess，能断定 kernel 没写越界吗？<span class="ans">→ 不能。它只查启动配置错误；执行期错误是异步的，要等 cudaDeviceSynchronize 或下一次同步拷贝才暴露，且多为 sticky 错误，见 §6。</span></li>
+  <li><code>cudaMemcpy(d_A, h_A, N, cudaMemcpyHostToDevice)</code>（N=20 个 float）错在哪？症状是什么？<span class="ans">→ size 是字节不是元素数，应传 N*sizeof(float)=80；只搬 20 字节 = 5 个 float，其余是未定义内容，结果部分正确部分垃圾、不报任何错，见 §9 陷阱框。</span></li>
+  <li>一句话区分 SIMD 与 SIMT。<span class="ans">→ SIMD 一条指令显式操作向量寄存器里的多个数据 lane；SIMT 程序员写标量线程代码，硬件把 32 线程编成 warp 锁步发射，宽度对程序员透明，见 §4.3（第 4 章展开）。</span></li>
+  <li>cudaMallocManaged 省掉了什么、没省掉什么？<span class="ans">→ 省掉显式 cudaMemcpy 样板与双指针管理；没省掉数据过 PCIe 的物理字节——迁移改为访问触发的页迁移，代价依访问模式而定（乒乓访问可能更贵），见 §7 及其推断框。</span></li>
+  <li>为什么 blockDim 建议取 32 的倍数？用 N=20 的例子说明两种浪费口径。<span class="ans">→ 硬件按 warp=32 线程分配执行资源。bd=8：grid 级浪费 16.7%，但 3 条 warp 96 lane 只用 20 个，lane 利用率 20.8%；bd=32：grid 级浪费 37.5%，但 1 条 warp，lane 利用率 62.5%，硬件效率反而更高，见 §5.4。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题与参考答案</h2>
+
+<ol>
+  <li><b>ceil 除法与越界。</b>N=1000、blockDim=256。(a) 手算 grid、总线程、被 mask 的线程数与浪费率。(b) 若删掉 <code>if (i &lt; n)</code>，哪些索引会越界写？(c) 把 blockDim 换成 128，浪费率变成多少？(d) 对照 N=1024、blockDim=256 的浪费率，说明「浪费率随 blockDim 单调变化」这个说法为什么错。</li>
+  <li><b>字节口径。</b>\(N = 2^{20}\) 个 fp32 元素做 H2D 拷贝。(a) 正确的 size 是多少字节？(b) 若误传 N，实际搬了多少字节、覆盖多少个 float？(c) 描述程序的症状：会报错吗？结果哪部分正确？</li>
+  <li><b>错误检查序列。</b>某 kernel 内部有越界写。写出「启动后立刻检查」与「等执行完检查」分别用什么 API、各自能抓到什么；解释为什么越界写可能在启动行返回 cudaSuccess 之后很久才暴露，以及暴露后为什么后续所有 CUDA API 都失败。</li>
+  <li><b>复用盈亏平衡。</b>沿用 §9 口径（PCIe 有效 25 GB/s，H100 HBM3 3350 GB/s，CPU 内存 400 GB/s，vecAdd 每元素最小流量 12 B）。数据搬上 GPU 一次，被同样的 kernel 复用 \(k\) 次，每次结果都留在显存不搬回。求 GPU 总时间开始小于 CPU 总时间的最小整数 \(k\)，并验证 \(k=18\) 与 \(k=19\) 两侧的不等式方向。</li>
+  <li><b>两种浪费口径。</b>N=20。(a) bd=8 时硬件实际占用几条 warp、多少个 lane？lane 利用率是多少？(b) bd=32 呢？(c) 哪种配置硬件效率更高？这与 grid 级浪费率的排序一致吗？给出结论。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) grid = (1000+255)/256 = 1255/256 = <b>4</b>（截断 4.902→4）；总线程 4×256 = <b>1024</b>；mask = 1024−1000 = <b>24</b>；浪费率 24/1024 = <b>2.34%</b>。(b) 越界索引为 <b>i = 1000…1023</b>，共 24 个线程会写 c[1000..1023]——越过数组末尾 96 字节，可能静默破坏相邻数据，也可能触发非法访问。(c) bd=128：grid = (1000+127)/128 = 1127/128 = <b>8</b>，总线程 8×128 = 1024，mask 仍是 24，浪费率仍是 <b>2.34%</b>。(d) N=1024、bd=256 时浪费率为 0；而 (a)(c) 表明 bd 从 128 变 256 浪费率不变（都是 24/1024）。浪费 = grid×bd − N，取决于 ceil 后超出的量，<b>不是 bd 的单调函数</b>；§5.3 的扫描表里 bd=16 与 32 同为 37.5% 也是同一现象。</li>
+  <li>(a) \(2^{20} \times 4 = \mathbf{4194304}\) 字节（≈4.19 MB）。(b) 误传 N = 1048576 字节，只覆盖 1048576/4 = <b>262144</b> 个 float，即前 1/4。(c) <b>不报错</b>：cudaMemcpy 按字节数照搬，返回 cudaSuccess；kernel 正常执行；结果<b>前 262144 个元素正确，后 786432 个是 device 上的未定义内容</b>。这类「部分正确」比崩溃更难查——所以 size 一律写 <code>N * sizeof(T)</code>。</li>
+  <li>启动后立刻：<code>cudaGetLastError()</code>，抓<b>启动配置错误</b>（blockDim 超限、非法 grid 等），这类错误在提交时同步产生。等执行完：<code>cudaDeviceSynchronize()</code>，等全部 device 工作结束并返回<b>执行期错误</b>。越界写发生在 GPU 实际执行到那条指令时，而启动行只是异步提交、立即返回 cudaSuccess，所以错误可能晚几百微秒才在下一个同步点浮出。越界访问属于 <b>sticky 错误</b>：CUDA context 已损坏，之后所有 API 都返回同一错误，无法恢复，只能重启进程。调试期每个 kernel 后「GetLastError + DeviceSynchronize」双检查，就是为了让错误在离出错点最近处暴露（§6）。</li>
+  <li>GPU：\(\frac{12N}{25\text{e}9} + k\cdot\frac{12N}{3350\text{e}9}\)；CPU：\(k\cdot\frac{12N}{400\text{e}9}\)。GPU 更快要求 \(\frac{1}{25\text{e}9} < k\left(\frac{1}{400\text{e}9}-\frac{1}{3350\text{e}9}\right)\)，即 \(k > \frac{1/25}{1/400-1/3350} = \frac{0.04}{0.0022015} \approx \mathbf{18.17}\)，最小整数 \(k = \mathbf{19}\)。验证（每元素系数，单位 s）：k=18 时 GPU = 4.8e-10 + 18×3.582e-12 = <b>5.445e-10</b> &gt; CPU = 18×3.0e-11 = <b>5.400e-10</b>，GPU 仍慢；k=19 时 GPU = 4.8e-10 + 19×3.582e-12 = <b>5.481e-10</b> &lt; CPU = <b>5.700e-10</b>，GPU 开始赢。与 §9.1 python 输出一致。含义：一次性计算永远不该上 GPU；复用约 20 次是门槛，而 LLM 权重复用百万次计，搬运成本摊到可忽略。</li>
+  <li>(a) bd=8：每 block 8 线程不足一条 warp，但仍各占 1 条 warp 槽位；3 个 block → <b>3 条 warp、96 个 lane</b>；活跃 20，lane 利用率 20/96 ≈ <b>20.8%</b>。(b) bd=32：grid = ceil(20/32) = 1，1 个 block 恰好 1 条 warp、32 lane；lane 利用率 20/32 = <b>62.5%</b>。(c) <b>bd=32 硬件效率更高</b>（62.5% &gt; 20.8%），尽管它的 grid 级浪费率更高（37.5% &gt; 16.7%）。结论：grid 级浪费率与 warp lane 利用率是<b>两个不同口径</b>，排序可以相反；blockDim 取 32 的倍数是为了 warp 口径不浪费，完整的 occupancy 分析在第 4 章。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 2 章 Heterogeneous data parallel computing</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，不标页码、不摘逐字引文、不编小节号）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — host/device 执行模型、函数修饰符、kernel 启动语法、内建变量、统一内存与异步错误语义。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA Runtime API</i> — cudaMalloc / cudaMemcpy / cudaMemcpyAsync / cudaHostAlloc / cudaGetLastError / cudaDeviceSynchronize / cudaMallocManaged 的接口契约。<a href="https://docs.nvidia.com/cuda/cuda-runtime-api/">docs.nvidia.com/cuda/cuda-runtime-api</a>。</li>
+  <li>NVIDIA A100 / H100 / RTX 4090 官方 datasheet 与架构白皮书 — 本章全部硬件数字经 <a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1、表 0-2</a> 统一取用（HBM3 3350 GB/s、PCIe Gen4 ×16 ≈32 GB/s、每 block 上限 1024 线程、warp=32）。</li>
+  <li>本系列 <a href="pmpp-c01-introduction.html">第 1 章</a>（§7.3 PCIe 账与习题 2 的无盈亏平衡证明，本章 §9 直接复用其口径与结论）、<a href="pmpp-t0-overview.html">第 0 篇</a>（记号与硬件常数表）。</li>
+  <li>本仓库 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../misc/collective-communication.html">集合通信零基础指南</a> — §9.4 的接续阅读。</li>
+  <li>数值复核：本章全部算术（ceil 除法表、N=20 逐线程映射、PCIe 三段时间、复用盈亏平衡 k*=18.17、warp lane 利用率）由 python3/numpy 2.0.2 临时片段独立复核，未存为仓库文件；两处镜像片段与真实输出见 §5.3、§9.1。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c03-grids-data.html">第 3 章 Multidimensional grids and data</a>——把一维的「一个线程一个元素」推广到二维/三维：图像、矩阵的 (row, col) 怎么映射到 threadIdx/blockIdx，row-major 布局下索引怎么写，以及 grid-stride loop 的完整形态。本章的 ceil 除法与边界守卫在多维情形原样适用，只是每个维度各来一份。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 2 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var MAXDRAW = 12;
+  var step = 0, timer = null, nOverride = null;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  function params() {
+    var bd = Math.pow(2, parseInt(g('c02s-bd').value, 10));
+    var N = nOverride !== null ? nOverride : parseInt(g('c02s-n').value, 10);
+    var grid = Math.floor((N + bd - 1) / bd);
+    var total = grid * bd;
+    var drawn = Math.min(grid, MAXDRAW);
+    return { N: N, bd: bd, grid: grid, total: total, waste: total - N,
+             rate: (total - N) / total * 100, drawn: drawn, maxStep: drawn + 5 };
+  }
+
+  // 阶段：-1 未开始，0 host 准备，1 malloc，2 H2D，3 kernel（逐 block），4 D2H，5 free
+  function phaseOf(p, s) {
+    if (s === 0) return -1;
+    if (s <= 3) return s - 1;
+    if (s <= 3 + p.drawn) return 3;
+    if (s === 4 + p.drawn) return 4;
+    return 5;
+  }
+  var PH_NAMES = ['① host 准备', '② cudaMalloc', '③ H2D 拷贝', '④ kernel 启动', '⑤ D2H 拷贝', '⑥ cudaFree'];
+
+  function rowState(id, fill, stroke, text, color) {
+    set(id + 'r', 'fill', fill);
+    set(id + 'r', 'stroke', stroke);
+    txt(id + 't', text);
+    set(id + 't', 'fill', color);
+  }
+
+  function render() {
+    var p = params();
+    if (step > p.maxStep) step = p.maxStep;
+    var ph = phaseOf(p, step);
+    var sub = ph === 3 ? step - 4 : -1;          // kernel 阶段：正在执行的 block 序号
+    var done = ph > 3 ? p.drawn : (ph === 3 ? sub : 0);
+
+    txt('c02v-n', String(p.N));
+    txt('c02v-bd', String(p.bd));
+
+    // 阶段芯片
+    for (var i = 0; i < 6; i++) {
+      var fill = '#fff', stroke = '#c9d2e0', fw = 'normal';
+      if (ph >= 0 && i < ph) { fill = '#d9f0e2'; stroke = '#2f9e63'; }
+      if (i === ph) { fill = '#fbe3cc'; stroke = '#e8862a'; fw = 'bold'; }
+      set('c02dm-phr' + i, 'fill', fill);
+      set('c02dm-phr' + i, 'stroke', stroke);
+      set('c02dm-pht' + i, 'font-weight', fw);
+    }
+
+    // host 内存状态
+    var readyFill = '#d9f0e2', readyStroke = '#2f9e63', idleFill = '#fff', idleStroke = '#c9d2e0';
+    var ink = '#1a1f2e', muted = '#5a6272';
+    if (ph >= 0) {
+      rowState('c02dm-hA', readyFill, readyStroke, 'h_A：就绪，a[i]=i', ink);
+      rowState('c02dm-hB', readyFill, readyStroke, 'h_B：就绪，b[i]=10i', ink);
+    } else {
+      rowState('c02dm-hA', idleFill, idleStroke, 'h_A：未填充', muted);
+      rowState('c02dm-hB', idleFill, idleStroke, 'h_B：未填充', muted);
+    }
+    if (ph >= 4) rowState('c02dm-hC', readyFill, readyStroke, 'h_C：结果已收回（=a+b）', ink);
+    else if (ph >= 0) rowState('c02dm-hC', idleFill, idleStroke, 'h_C：已分配，内容是旧值', muted);
+    else rowState('c02dm-hC', idleFill, idleStroke, 'h_C：未分配', muted);
+
+    // device 内存状态
+    var freedFill = '#f6f8fa', freedStroke = '#c9d2e0';
+    var partFill = '#fbe3cc', partStroke = '#e8862a';
+    if (ph >= 5) {
+      rowState('c02dm-dA', freedFill, freedStroke, 'd_A：已释放，指针失效', muted);
+      rowState('c02dm-dB', freedFill, freedStroke, 'd_B：已释放，指针失效', muted);
+      rowState('c02dm-dC', freedFill, freedStroke, 'd_C：已释放，指针失效', muted);
+    } else {
+      if (ph >= 2) {
+        rowState('c02dm-dA', readyFill, readyStroke, 'd_A：就绪（=h_A）', ink);
+        rowState('c02dm-dB', readyFill, readyStroke, 'd_B：就绪（=h_B）', ink);
+      } else if (ph === 1) {
+        rowState('c02dm-dA', idleFill, idleStroke, 'd_A：已分配，内容未定义', muted);
+        rowState('c02dm-dB', idleFill, idleStroke, 'd_B：已分配，内容未定义', muted);
+      } else {
+        rowState('c02dm-dA', idleFill, idleStroke, 'd_A：未分配', muted);
+        rowState('c02dm-dB', idleFill, idleStroke, 'd_B：未分配', muted);
+      }
+      if (ph >= 4) rowState('c02dm-dC', readyFill, readyStroke, 'd_C：写入完成（N 个元素）', ink);
+      else if (ph === 3) rowState('c02dm-dC', partFill, partStroke, 'd_C：前 ' + done + '/' + p.drawn + ' 个 block 已写', ink);
+      else if (ph === 1) rowState('c02dm-dC', idleFill, idleStroke, 'd_C：已分配，内容未定义', muted);
+      else rowState('c02dm-dC', idleFill, idleStroke, 'd_C：未分配', muted);
+    }
+
+    // 中部：启动配置、箭头、kernel 状态
+    txt('c02dm-cfg', '<<<' + p.grid + ', ' + p.bd + '>>>');
+    set('c02dm-h2d', 'opacity', ph === 2 ? '1' : '0.22');
+    set('c02dm-d2h', 'opacity', ph === 4 ? '1' : '0.22');
+    txt('c02dm-h2dt', 'H2D：a、b（' + (8 * p.N) + ' 字节）');
+    txt('c02dm-d2ht', 'D2H：c（' + (4 * p.N) + ' 字节）');
+    var ks;
+    if (ph < 3) ks = 'kernel：未启动';
+    else if (ph === 3) ks = 'kernel：异步执行中，block ' + sub + ' 在写（host 已返回）';
+    else if (ph === 4) ks = 'kernel：完成，' + p.N + ' 个输出已写入';
+    else ks = 'kernel：完成（显存已释放）';
+    txt('c02dm-kstat', ks);
+
+    // grid 图
+    var BW = Math.min(72, Math.floor(840 / p.drawn));
+    var html = '';
+    for (var b = 0; b < p.drawn; b++) {
+      var x = 30 + b * BW;
+      var st = 'pending';
+      if (ph > 3 || (ph === 3 && b < sub)) st = 'done';
+      else if (ph === 3 && b === sub) st = 'current';
+      var bf = st === 'done' ? '#d9f0e2' : (st === 'current' ? '#fbe3cc' : '#fff');
+      var bs = st === 'done' ? '#2f9e63' : (st === 'current' ? '#e8862a' : '#c9d2e0');
+      var bw = st === 'current' ? 2 : 1.2;
+      html += '<rect x="' + x + '" y="232" width="' + (BW - 8) + '" height="56" fill="' + bf + '" stroke="' + bs + '" stroke-width="' + bw + '" rx="5"/>';
+      if (p.bd <= 16) {
+        var cw = (BW - 14) / p.bd;
+        for (var t = 0; t < p.bd; t++) {
+          var gi = b * p.bd + t;
+          var masked = gi >= p.N;
+          var cf = masked ? 'url(#c02f3b)' : (st === 'done' ? '#2f9e63' : (st === 'current' ? '#e8862a' : '#eef3fc'));
+          var cs = masked ? '#9aa1ad' : bs;
+          html += '<rect x="' + (x + 3 + t * cw).toFixed(1) + '" y="240" width="' + Math.max(cw - 1.5, 1).toFixed(1) + '" height="24" fill="' + cf + '" stroke="' + cs + '" stroke-width="0.8" opacity="' + (masked ? '1' : '0.75') + '"/>';
+        }
+      } else {
+        html += '<text x="' + (x + (BW - 8) / 2) + '" y="264" font-size="11" fill="#5a6272" text-anchor="middle">' + p.bd + ' 线程</text>';
+      }
+      var cx = x + (BW - 8) / 2;
+      html += '<text x="' + cx + '" y="304" font-size="11" fill="#5a6272" text-anchor="middle">b' + b + '</text>';
+      var lo = b * p.bd, hi = lo + p.bd - 1;
+      var rangeStr = 'i ' + lo + '–' + hi;
+      if (rangeStr.length * 6.6 > BW - 4) rangeStr = 'bd=' + p.bd;
+      html += '<text x="' + cx + '" y="318" font-size="11" fill="#8a91a0" text-anchor="middle">' + esc(rangeStr) + '</text>';
+      if (hi >= p.N) {
+        html += '<text x="' + cx + '" y="332" font-size="11" fill="#b3261e" text-anchor="middle">mask ' + (hi + 1 - p.N) + '</text>';
+      }
+    }
+    g('c02dm-blocks').innerHTML = html;
+    txt('c02dm-more', p.grid > p.drawn
+      ? '图只画前 ' + p.drawn + ' 个 block，共 ' + p.grid + ' 个（每 block ' + p.bd + ' 线程）'
+      : '共 ' + p.grid + ' 个 block，全部画出');
+
+    // 公式与帧号
+    txt('c02dm-formula', 'grid = (' + p.N + '+' + p.bd + '−1)/' + p.bd + ' = ' + (p.N + p.bd - 1) + '/' + p.bd + ' = ' + p.grid +
+      '；线程 ' + p.total + '，活跃 ' + p.N + '，浪费 ' + p.waste + '（' + p.rate.toFixed(1) + '%）');
+    txt('c02dm-step', '帧 ' + step + ' / ' + p.maxStep + ' · 当前阶段：' + (ph < 0 ? '未开始' : PH_NAMES[ph]));
+
+    // 输出卡片
+    var out = '';
+    out += card('gridDim（ceil 除法）', String(p.grid), '(' + p.N + '+' + p.bd + '−1)/' + p.bd);
+    out += card('总线程数', String(p.total), 'grid × blockDim');
+    out += card('活跃线程数', String(p.N), 'i < N，真正读写数据', 'okv');
+    out += card('浪费线程数', String(p.waste), 'i ≥ N，被守卫跳过', p.waste > 0 ? 'warnv' : 'okv');
+    out += card('浪费率', p.rate.toFixed(2) + '%', 'waste / total', p.rate > 5 ? 'warnv' : 'okv');
+    out += card('当前阶段', ph < 0 ? '未开始' : PH_NAMES[ph], '帧 ' + step + ' / ' + p.maxStep);
+    g('c02dm-out').innerHTML = out;
+
+    // 每帧不变量
+    var note;
+    if (ph < 0) note = '未开始：host 尚未准备数据，device 上没有任何分配。按「下一步」或 → 键逐帧推进。';
+    else if (ph === 0) note = '① host 准备：h_A/h_B 已填入 N=' + p.N + ' 个 float（a[i]=i，b[i]=10i），h_C 已分配但内容是旧值。device 上仍然一无所有——两套地址空间互不可见。';
+    else if (ph === 1) note = '② cudaMalloc：d_A/d_B/d_C 已在 device 分配，内容未定义（cudaMalloc 不清零）。不变量：host 数据就绪，device 只有「空壳」，还没有任何数据越过 PCIe。';
+    else if (ph === 2) note = '③ H2D：a、b 已拷入 device（' + (8 * p.N) + ' 字节，同步阻塞）。不变量：d_A/d_B 就绪且等于 h_A/h_B；d_C 仍未定义；h_C 仍是旧值。';
+    else if (ph === 3) {
+      var lo2 = sub * p.bd, hi2 = Math.min(lo2 + p.bd, p.N) - 1;
+      note = '④ kernel：<<<' + p.grid + ',' + p.bd + '>>> 已异步启动，host 早已返回。逻辑进度：前 ' + sub + ' 个 block 完成，block ' + sub + ' 正在写 d_C[' + lo2 + '‥' + hi2 + ']。不变量：d_C 已写段正确、其余仍未定义；h_C 不变。' +
+        (p.grid > p.drawn ? '（图只画前 ' + p.drawn + ' 个 block，实际共 ' + p.grid + ' 个）' : '') +
+        (p.waste > 0 ? '尾部 block 有 ' + p.waste + ' 个 i≥N 的线程被 if(i<N) 跳过，不碰任何内存。' : '本配置零浪费，所有线程都活跃。');
+    }
+    else if (ph === 4) note = '⑤ D2H：c 拷回 host（' + (4 * p.N) + ' 字节）。cudaMemcpy 是同步拷贝，隐式等待 kernel 全部完成。不变量：h_C 此刻才等于 a+b；device 上数据仍在。';
+    else note = '⑥ cudaFree：d_A/d_B/d_C 已释放，device 指针失效。不变量：结果安全落在 h_C，程序可以结束。忘记 cudaFree = 显存泄漏（直到进程退出才回收）。';
+    txt('c02dm-note', note);
+  }
+
+  function go(d) { var p = params(); step = Math.max(0, Math.min(p.maxStep, step + d)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c02p-play').textContent = '播放'; } }
+
+  g('c02p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c02p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c02p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c02p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    var p = params();
+    if (step >= p.maxStep) step = 0;
+    g('c02p-play').textContent = '暂停';
+    timer = setInterval(function () {
+      var q = params();
+      if (step >= q.maxStep) { stop(); } else { go(1); }
+    }, 420);
+  });
+  g('c02s-n').addEventListener('input', function () { nOverride = null; render(); });
+  g('c02s-bd').addEventListener('input', render);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  // 预置：[N, blockDim 滑块指数]；N 超出滑块量程时用 override 保存真值
+  var PRE = { tidy: [1024, 8], tail: [20, 3], extreme: [1, 10], big: [16777216, 8] };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      nOverride = v[0] > 1024 ? v[0] : null;
+      g('c02s-n').value = String(Math.min(v[0], 1024));
+      g('c02s-bd').value = String(v[1]);
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

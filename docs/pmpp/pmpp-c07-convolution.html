@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 7 章：Convolution——halo 的平方账、constant 广播，和 cuDNN 为什么走 implicit GEMM</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 7 章：Convolution——halo 的平方账、constant 广播，和 cuDNN 为什么走 implicit GEMM</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c06-performance.html">← 6 性能</a>
+  <a class="here">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a class="here">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 7 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 7 章 Convolution</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-c03-grids-data.html">第 3 章</a>的二维索引映射、<a href="pmpp-c05-memory-locality.html">第 5 章</a>的 tiling 与共享内存、<a href="pmpp-c06-performance.html">第 6 章</a>的合并访存。硬件常数一律取<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>，不重复声明。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「卷积的 halo 与 constant memory 怎么用，为什么 cuDNN 走 implicit GEMM」。卷积是<b>第一个把「数据复用」变成可算账单的模式</b>：filter 小到能塞 constant memory 靠广播免费读，input 大到必须 tiling 且为 halo 多付平方级代价。算清这两笔账，就能看懂工业界为什么把卷积<b>改写成 GEMM</b>——以及 depthwise 为什么改写不动。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 钉死口径——DL 框架的「convolution」其实是<b>互相关</b>（filter 不翻转），输出尺寸公式 \(O=\lfloor (I+2p-d(R-1)-1)/s\rfloor+1\) 每一项都要能解释；② 纸上算完 1D 5 元素 × 3 tap 与 2D 4×4 × 3×3 的<b>全部乘加项</b>，用 numpy 逐位复核；③ 朴素 kernel 访存账：\(N{=}1,C{=}64,H{=}W{=}32,R{=}S{=}3\) 的 fp16 输入被读 <b>1.18 MB</b>，理想只需 <b>0.13 MB</b>，放大 <b>9 倍</b>；④ constant memory 的<b>广播</b>与 <b>64 KB</b> 硬上限——3×3×64×128 的 fp16 filter 是 <b>144 KB</b>，必须按输出通道分块；⑤ halo <b>平方账</b>：\(R{=}3\) 时 T=8/16/32 的放大比为 <b>1.5625 / 1.2656 / 1.1289</b>，并与<a href="pmpp-c08-stencil.html">第 8 章</a>的 3D 立方账、半径 \(r\) 口径对齐；⑥ 三条工业路线（直接 / im2col / implicit GEMM）的访存对照，以及 depthwise 为什么是 GEMV 批。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#def">口径：互相关 vs 卷积，输出尺寸公式</a></li>
+  <li><a href="#hand">手算：1D 5×3 与 2D 4×4×3×3 的每一项乘加</a></li>
+  <li><a href="#naive">朴素 kernel：输入被重复读 R·S 次的账</a></li>
+  <li><a href="#halo">halo 与 tiling：2D 的平方账（图 7-1）</a></li>
+  <li><a href="#const">constant memory：广播与 64 KB 上限（图 7-2）</a></li>
+  <li><a href="#load">smem 载入策略与 <code>__syncthreads()</code> 的位置</a></li>
+  <li><a href="#cache">L1/L2：不用 smem 行不行</a></li>
+  <li><a href="#kernel">完整 kernel：constant + smem + halo</a></li>
+  <li><a href="#routes">三条工业路线：直接 / im2col / implicit GEMM（图 7-3）</a></li>
+  <li><a href="#dwc">depthwise：不是 GEMM，是 GEMV 批</a></li>
+  <li><a href="#demo">交互 demo：滑窗卷积步进器（图 7-4）</a></li>
+  <li><a href="#eng">工程侧栏：cuDNN / CUTLASS / Flash-DWC / LLM 残留</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="def">1. 口径：互相关不是卷积，padding / stride / dilation 怎么改输出尺寸</h2>
+
+<p>写 kernel 前必须先确定「你到底在算哪个式子」。信号处理的<b>卷积</b>要把核翻转，深度学习的 <code>conv2d</code> <b>不翻转</b>。两者差一个索引方向，数值结果通常完全不同。本章一律采用 DL 口径（互相关）。</p>
+
+<h3>1.1 两个式子，一个陷阱</h3>
+
+<p>1D，输入 \(x\) 长度 \(I\)，核 \(f\) 长度 \(R\)，零填充 \(p\)，步长 \(s\)，膨胀 \(d\)。记填充后的输入为 \(\tilde{x}\)（长度 \(I+2p\)）：</p>
+
+<div class="formula">
+\[ \text{互相关（DL 口径）：}\quad y[i] = \sum_{j=0}^{R-1} f[j]\cdot \tilde{x}\big[i\cdot s + j\cdot d\big] \]
+\[ \text{真卷积（信号处理口径）：}\quad z[i] = \sum_{j=0}^{R-1} f[R-1-j]\cdot \tilde{x}\big[i\cdot s + j\cdot d\big] \]
+</div>
+
+<p>2D 只是把一重求和换成两重。输入 \(X\) 尺寸 \(H\times W\)，核 \(F\) 尺寸 \(R\times S\)：</p>
+
+<div class="formula">
+\[ Y[i,j] = \sum_{a=0}^{R-1}\sum_{b=0}^{S-1} F[a,b]\cdot \tilde{X}\big[i\cdot s_h + a\cdot d_h,\; j\cdot s_w + b\cdot d_w\big] \]
+</div>
+
+<div class="trap">PyTorch <code>torch.nn.Conv2d</code>、TensorFlow <code>tf.nn.conv2d</code>、cuDNN <code>CUDNN_CONVOLUTION</code> 全部执行<b>互相关</b>，但 API 名字叫 convolution；真卷积要先 <code>flip</code> 核。<b>对称核</b>（Gaussian、Laplacian）下两者相同，所以很多人没发现差别；<b>非对称核</b>（如 Sobel-x \([[1,0,-1],[2,0,-2],[1,0,-1]]\) 水平方向不对称）下结果不同。§2.1 给出一个「翻转恰好等于取负」的核，一眼看到差别。写 kernel 时<b>不要翻转</b>，否则和框架对不上。</div>
+
+<h3>1.2 输出尺寸：一个公式管所有变体</h3>
+
+<div class="formula">
+\[ O = \left\lfloor \frac{I + 2p - d\,(R-1) - 1}{s} \right\rfloor + 1 \]
+</div>
+
+<p>逐项解释（本章最该记住的公式）：</p>
+
+<table>
+<tr><th>项</th><th>含义</th><th>为什么长这样</th></tr>
+<tr><td>\(I + 2p\)</td><td>填充后的输入长度</td><td>两侧各补 \(p\) 个零</td></tr>
+<tr><td>\(d(R-1)+1\)</td><td><b>有效核跨度</b>（effective kernel size）</td><td>\(d=1\) 时就是 \(R\)；\(d=2,R=3\) 时窗口跨越 5 个位置但只取 3 个</td></tr>
+<tr><td>\(I+2p - d(R-1) - 1\)</td><td>窗口起点能滑到的最大偏移</td><td>起点 \(t\) 必须满足 \(t + d(R-1) \le I+2p-1\)</td></tr>
+<tr><td>\(\lfloor\cdot/s\rfloor + 1\)</td><td>起点个数</td><td>起点取 \(0, s, 2s, \dots\)，含 0 所以要 +1</td></tr>
+</table>
+
+<p>两种常见 padding 口径由此推出：<b>valid</b>（\(p=0\)）→ 输出比输入小；<b>same</b>（\(s=1\) 时取 \(p = d(R-1)/2\)，奇数核整除）→ \(O = I\)。\(s>1\) 时各家框架的 <code>padding='same'</code> 细节略有差异，<b>跨框架对数值前先对齐 padding 口径</b>。</p>
+
+<pre><code class="language-python"># 输出尺寸公式：O = floor((I + 2p - d(R-1) - 1)/s) + 1
+def out_size(I, p, d, R, s):
+    return (I + 2*p - d*(R-1) - 1)//s + 1
+
+for (I, p, d, R, s) in [(5,1,1,3,1), (5,0,1,3,1), (32,1,1,3,1), (32,0,1,3,2),
+                        (32,1,1,3,2), (224,3,1,7,2), (8,2,2,3,1), (6,0,1,3,1)]:
+    print(f"I={I:3d} p={p} d={d} R={R} s={s} -&gt; O={out_size(I,p,d,R,s)}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>I=  5 p=1 d=1 R=3 s=1 -&gt; O=5</code>（same）；<code>I=  5 p=0 d=1 R=3 s=1 -&gt; O=3</code>（valid）；<code>I= 32 p=1 d=1 R=3 s=1 -&gt; O=32</code>；<code>I= 32 p=0 d=1 R=3 s=2 -&gt; O=15</code>；<code>I= 32 p=1 d=1 R=3 s=2 -&gt; O=16</code>；<code>I=224 p=3 d=1 R=7 s=2 -&gt; O=112</code>（ResNet 首层 7×7 stride 2 的经典口径）；<code>I=  8 p=2 d=2 R=3 s=1 -&gt; O=8</code>（dilation 2 配 p=2 仍是 same）；<code>I=  6 p=0 d=1 R=3 s=1 -&gt; O=4</code>（本章 demo 的 2D 口径）。</p>
+
+<div class="keypoint"><b>为什么先讲口径：</b>卷积 kernel 的<b>全部</b>索引复杂度都来自这个公式。halo 厚度是 \(d(R-1)/2\) 而不是 \(R/2\)；stride 让输出 tile 与输入 tile 不再一一对应；dilation 让窗口里有洞，「连续载入一段 smem」的性价比下降。本章后面所有账都取 <b>\(s=1, d=1\)</b> 的最简口径，stride/dilation 的额外代价在 §4.3 单列。</div>
+
+<h2 id="hand">2. 手算：1D 5×3 与 2D 4×4×3×3 的每一项乘加</h2>
+
+<p>例题全用纸笔可算的小整数，最后用 numpy 逐位复核。</p>
+
+<h3>2.1 1D：输入 [1,2,3,4,5]，核 [1,0,-1]，same padding</h3>
+
+<p>\(I=5, R=3, p=1, s=1, d=1 \Rightarrow O=5\)。填充后 \(\tilde{x} = [0,1,2,3,4,5,0]\)。核 \([1,0,-1]\) 是一个<b>中心差分</b>算子：\(y[i] = \tilde{x}[i] - \tilde{x}[i+2]\)。逐输出元素列出全部 3 项乘加：</p>
+
+<table>
+<tr><th>输出</th><th>窗口 \(\tilde{x}[i..i+2]\)</th><th>三项乘积 \(f[j]\cdot\tilde{x}[i+j]\)</th><th>部分和序列</th><th>\(y[i]\)</th></tr>
+<tr><td>\(y[0]\)</td><td>[0, 1, 2]</td><td>1·0=0，0·1=0，(−1)·2=−2</td><td>0 → 0 → −2</td><td><b>−2</b></td></tr>
+<tr><td>\(y[1]\)</td><td>[1, 2, 3]</td><td>1·1=1，0·2=0，(−1)·3=−3</td><td>1 → 1 → −2</td><td><b>−2</b></td></tr>
+<tr><td>\(y[2]\)</td><td>[2, 3, 4]</td><td>1·2=2，0·3=0，(−1)·4=−4</td><td>2 → 2 → −2</td><td><b>−2</b></td></tr>
+<tr><td>\(y[3]\)</td><td>[3, 4, 5]</td><td>1·3=3，0·4=0，(−1)·5=−5</td><td>3 → 3 → −2</td><td><b>−2</b></td></tr>
+<tr><td>\(y[4]\)</td><td>[4, 5, 0]</td><td>1·4=4，0·5=0，(−1)·0=0</td><td>4 → 4 → 4</td><td><b>4</b></td></tr>
+</table>
+
+<p>互相关结果 \(y = [-2,-2,-2,-2,4]\)。<b>真卷积</b>把核翻转成 \([-1,0,1]\)，于是 \(z[i] = -\tilde{x}[i] + \tilde{x}[i+2] = -y[i]\)，得 \(z = [2,2,2,2,-4]\)。翻转恰好等于取负（核反对称），是观察两种口径差别最干净的例子。</p>
+
+<div class="infer">\(y[4]=4\) 而非 −2 是<b>零填充的边界伪影</b>：右侧补的 0 被当成真实数据参与差分，图像上表现为边缘亮/暗环。替代口径有 reflect / replicate / circular padding，它们不改 kernel 结构，只改「越界索引映射到哪个真实元素」。本章用零填充因为守卫最简（越界读 0），但<b>边界那一圈数值可能与框架默认口径不一致</b>。</div>
+
+<h3>2.2 2D：4×4 输入 × 3×3 核，valid → 2×2 输出</h3>
+
+<p>输入 \(X = \begin{smallmatrix}1&2&3&4\\5&6&7&8\\9&10&11&12\\13&14&15&16\end{smallmatrix}\)（行主序，<code>X[i][j] = 4i+j+1</code>），核取 Sobel-x：</p>
+
+<div class="formula">
+\[ F = \begin{bmatrix} 1 & 0 & -1 \\ 2 & 0 & -2 \\ 1 & 0 & -1 \end{bmatrix} \]
+</div>
+
+<p>\(H=W=4, R=S=3, p=0, s=1 \Rightarrow O_h=O_w=4-3+1=2\)。手算 \(Y[0,0]\)：窗口是 \(X\) 的左上 3×3 子块 \(\begin{smallmatrix}1&2&3\\5&6&7\\9&10&11\end{smallmatrix}\)，<b>全部 9 项</b>按行主序展开：</p>
+
+<table>
+<tr><th>#</th><th>\((a,b)\)</th><th>\(F[a,b]\)</th><th>\(X[a,b]\)</th><th>乘积</th><th>累加器</th></tr>
+<tr><td>1</td><td>(0,0)</td><td>1</td><td>1</td><td>1</td><td>1</td></tr>
+<tr><td>2</td><td>(0,1)</td><td>0</td><td>2</td><td>0</td><td>1</td></tr>
+<tr><td>3</td><td>(0,2)</td><td>−1</td><td>3</td><td>−3</td><td>−2</td></tr>
+<tr><td>4</td><td>(1,0)</td><td>2</td><td>5</td><td>10</td><td>8</td></tr>
+<tr><td>5</td><td>(1,1)</td><td>0</td><td>6</td><td>0</td><td>8</td></tr>
+<tr><td>6</td><td>(1,2)</td><td>−2</td><td>7</td><td>−14</td><td>−6</td></tr>
+<tr><td>7</td><td>(2,0)</td><td>1</td><td>9</td><td>9</td><td>3</td></tr>
+<tr><td>8</td><td>(2,1)</td><td>0</td><td>10</td><td>0</td><td>3</td></tr>
+<tr><td>9</td><td>(2,2)</td><td>−1</td><td>11</td><td>−11</td><td><b>−8</b></td></tr>
+</table>
+
+<p>其余三个输出同理：\(Y[0,1]\) 窗口 \(\begin{smallmatrix}2&3&4\\6&7&8\\10&11&12\end{smallmatrix}\) → \(2-4+12-16+10-12=-8\)；\(Y[1,0]\)、\(Y[1,1]\) 也是 \(-8\)。四个输出<b>全是 −8</b>：输入是线性斜坡，水平梯度恒为 1，Sobel-x 权重和 \(1+2+1=4\) 乘梯度再乘 −2 得 −8。这是差分算子的定义性质，不是巧合。</p>
+
+<pre><code class="language-python">import numpy as np
+# ---- 1D：same padding，互相关 vs 真卷积 ----
+x = np.array([1,2,3,4,5]); f = np.array([1,0,-1])
+xp = np.pad(x, 1)                       # p=1 -&gt; [0,1,2,3,4,5,0]
+y  = np.array([sum(f[j]*xp[i+j]   for j in range(3)) for i in range(5)])
+z  = np.array([sum(f[2-j]*xp[i+j] for j in range(3)) for i in range(5)])
+print("x_pad =", xp.tolist())
+print("cross-correlation y =", y.tolist())
+print("true convolution  z =", z.tolist(), " (f flipped =", f[::-1].tolist(), ")")
+
+# ---- 2D：4x4 输入 x 3x3 Sobel-x，valid ----
+X = np.arange(1,17).reshape(4,4)
+F = np.array([[1,0,-1],[2,0,-2],[1,0,-1]])
+Y = np.zeros((2,2), dtype=int)
+for i in range(2):
+    for j in range(2):
+        Y[i,j] = sum(F[a,b]*X[i+a,j+b] for a in range(3) for b in range(3))
+print("Y(valid 4x4 * 3x3) =", Y.tolist())
+w = X[0:3,0:3]
+terms = [(int(F[a,b]), int(w[a,b]), int(F[a,b]*w[a,b])) for a in range(3) for b in range(3)]
+print("9 terms (f, x, f*x) =", terms)
+print("partial sums =", np.cumsum([t[2] for t in terms]).tolist())
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，与上表逐项一致）：<code>x_pad = [0, 1, 2, 3, 4, 5, 0]</code>；<code>cross-correlation y = [-2, -2, -2, -2, 4]</code>；<code>true convolution  z = [2, 2, 2, 2, -4]  (f flipped = [-1, 0, 1] )</code>；<code>Y(valid 4x4 * 3x3) = [[-8, -8], [-8, -8]]</code>；<code>9 terms (f, x, f*x) = [(1, 1, 1), (0, 2, 0), (-1, 3, -3), (2, 5, 10), (0, 6, 0), (-2, 7, -14), (1, 9, 9), (0, 10, 0), (-1, 11, -11)]</code>；<code>partial sums = [1, 1, -2, 8, 8, -6, 3, 3, -8]</code>。这里<b>没有</b>用 <code>scipy.signal</code>（本机不可用），双重循环是手算的直译。</p>
+
+<div class="keypoint"><b>从手算里读出三件事：</b>① 每个输出要 \(R\times S=9\) 次乘加 = <b>18 FLOPs</b>（一次 FMA 记 2 FLOPs，<a href="pmpp-t0-overview.html#notation">第 0 篇 §3</a>）；② 相邻输出的窗口<b>重叠 6 个输入元素</b>（3×3 窗口水平移一格，重叠 2 列 × 3 行）——复用的来源；③ 核里有 3 个零（Sobel 中间列），朴素 kernel 照样读照样乘，<b>零权重不省访存</b>（第 15 章才真正跳过）。</div>
+
+<h2 id="naive">3. 朴素 kernel：输入被重复读 R·S 次的账</h2>
+
+<p>最直白的映射：<b>一个线程算一个输出元素</b>，循环 \(R\times S\) 次，每次从 global memory 读一个输入和一个权重：</p>
+
+<pre><code class="language-cpp">// 教学简化示意（本机无 nvcc，未编译未运行）
+// 朴素 2D 互相关：valid padding, s=1, d=1, 单通道, fp32
+// 一个线程 = 一个输出元素；input 与 filter 都直接走 global memory
+__global__ void conv2d_naive(const float* __restrict__ X,
+                             const float* __restrict__ F,
+                             float* __restrict__ Y,
+                             int H, int W, int R, int S) {
+    const int OH = H - R + 1, OW = W - S + 1;
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;   // 输出列
+    const int i = blockIdx.y * blockDim.y + threadIdx.y;   // 输出行
+    if (i &gt;= OH || j &gt;= OW) return;                        // 边界守卫（第 1 章 §6.1）
+
+    float acc = 0.f;
+    for (int a = 0; a &lt; R; ++a)
+        for (int b = 0; b &lt; S; ++b)
+            acc += F[a * S + b] * X[(i + a) * W + (j + b)];
+    Y[i * OW + j] = acc;
+}
+// 启动：dim3 blk(16,16); dim3 grd((OW+15)/16, (OH+15)/16);
+</code></pre>
+
+<p class="cap"><b>代码 7-1</b>｜朴素版。它<b>正确</b>，而且访存模式不算差：同一 warp 的 32 个线程读 <code>X[(i+a)*W + j+b]</code>，<code>j</code> 连续 → 地址连续 → 合并访存（第 6 章）。问题不在「怎么读」，而在「<b>读了多少遍</b>」。</p>
+
+<h3>3.1 重复读的倍数就是 R·S</h3>
+
+<p>输入元素 \(X[u,v]\) 会被哪些输出用到？所有满足 \(i \le u \le i+R-1,\ j \le v \le j+S-1\) 的 \((i,j)\)，即最多 \(R\times S\) 个。朴素 kernel 里每个输出独立发一次读请求，于是<b>每个内部输入元素被从显存读 \(R\cdot S\) 遍</b>：\(3\times3\) 核 9 遍，\(7\times7\) 核 49 遍。</p>
+
+<p>落到具体尺寸：\(N=1, C=64, H=W=32, R=S=3\)，fp16（每元素 2 B），输出通道 \(K\) 先取 1：</p>
+
+<pre><code class="language-python">N, C, H, W, R, S, K = 1, 64, 32, 32, 3, 3, 128
+MB = 1e6                                  # 厂商口径 1 MB = 10^6 B（第 0 篇 §3）
+inp = N*C*H*W                             # 输入元素数
+naive = inp*R*S*2                         # fp16：每输出通道，每元素被读 R*S 次
+print("input elems  =", inp)
+print("naive input  =", naive, "B =", naive/MB, "MB")
+print("ideal input  =", inp*2, "B =", inp*2/MB, "MB")
+print("amplification =", naive/(inp*2), "= R*S")
+print("naive with K=128 =", naive*K/MB, "MB  amplification =", R*S*K)
+flops = 2*N*K*H*W*C*R*S
+print("FLOPs =", flops)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>input elems  = 65536</code>；<code>naive input  = 1179648 B = 1.179648 MB</code>；<code>ideal input  = 131072 B = 0.131072 MB</code>；<code>amplification = 9.0 = R*S</code>；<code>naive with K=128 = 150.994944 MB  amplification = 1152</code>；<code>FLOPs = 150994944</code>。</p>
+
+<table>
+<tr><th>口径</th><th>输入流量</th><th>放大比</th><th>说明</th></tr>
+<tr><td>理想（每输入元素只从显存读一次）</td><td><b>0.13 MB</b>（131072 B）</td><td>1×</td><td>下界，任何实现都不可能更少</td></tr>
+<tr><td>朴素，\(K=1\)（或 depthwise 64 通道）</td><td><b>1.18 MB</b>（1179648 B）</td><td><b>9×</b></td><td>\(=R\cdot S\)，本章 headline 数字</td></tr>
+<tr><td>朴素，\(K=128\) 输出通道</td><td><b>150.99 MB</b></td><td><b>1152×</b></td><td>\(=R\cdot S\cdot K\)：每个输出通道都把整份输入重读一遍</td></tr>
+<tr><td>im2col 物化（§9）</td><td>1.18 MB 写 + 1.18 MB 读</td><td>额外 18×</td><td>膨胀 9 倍的中间矩阵还要往返显存</td></tr>
+</table>
+
+<div class="keypoint"><b>核心问题的第一半答案：</b>卷积的优化空间<b>不在算力</b>，在「同一份输入被读了多少遍」。\(K=128\) 时放大 1152 倍——只要把输入复用做好，访存量可砍掉三个数量级。两条复用路径：<b>filter 侧</b>用 constant memory 广播（§5），<b>input 侧</b>用 smem tiling（§4、§6）。</div>
+
+<div class="infer">「理想 0.13 MB」只算<b>输入</b>，不含输出写回与 filter，也不含 L2 折扣。真实朴素 kernel 的显存流量会<b>低于</b> 1.18 MB，因为相邻 block 的重复读有相当部分被 L2 吸收（§7）。所以 9× 是「L1/smem 层面的请求放大」而非「显存实测放大」：当<b>优化上界的度量</b>对，当实测预言错。完整口径的 AI 账在 §9.2。</div>
+
+<h2 id="halo">4. halo 与 tiling：2D 的平方账</h2>
+
+<p>要复用输入，就得让<b>一个 block 负责一片输出</b>，把这片输出需要的输入一次性搬进共享内存。问题是：输出 tile 是 \(T\times T\)，需要的输入却是 \((T+R-1)\times(T+S-1)\)——多出的一圈叫 <b>halo</b>（或 ghost cells）。</p>
+
+<div class="formula">
+\[ \text{载入元素} = (T+R-1)(T+S-1),\qquad \rho = \frac{(T+R-1)(T+S-1)}{T^2} \;\xrightarrow{R=S}\; \left(1+\frac{R-1}{T}\right)^{2} \]
+</div>
+
+<div class="fig">
+<svg viewBox="0 0 880 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="输出 tile 8x8 嵌套在输入 tile 10x10 里，外圈橙色为 halo，红框标出一个输出元素的 3x3 输入窗口">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="440" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">halo 的几何：输出 T×T 嵌套在输入 (T+R−1)×(T+S−1) 里</text>
+  <text x="440" y="48" font-size="11" fill="#5a6272" text-anchor="middle">示例 T=8, R=S=3, valid padding, s=1, d=1；输出格按核中心对齐画法</text>
+  <text x="60" y="72" font-size="12" fill="#e8862a">橙色 = halo：100 − 64 = 36 个多载入的元素</text>
+  <rect x="60" y="84" width="240" height="240" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.6"/>
+  <rect x="84" y="108" width="192" height="192" fill="#eef3fc" stroke="#2456c4" stroke-width="1.6"/>
+  <path d="M60 84V324 M84 84V324 M108 84V324 M132 84V324 M156 84V324 M180 84V324 M204 84V324 M228 84V324 M252 84V324 M276 84V324 M300 84V324 M60 84H300 M60 108H300 M60 132H300 M60 156H300 M60 180H300 M60 204H300 M60 228H300 M60 252H300 M60 276H300 M60 300H300 M60 324H300" fill="none" stroke="#c9d2e0" stroke-width="0.8"/>
+  <rect x="60" y="84" width="72" height="72" fill="none" stroke="#b3261e" stroke-width="2.4"/>
+  <rect x="84" y="108" width="24" height="24" fill="#2456c4"/>
+  <text x="180" y="348" font-size="12" fill="#5a6272" text-anchor="middle">输入 tile 10×10 = 100 元素</text>
+  <text x="180" y="368" font-size="12" fill="#2456c4" text-anchor="middle">蓝框 = 输出 tile 8×8 = 64 元素</text>
+  <text x="360" y="96" font-size="14" font-weight="bold" fill="#1a1f2e">T=8, R=S=3 的账</text>
+  <text x="360" y="124" font-size="12.5" fill="#2a3040">载入 (T+R−1)² = 10² = 100 元素</text>
+  <text x="360" y="148" font-size="12.5" fill="#2a3040">输出 T² = 8² = 64 元素</text>
+  <text x="360" y="172" font-size="12.5" fill="#2a3040">放大比 ρ = 100/64 = 1.5625</text>
+  <text x="360" y="196" font-size="12.5" fill="#b3261e">额外开销 = 56.25%</text>
+  <text x="360" y="220" font-size="12.5" fill="#2a3040">T=16 → 324/256 = 1.2656（+26.56%）</text>
+  <text x="360" y="244" font-size="12.5" fill="#2a3040">T=32 → 1156/1024 = 1.1289（+12.89%）</text>
+  <text x="360" y="268" font-size="12.5" fill="#1f7a49">ρ = (1 + (R−1)/T)²：T 越大越接近 1</text>
+  <rect x="360" y="290" width="480" height="64" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1"/>
+  <text x="376" y="314" font-size="12" fill="#5a6272">红框 = 输出 (0,0) 的 3×3 输入窗口，蓝格 = 该输出元素。</text>
+  <text x="376" y="334" font-size="12" fill="#5a6272">窗口吃掉了第 0 行/列的 halo —— 这就是 halo 必须载入的原因。</text>
+</svg>
+</div>
+<p class="cap"><b>图 7-1</b>｜halo 的嵌套几何。橙壳厚 \((R-1)/2=1\) 格（核中心对齐画法），四边共多出 36 个元素。<b>注意红框位置</b>：输出 tile 左上角元素的窗口伸进了输入 tile 的第 0 行与第 0 列——不载 halo 这一圈输出就算错。数字经 python3 复核（见下方片段）。</p>
+
+<h3>4.1 平方账：T 与 R 的拉锯</h3>
+
+<pre><code class="language-python">KB = 1024                                 # 硬件口径 1 KB = 1024 B
+R, C = 3, 64
+for T in (4, 8, 16, 32):
+    load, out = (T+R-1)**2, T*T
+    rho = load/out
+    print(f"T={T:2d}: load={load:4d} out={out:4d} rho={rho:.6f} extra={(rho-1)*100:.2f}%")
+print("--- smem (T+R-1)^2 * C * 2B, fp16 ---")
+for T in (8, 16, 32):
+    b = (T+R-1)**2*C*2
+    print(f"T={T}: {b} B = {b/KB:.2f} KB  A100(164KB)={b&lt;=164*KB}  4090(100KB)={b&lt;=100*KB}")
+print("--- 与第 8 章对齐: r=(R-1)/2 ---")
+for T in (8, 16):
+    print(f"T={T} R=3(r=1): 2D rho={(T+2)**2/T**2:.4f}  3D rho={(T+2)**3/T**3:.4f}")
+print(f"T=8 R=5(r=2): 2D rho={(8+4)**2/8**2:.4f}  3D rho={(8+4)**3/8**3:.4f}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>T= 4: load=  36 out=  16 rho=2.250000 extra=125.00%</code>；<code>T= 8: load= 100 out=  64 rho=1.562500 extra=56.25%</code>；<code>T=16: load= 324 out= 256 rho=1.265625 extra=26.56%</code>；<code>T=32: load=1156 out=1024 rho=1.128906 extra=12.89%</code>；<code>T=8: 12800 B = 12.50 KB  A100(164KB)=True  4090(100KB)=True</code>；<code>T=16: 41472 B = 40.50 KB  A100(164KB)=True  4090(100KB)=True</code>；<code>T=32: 147968 B = 144.50 KB  A100(164KB)=True  4090(100KB)=False</code>；<code>T=8 R=3(r=1): 2D rho=1.5625  3D rho=1.9531</code>；<code>T=16 R=3(r=1): 2D rho=1.2656  3D rho=1.4238</code>；<code>T=8 R=5(r=2): 2D rho=2.2500  3D rho=3.3750</code>。</p>
+
+<table>
+<tr><th>T（R=S=3）</th><th>载入元素</th><th>输出元素</th><th>\(\rho\)</th><th>额外开销</th><th>smem（C=64, fp16）</th></tr>
+<tr><td>4</td><td>36</td><td>16</td><td>2.2500</td><td class="warnv">+125.00%</td><td>4608 B = 4.50 KB</td></tr>
+<tr><td>8</td><td>100</td><td>64</td><td>1.5625</td><td>+56.25%</td><td>12800 B = 12.50 KB</td></tr>
+<tr><td>16</td><td>324</td><td>256</td><td>1.2656</td><td>+26.56%</td><td>41472 B = 40.50 KB</td></tr>
+<tr><td>32</td><td>1156</td><td>1024</td><td>1.1289</td><td class="okv">+12.89%</td><td>147968 B = 144.50 KB（4090 装不下）</td></tr>
+</table>
+
+<div class="trap">本章用 <b>filter 边长 \(R\)</b>，<a href="pmpp-c08-stencil.html">第 8 章</a>用 <b>stencil 半径 \(r\)</b>，换算 \(r=(R-1)/2\)（奇数核、\(d=1\)）。故本章 R=3 = 第 8 章 r=1，R=5 = r=2；第 8 章 T=8、r=2 的 2D 值 <b>2.25</b> 与本章 T=8、R=5 的 <b>2.25</b> 是同一个数，3D 值 <b>3.375</b> 则是平方换立方。<b>看到 halo 比先问三件事：几维、半径还是边长、有没有算 stride。</b></div>
+
+<h3>4.2 与第 8 章的分野：为什么 2D 能「整块塞 smem」而 3D 不能</h3>
+
+<p>2D 的 \(\rho=(1+(R-1)/T)^2\) 衰减很快：T=32、R=3 只剩 12.89% 额外开销，smem 144.50 KB 恰好卡在 A100 的 164 KB 内（<a href="pmpp-t0-overview.html#hw">表 0-1</a>），即 <b>2D 存在「halo 划算且 smem 装得下」的 T 区间</b>（C=64 时约 T=16–32）。第 8 章的 3D 是立方账：r=2 要压到 10% 以下需 T≥124，而 smem 只装得下 T≤30——两个约束方向相反、量级悬殊，必须换几何（2.5D blocking）。<b>这不是程度差别，是可行性差别。</b></p>
+
+<h3>4.3 stride 与 dilation 让 halo 账变形</h3>
+
+<table>
+<tr><th>变体</th><th>输入 tile 边长</th><th>\(\rho\)（\(R=S\)）</th><th>后果</th></tr>
+<tr><td>\(s=1, d=1\)（本章主口径）</td><td>\(T+R-1\)</td><td>\((1+(R-1)/T)^2\)</td><td>最干净，smem 连续载入</td></tr>
+<tr><td>stride \(s>1\)</td><td>\(s(T-1)+R\)</td><td>\(\big((s(T-1)+R)/T\big)^2 \approx s^2\)</td><td>T 大时 \(\rho\to s^2\)：stride 2 要<b>多搬 4 倍</b>，窗口跳着走，载进来的元素有一半用不上</td></tr>
+<tr><td>dilation \(d>1\)</td><td>\(T+d(R-1)\)</td><td>\(\big((T+d(R-1))/T\big)^2\)</td><td>halo 厚度变成 \(d(R-1)/2\)；窗口内有洞，「载一整块连续 smem」性价比下降</td></tr>
+</table>
+
+<div class="infer">stride 2 的 \(\rho\to s^2=4\) 是<b>渐近值</b>：T=8、R=3、s=2 时输入边长 \(2\times7+3=17\)，\(\rho=289/64=4.5156\)，比 4 还大（小 T 时 halo 占比更高）。工程上 stride&gt;1 的层直接卷积 tiling 收益明显变差，这也是 cuDNN 更倾向把这类层交给 implicit GEMM 的原因之一——GEMM 的 tile 按<b>输出</b>划，输入侧的跳跃由索引算式吸收，不必为「用不到的输入」付 smem。</div>
+
+<h2 id="const">5. constant memory：广播机制与 64 KB 上限</h2>
+
+<p>input 侧复用靠 tiling，<b>filter 侧复用靠 constant memory</b>——不是「它快」，而是访问模式恰好命中它的硬件设计。</p>
+
+<h3>5.1 为什么 filter 是 constant memory 的天选负载</h3>
+
+<p>constant memory 是显存里一块<b>只读、带专用缓存</b>的区域，主机端用 <code>cudaMemcpyToSymbol</code> 写入，kernel 里像普通数组一样读。关键性质是<b>广播</b>：一条 warp 的 32 个 lane 读<b>同一地址</b>时硬件只发<b>一次</b>访问，代价与读一次相同。</p>
+
+<p>卷积内层循环恰好满足条件：循环变量 <code>a, b</code> 对 warp 内所有线程都一样（各算各的输出，但遍历同一份 filter），所以 <code>F[a*S+b]</code> 是<b>全 warp 同址</b>。输入 <code>X[(i+a)*W+(j+b)]</code> 的地址随 <code>j</code> 变，是<b>逐 lane 不同址</b>——走 global/L1 的合并访存路径，靠不上广播。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="左右对照：global memory 逐 lane 不同地址产生多次事务，constant memory 全 warp 同址一次访问广播给 32 lane">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c07f2a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 z" fill="#5a6272"/></marker>
+    <marker id="c07f2b" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 z" fill="#2f9e63"/></marker>
+  </defs>
+  <text x="440" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一条 warp 的两种读法：逐 lane 事务 vs 一次广播</text>
+  <text x="230" y="62" font-size="13.5" font-weight="bold" fill="#b3261e" text-anchor="middle">global：input X[i+a][j+b]，地址随 j 变</text>
+  <text x="650" y="62" font-size="13.5" font-weight="bold" fill="#1f7a49" text-anchor="middle">constant：filter F[a][b]，全 warp 同址</text>
+  <g fill="#eef3fc" stroke="#2456c4" stroke-width="1.2">
+    <rect x="70" y="84" width="34" height="26"/><rect x="112" y="84" width="34" height="26"/><rect x="154" y="84" width="34" height="26"/><rect x="196" y="84" width="34" height="26"/>
+    <rect x="238" y="84" width="34" height="26"/><rect x="280" y="84" width="34" height="26"/><rect x="322" y="84" width="34" height="26"/><rect x="364" y="84" width="34" height="26"/>
+    <rect x="490" y="84" width="34" height="26"/><rect x="532" y="84" width="34" height="26"/><rect x="574" y="84" width="34" height="26"/><rect x="616" y="84" width="34" height="26"/>
+    <rect x="658" y="84" width="34" height="26"/><rect x="700" y="84" width="34" height="26"/><rect x="742" y="84" width="34" height="26"/><rect x="784" y="84" width="34" height="26"/>
+  </g>
+  <g font-size="11" fill="#2456c4" text-anchor="middle">
+    <text x="87" y="102">L0</text><text x="129" y="102">L1</text><text x="171" y="102">L2</text><text x="213" y="102">L3</text>
+    <text x="255" y="102">L4</text><text x="297" y="102">L5</text><text x="339" y="102">L6</text><text x="381" y="102">L7</text>
+    <text x="507" y="102">L0</text><text x="549" y="102">L1</text><text x="591" y="102">L2</text><text x="633" y="102">L3</text>
+    <text x="675" y="102">L4</text><text x="717" y="102">L5</text><text x="759" y="102">L6</text><text x="801" y="102">L7</text>
+  </g>
+  <g stroke="#5a6272" stroke-width="1.2" marker-end="url(#c07f2a)">
+    <line x1="87" y1="112" x2="87" y2="166"/><line x1="129" y1="112" x2="129" y2="166"/><line x1="171" y1="112" x2="171" y2="166"/><line x1="213" y1="112" x2="213" y2="166"/>
+    <line x1="255" y1="112" x2="255" y2="166"/><line x1="297" y1="112" x2="297" y2="166"/><line x1="339" y1="112" x2="339" y2="166"/><line x1="381" y1="112" x2="381" y2="166"/>
+  </g>
+  <g fill="#fff2f0" stroke="#b3261e" stroke-width="1.2">
+    <rect x="70" y="170" width="34" height="26"/><rect x="112" y="170" width="34" height="26"/><rect x="154" y="170" width="34" height="26"/><rect x="196" y="170" width="34" height="26"/>
+    <rect x="238" y="170" width="34" height="26"/><rect x="280" y="170" width="34" height="26"/><rect x="322" y="170" width="34" height="26"/><rect x="364" y="170" width="34" height="26"/>
+  </g>
+  <g font-size="11" fill="#b3261e" text-anchor="middle">
+    <text x="87" y="188">a0</text><text x="129" y="188">a1</text><text x="171" y="188">a2</text><text x="213" y="188">a3</text>
+    <text x="255" y="188">a4</text><text x="297" y="188">a5</text><text x="339" y="188">a6</text><text x="381" y="188">a7</text>
+  </g>
+  <g stroke="#2f9e63" stroke-width="1.2" marker-end="url(#c07f2b)">
+    <line x1="507" y1="112" x2="642" y2="166"/><line x1="549" y1="112" x2="645" y2="166"/><line x1="591" y1="112" x2="648" y2="166"/><line x1="633" y1="112" x2="650" y2="166"/>
+    <line x1="675" y1="112" x2="654" y2="166"/><line x1="717" y1="112" x2="657" y2="166"/><line x1="759" y1="112" x2="660" y2="166"/><line x1="801" y1="112" x2="663" y2="166"/>
+  </g>
+  <rect x="600" y="170" width="100" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6"/>
+  <text x="650" y="188" font-size="11" fill="#1f7a49" text-anchor="middle">f[j] 同址</text>
+  <text x="230" y="226" font-size="12" fill="#5a6272" text-anchor="middle">8 个不同地址 → 多次访存事务</text>
+  <text x="230" y="248" font-size="12" fill="#5a6272" text-anchor="middle">（地址连续时可合并，见第 6 章）</text>
+  <text x="650" y="226" font-size="12" fill="#1f7a49" text-anchor="middle">1 次访问 → 广播给整条 warp（32 lane）</text>
+  <text x="650" y="248" font-size="12" fill="#5a6272" text-anchor="middle">图中只画 8 个 lane，实际是 32 个</text>
+  <rect x="60" y="272" width="760" height="52" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="1"/>
+  <text x="76" y="294" font-size="12" fill="#2a3040">filter 小（R·S·C·K 个元素）且每个输出元素都读同一份 → 天然满足「小 + 全 warp 同址」。</text>
+  <text x="76" y="314" font-size="12" fill="#b3261e">失效模式：warp 内 lane 读不同地址时，constant 访问被串行化，反而比 global 慢。</text>
+</svg>
+</div>
+<p class="cap"><b>图 7-2</b｜通路对照。左边是 input 的读法（地址随 lane 变，靠<b>合并</b>省事务），右边是 filter 的读法（地址全同，靠<b>广播</b>省事务）。两种机制解决两种不同的重复：合并解决「相邻地址」，广播解决「相同地址」，混为一谈是常见错误。</p>
+
+<h3>5.2 声明与写入</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：filter 放 constant memory
+// 文件作用域声明，容量上限 64 KB（所有 __constant__ 变量合计）
+__constant__ float cF[3 * 3 * 64];        // 一个输出通道块：R*S*C = 576 个 float = 2304 B
+
+// host 端：每次换 filter（或换输出通道块）都要重新拷贝
+cudaMemcpyToSymbol(cF, hF_chunk, bytes, 0, cudaMemcpyHostToDevice);
+
+// kernel 内层循环：a,b 对全 warp 相同 -> cF[a*S+b] 命中广播
+for (int a = 0; a &lt; R; ++a)
+    for (int b = 0; b &lt; S; ++b)
+        acc += cF[a * S + b] * tile[i + a][j + b];
+</code></pre>
+
+<p class="cap"><b>代码 7-2</b>｜<code>__constant__</code> 必须在文件作用域声明（不能是 kernel 局部变量），大小须为编译期常量。<code>cudaMemcpyToSymbol</code> 是<b>同步</b>拷贝，阻塞 host：推理时 filter 常驻，只在加载模型时拷一次；训练时每步都要拷——这是它在训练里不如 smem 灵活的原因之一。</p>
+
+<h3>5.3 64 KB 硬上限：一笔必须算的账</h3>
+
+<p>constant memory 总容量 <b>64 KB</b>（65536 B），是 CUDA 架构硬约束，不是可调参数。一个真实卷积层的 filter 有多大？取 \(R=S=3, C=64, K=128\)，fp16：</p>
+
+<pre><code class="language-python">KB = 1024
+R, S, C, K = 3, 3, 64, 128
+filt = R*S*C*K*2                          # fp16 filter 总字节
+print("filter bytes =", filt, "=", filt/KB, "KB")
+print("constant 上限 64 KB =", 64*KB, "B -&gt; 超了吗:", filt &gt; 64*KB)
+per_k = R*S*C*2                           # 一个输出通道占的字节
+cap = 64*KB // per_k
+chunks = -(-K//cap)
+print("每输出通道 =", per_k, "B; 64KB 装得下", cap, "个通道")
+print("K=128 需分", chunks, "块；每块", cap, "通道，最后一块", K-cap*(chunks-1), "通道")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>filter bytes = 147456 = 144.0 KB</code>；<code>constant 上限 64 KB = 65536 B -&gt; 超了吗: True</code>；<code>每输出通道 = 1152 B; 64KB 装得下 56 个通道</code>；<code>K=128 需分 3 块；每块 56 通道，最后一块 16 通道</code>。</p>
+
+<div class="trap"><b>144 KB &gt; 64 KB，装不下。</b>这是硬上限，不是「优化一下就能塞进去」。三条出路：① <b>按输出通道分块</b>——每块 56 通道（1152 B × 56 = 64512 B ≤ 65536 B），K=128 分 3 块，每块一次 <code>cudaMemcpyToSymbol</code> + 一次 kernel 启动（host 拷贝无法在 kernel 内做）；② 改走 <b>smem</b>，filter 与 input tile 同放共享内存，容量大得多（A100 每 SM 164 KB，<a href="pmpp-t0-overview.html#hw">表 0-1</a>），但要付载入成本与 <code>__syncthreads()</code>；③ <b>留在 global</b> 靠 L1/L2——filter 仅 144 KB，远小于 L2（A100 40 MB），首读之后基本全命中。<b>cuDNN/CUTLASS 走 ②/③ 的混合而非 ①</b>，因为分块会打断输出通道的并行度。</div>
+
+<div class="infer">「constant 放 filter」在<b>小核 + 少通道</b>（3×3、C≤16、单输出通道）确实有效；真实 CNN 层（C、K 均 64–512）filter 动辄几百 KB，64 KB 上限使它无法整层驻留，而 filter 本就能被 L2 完整缓存，广播收益被命中稀释。故本系列观点：<b>constant memory 的教学价值大于工程价值</b>——它把同址广播讲得最清楚，但已不是工业卷积 kernel 的主角。</div>
+
+<h2 id="load">6. smem tile 的两段式载入与 <code>__syncthreads()</code> 的位置</h2>
+
+<p>确定要载 \((T+R-1)^2\) 个元素后，下一个问题是：<b>block 只有 \(T^2\) 个线程，怎么载完比线程数更多的元素？</b>两种写法，各有取舍。</p>
+
+<h3>6.1 两种载入策略</h3>
+
+<table>
+<tr><th>策略</th><th>写法</th><th>优点</th><th>缺点</th></tr>
+<tr><td><b>两段式</b>：先内部再 halo</td><td>每线程先载 <code>tile[ty+r][tx+r]</code>（内部 \(T^2\) 个），再让边缘线程补 halo 条带</td><td>内部索引最简、完全合并；halo 逻辑集中好调试</td><td>halo 分支多（四边 + 四角），代码长；边角线程负载不均</td></tr>
+<tr><td><b>线性索引一次性</b>（本章采用）</td><td><code>for (e = tid; e &lt; L*L; e += T*T)</code>，把 tile 当一维数组铺</td><td>代码 5 行，无分支形状依赖；自动处理任意 \(L^2/T^2\) 比</td><td>跨行时地址跳 \(W\)，合并度略差；最后一轮部分线程空闲</td></tr>
+</table>
+
+<pre><code class="language-python"># 线程数 T*T 与载入元素数 (T+R-1)^2 不相等时，每线程要载几轮？
+for T, R in [(8,3), (16,3), (32,3), (8,7), (2,7)]:
+    threads, load = T*T, (T+R-1)**2
+    rounds = -(-load//threads)                 # ceil
+    last = load - (rounds-1)*threads           # 最后一轮活跃线程数
+    print(f"T={T} R={R}: threads={threads} load={load} rounds={rounds} "
+          f"last_round_active={last} idle={threads-last}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3，本机实跑）：<code>T=8 R=3: threads=64 load=100 rounds=2 last_round_active=36 idle=28</code>；<code>T=16 R=3: threads=256 load=324 rounds=2 last_round_active=68 idle=188</code>；<code>T=32 R=3: threads=1024 load=1156 rounds=2 last_round_active=132 idle=892</code>；<code>T=8 R=7: threads=64 load=196 rounds=4 last_round_active=4 idle=60</code>；<code>T=2 R=7: threads=4 load=64 rounds=16 last_round_active=4 idle=0</code>。</p>
+
+<p>读法：T=8、R=3 时 100 个元素分给 64 线程，<b>36 个线程载 2 个、28 个载 1 个</b>。T=2、R=7 是病态情形：4 线程载 64 元素，<b>每线程 16 轮</b>，载入完全串行化——这正是 demo「7×7 tile 2」预置要让你看到的崩溃。</p>
+
+<div class="keypoint"><b>选 T 的三条约束：</b>① \(\rho=(1+(R-1)/T)^2\) 要小 → T 越大越好；② smem 占用 \((T+R-1)^2\cdot C\cdot 2\) B 要装进 \(S_{sm}\)（<a href="pmpp-t0-overview.html#hw">表 0-1</a>）→ T 有上限；③ 载入轮数 \(\lceil (T+R-1)^2/T^2\rceil\) 最好是 2 而非 4+ → \(R-1 \le T\) 量级。合起来，<b>2D 单通道 fp16 卷积甜点区是 T=16–32、R≤7</b>；C 很大时 T 被 smem 压回 8–16。</div>
+
+<h3>6.2 <code>__syncthreads()</code> 放哪里：一条铁律</h3>
+
+<p>载入与计算之间必须有<b>恰好一次</b>屏障，保证所有线程都写完了 tile 才开始读。铁律是：<b>屏障必须被 block 内所有线程无条件执行</b>。</p>
+
+<div class="trap">代码 7-1 开头那句 <code>if (i &gt;= OH || j &gt;= OW) return;</code> 在 tiled 版里<b>不能放在屏障之前</b>。最后一个 tile 通常不满（\(O\) 不是 \(T\) 的倍数），越界线程若提前 <code>return</code> 就永远到不了 <code>__syncthreads()</code>，而 CUDA 要求 block 内所有线程都到达屏障 → <b>未定义行为</b>（实践中常见挂死）。正确结构：<b>越界线程照样参与载入</b>（它们负责 tile 里「算不出输出但别人要用」的元素），屏障之后再用 <code>if</code> 只包住<b>计算与写回</b>。载入前不需屏障（tile 还没人读），计算后不需屏障（tile 只读不再写）——<b>一次就够</b>；只有双缓冲（载下一块同时算当前块）才需两次。</div>
+
+<h2 id="cache">7. L1/L2：不用 smem 行不行</h2>
+
+<p>行，而且比你想的更行。<b>相邻输出 tile 的 halo 是重叠的</b>：block A 的右 halo 正是 block B 的左内部。这些重复读在时间上很接近（相邻 block 常被调度到相近时刻），被 <b>L2</b> 吸收；同一 block 内相邻线程的窗口重叠被 <b>L1</b> 吸收。L2 是几十 MB 量级（<a href="pmpp-t0-overview.html#hw">表 0-1</a>），而 32×32×64 的 fp16 输入只有 0.13 MB——<b>整份输入能常驻 L2</b>，第二遍读几乎不碰显存。</p>
+
+<table>
+<tr><th>维度</th><th>显式 smem tiling</th><th>依赖 L1/L2 缓存</th></tr>
+<tr><td>复用是否确定</td><td><b>确定</b>：载一次，tile 内读 \(R\cdot S\) 次全命中</td><td>不确定：取决于调度顺序、cache 容量、替换策略</td></tr>
+<tr><td>代码复杂度</td><td>高：索引映射、halo 守卫、屏障、bank conflict</td><td><b>低</b>：就是代码 7-1</td></tr>
+<tr><td>占用率影响</td><td>smem 是 occupancy 的独立约束（第 4 章）</td><td>不占 smem，只受寄存器/线程数限制</td></tr>
+<tr><td>halo 代价</td><td>显式付 \(\rho\) 倍载入</td><td>隐式付：重叠被缓存吸收，但<b>不可控</b></td></tr>
+<tr><td>大 C / 大 filter</td><td>smem 装不下就失效（§4.1 表 T=32,C=128）</td><td>L2 也装不下时退化成显存往返</td></tr>
+<tr><td>Tensor Core 兼容</td><td>天然兼容：mma 操作数本就要从 smem 取</td><td>不兼容：必须先搬进 smem/寄存器</td></tr>
+</table>
+
+<div class="infer">上表最后一行是决定性的：<b>要用 Tensor Core，smem 就不是可选项</b>——<code>mma</code>/<code>wgmma</code> 的 A/B 操作数必须来自寄存器或 smem，global 地址喂不进去。故「依赖缓存就够了」只对 <b>CUDA core 上的小核卷积</b>成立；要用 Tensor Core 的大卷积，smem tiling 是<b>结构性必需</b>。</div>
+
+<div class="infer">「L2 吸收 halo 重叠」的定量程度<b>无法从规格推出</b>：取决于 block 调度顺序、L2 分区策略与同时驻留的 block 数。本系列不给「L2 命中率 X%」这类数字，因为没有实测。能确定的只有方向：<b>输入远小于 L2 时，朴素 kernel 的显存流量显著低于 §3 的 9× 请求放大</b>；输入远大于 L2 时（高分辨率特征图、大 batch）缓存吸收失效，tiling 收益才完全兑现。</div>
+
+<h2 id="kernel">8. 完整 kernel：constant filter + smem input tile + halo</h2>
+
+<p>把 §4–§6 拼起来，这是本章的<b>可复用骨架</b>：单通道、fp16 存储 / fp32 累加、valid padding、\(s=d=1\)、编译期常量 \(T\) 与 \(R\)。多通道版只是外层再套一重 C 循环（或把 C 放进 block 第三维），骨架不变。</p>
+
+<pre><code class="language-cpp">// 教学简化示意（本机无 nvcc / 无 NVIDIA GPU，未编译未运行）
+// constant filter + smem input tile + halo
+// 单通道, fp16 存储 / fp32 累加, valid padding, s=1, d=1
+// block = (T,T) 线程；grid = (ceil(OW/T), ceil(OH/T))
+#define T 16                  // 输出 tile 边长
+#define R 3                   // filter 边长（编译期常量）
+#define L (T + R - 1)         // smem tile 边长 = 18，载入 L*L = 324 个元素
+
+__constant__ half cF[R * R];  // 3x3 fp16 = 18 B，远小于 64 KB 上限
+
+__global__ void conv2d_tiled(const half* __restrict__ X,
+                             half* __restrict__ Y,
+                             int H, int W) {
+    const int OH = H - R + 1, OW = W - R + 1;
+    __shared__ half tile[L][L];
+
+    const int tx = threadIdx.x, ty = threadIdx.y;   // 0 .. T-1
+    const int tid = ty * T + tx;                    // 0 .. T*T-1 = 255
+    const int i0 = blockIdx.y * T;                  // 输出 tile 起点（行）
+    const int j0 = blockIdx.x * T;                  // 输出 tile 起点（列）
+
+    // ---- 载入：线性索引一次性覆盖 L*L（含 halo）；越界补 0 ----
+    // 324 &gt; 256，所以每线程最多载 2 个；第二轮只有 68 个线程活跃
+    // 注意：越界线程也必须执行这段，不能提前 return（§6.2 铁律）
+    for (int e = tid; e &lt; L * L; e += T * T) {
+        const int u = e / L, v = e % L;             // tile 内坐标
+        const int gi = i0 + u, gj = j0 + v;         // 全局坐标
+        tile[u][v] = (gi &lt; H &amp;&amp; gj &lt; W) ? X[gi * W + gj]
+                                          : __float2half(0.f);
+    }
+    __syncthreads();   // 唯一一次屏障：此后 tile 只读，不再写
+
+    // ---- 计算：守卫只包住计算与写回 ----
+    const int i = i0 + ty, j = j0 + tx;
+    if (i &lt; OH &amp;&amp; j &lt; OW) {
+        float acc = 0.f;
+        for (int a = 0; a &lt; R; ++a)
+            for (int b = 0; b &lt; R; ++b)
+                acc += __half2float(cF[a * R + b])       // 全 warp 同址 -&gt; 广播
+                     * __half2float(tile[ty + a][tx + b]); // smem 命中
+        Y[i * OW + j] = __float2half(acc);
+    }
+}
+
+// host 端：
+//   cudaMemcpyToSymbol(cF, hF, R*R*sizeof(half));
+//   dim3 blk(T, T); dim3 grd((OW+T-1)/T, (OH+T-1)/T);
+//   conv2d_tiled&lt;&lt;&lt;grd, blk&gt;&gt;&gt;(dX, dY, H, W);
+</code></pre>
+
+<p class="cap"><b>代码 7-3</b>｜本章完整骨架。三处关键点：① 载入循环步长是 <code>T*T</code> 而非 <code>L*L</code>，324 个元素被 256 线程分两轮载完；② <code>__syncthreads()</code> 在守卫<b>之外</b>，所有线程无条件到达；③ 内层循环 <code>cF</code> 走 constant 广播、<code>tile</code> 走 smem，<b>整个 \(R\times S\) 循环不碰 global memory</b>——这就是把 §3 的 9× 放大压到 \(\rho=1.2656\)× 的机制。</p>
+
+<div class="infer">bank conflict：本 kernel 取 <code>blockDim=(16,16)</code>，一条 warp 跨 tile 两行；行宽 \(L=18\) 个 half = 36 B = 9 个 32-bit bank 字。连续 lane 读连续 half 时两个 half 落在<b>同一个 32-bit 字</b>内，按 Programming Guide 的 sub-word 规则不算冲突；跨行两组 lane 相差 9 个 bank 字也不撞。故本例<b>恰好无冲突</b>——但这是 \(L=18\) 与 <code>blockDim.x=16</code> 的巧合，改 \(T\) 或改存 fp32 就要重算。<b>行宽 padding 必须按实际访问形状推，不能照搬「+1 就万事大吉」</b>（第 5 章给完整方法）。</div>
+
+<h3>8.1 数值等价性验证（python3/numpy 镜像）</h3>
+
+<p>本机没有 CUDA，无法运行代码 7-3，但它的<b>数值行为</b>可逐位验证：把「按 tile 载入含 halo 的 smem，再从 tile 读窗口」直译成 numpy，与朴素双重循环对照。下面这段镜像<b>完整复刻 tile 划分、halo 载入、越界补 0、tile 内索引</b>四件事：</p>
+
+<pre><code class="language-python">import numpy as np
+
+def conv_naive(X, F):
+    R, S = F.shape; OH, OW = X.shape[0]-R+1, X.shape[1]-S+1
+    Y = np.zeros((OH,OW))
+    for i in range(OH):
+        for j in range(OW):
+            for a in range(R):
+                for b in range(S):
+                    Y[i,j] += F[a,b]*X[i+a, j+b]
+    return Y
+
+def conv_tiled(X, F, T):
+    R, S = F.shape; OH, OW = X.shape[0]-R+1, X.shape[1]-S+1
+    L = T+R-1                                  # smem tile 边长（含 halo）
+    Y = np.zeros((OH,OW))
+    for ti in range(0, OH, T):                 # blockIdx.y
+        for tj in range(0, OW, T):             # blockIdx.x
+            tile = np.zeros((L,L))             # __shared__ half tile[L][L]
+            for u in range(L):                 # 线性索引载入的直译
+                for v in range(L):
+                    gi, gj = ti+u, tj+v
+                    if gi &lt; X.shape[0] and gj &lt; X.shape[1]:
+                        tile[u,v] = X[gi,gj]   # 越界保持 0
+            for i in range(min(T, OH-ti)):     # 守卫只包住计算
+                for j in range(min(T, OW-tj)):
+                    acc = 0.0
+                    for a in range(R):
+                        for b in range(S):
+                            acc += F[a,b]*tile[i+a, j+b]
+                    Y[ti+i, tj+j] = acc
+    return Y
+
+rng = np.random.default_rng(7)
+for (N,R,T) in [(8,3,4),(8,5,4),(8,7,2),(12,3,8),(16,5,8),(13,3,5)]:
+    X = rng.integers(-4,5,(N,N)).astype(float)
+    F = rng.integers(-2,3,(R,R)).astype(float)
+    a, b = conv_naive(X,F), conv_tiled(X,F,T)
+    print(f"N={N} R={R} T={T}: out={a.shape} max|diff|={np.abs(a-b).max():.1f} equal={np.array_equal(a,b)}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>N=8 R=3 T=4: out=(6, 6) max|diff|=0.0 equal=True</code>；<code>N=8 R=5 T=4: out=(4, 4) max|diff|=0.0 equal=True</code>；<code>N=8 R=7 T=2: out=(2, 2) max|diff|=0.0 equal=True</code>；<code>N=12 R=3 T=8: out=(10, 10) max|diff|=0.0 equal=True</code>；<code>N=16 R=5 T=8: out=(12, 12) max|diff|=0.0 equal=True</code>；<code>N=13 R=3 T=5: out=(11, 11) max|diff|=0.0 equal=True</code>。六组配置（含 R=3/5/7、T=2/4/5/8、N 非 T 倍数的 13×13）<b>逐位相等</b>。这里用整数值的 float 数组，故「相等」是精确的；真实 fp16 存储 + fp32 累加会有舍入差，需按容差比较。</p>
+
+<h2 id="routes">9. 三条工业路线：直接 / im2col / implicit GEMM</h2>
+
+<p>本章前面讲的是路线①，但真实框架几乎不用它——cuDNN、CUTLASS、Triton 的卷积模板走路线③。先把三条路线的<b>数据流</b>画在一起。</p>
+
+<div class="fig">
+<svg viewBox="0 0 880 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三条卷积实现路线的数据流对照：直接卷积、im2col 加 GEMM、implicit GEMM">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c07f3a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 z" fill="#5a6272"/></marker>
+  </defs>
+  <text x="440" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三条路线的数据流：中间矩阵是否存在，是唯一的分水岭</text>
+  <text x="440" y="48" font-size="11" fill="#5a6272" text-anchor="middle">示例尺寸 N=1, C=64, H=W=32, R=S=3, K=128, fp16；字节数均经 python3 复核</text>
+  <text x="160" y="72" font-size="13.5" font-weight="bold" fill="#2456c4" text-anchor="middle">① 直接卷积（本章）</text>
+  <text x="440" y="72" font-size="13.5" font-weight="bold" fill="#e8862a" text-anchor="middle">② im2col + GEMM</text>
+  <text x="720" y="72" font-size="13.5" font-weight="bold" fill="#1f7a49" text-anchor="middle">③ implicit GEMM</text>
+  <text x="845" y="72" font-size="11" fill="#1f7a49" text-anchor="end">← 主流</text>
+  <rect x="590" y="60" width="260" height="330" fill="none" stroke="#2f9e63" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <g fill="#eef3fc" stroke="#2456c4" stroke-width="1.2">
+    <rect x="35" y="88" width="250" height="56" rx="6"/><rect x="35" y="164" width="250" height="56" rx="6"/>
+    <rect x="35" y="240" width="250" height="56" rx="6"/><rect x="35" y="316" width="250" height="56" rx="6"/>
+  </g>
+  <g fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2">
+    <rect x="315" y="88" width="250" height="56" rx="6"/><rect x="315" y="164" width="250" height="56" rx="6"/>
+    <rect x="315" y="240" width="250" height="56" rx="6"/><rect x="315" y="316" width="250" height="56" rx="6"/>
+  </g>
+  <g fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2">
+    <rect x="595" y="88" width="250" height="56" rx="6"/><rect x="595" y="164" width="250" height="56" rx="6"/>
+    <rect x="595" y="240" width="250" height="56" rx="6"/><rect x="595" y="316" width="250" height="56" rx="6"/>
+  </g>
+  <g stroke="#5a6272" stroke-width="1.3" marker-end="url(#c07f3a)">
+    <line x1="160" y1="144" x2="160" y2="160"/><line x1="160" y1="220" x2="160" y2="236"/><line x1="160" y1="296" x2="160" y2="312"/>
+    <line x1="440" y1="144" x2="440" y2="160"/><line x1="440" y1="220" x2="440" y2="236"/><line x1="440" y1="296" x2="440" y2="312"/>
+    <line x1="720" y1="144" x2="720" y2="160"/><line x1="720" y1="220" x2="720" y2="236"/><line x1="720" y1="296" x2="720" y2="312"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e" text-anchor="middle" font-weight="bold">
+    <text x="160" y="110">input X</text><text x="160" y="186">smem tile + halo</text>
+    <text x="160" y="262">CUDA core 乘加</text><text x="160" y="338">output Y</text>
+    <text x="440" y="110">input X</text><text x="440" y="186">im2col 物化矩阵</text>
+    <text x="440" y="262">GEMM + Tensor Core</text><text x="440" y="338">output Y</text>
+    <text x="720" y="110">input X（不物化）</text><text x="720" y="186">索引算式 → gather</text>
+    <text x="720" y="262">smem tile + mma</text><text x="720" y="338">output Y</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="160" y="130">(N,C,H,W) 显存</text><text x="160" y="206">载入放大 ρ=(1+(R−1)/T)²</text>
+    <text x="160" y="282">R·S 次 / 输出元素</text><text x="160" y="358">无中间矩阵</text>
+    <text x="440" y="130">显存</text><text x="440" y="206">1024×576，膨胀 9×</text>
+    <text x="440" y="282">写 1.18 MB + 读 1.18 MB</text><text x="440" y="358">可选 col2im 还原</text>
+    <text x="720" y="130">显存里只有原始张量</text><text x="720" y="206">在 GEMM kernel 内按需取</text>
+    <text x="720" y="282">三级 tile，见第 23 章</text><text x="720" y="358">无额外显存往返</text>
+  </g>
+  <g font-size="11.5" text-anchor="middle">
+    <text x="160" y="400" fill="#2456c4">访存 ≈ ρ×input + output</text>
+    <text x="160" y="420" fill="#5a6272">算力：CUDA core（无 Tensor）</text>
+    <text x="440" y="400" fill="#b3261e">访存 5.36× 理想值</text>
+    <text x="440" y="420" fill="#5a6272">算力：Tensor Core</text>
+    <text x="720" y="400" fill="#1f7a49">访存 ≈ 理想值（1.00×）</text>
+    <text x="720" y="420" fill="#5a6272">算力：Tensor Core</text>
+  </g>
+</svg>
+</div>
+<p class="cap"><b>图 7-3</b｜三条路线。①和③的<b>访存量几乎相同</b>（都只搬原始张量），差别在③能用 Tensor Core；②的访存是①/③的 <b>5.36 倍</b>，因为它把展开后的中间矩阵<b>写进显存再读回来</b>。implicit GEMM 的全部聪明之处：<b>保留 GEMM 的算力优势，去掉 im2col 的访存代价</b>——中间矩阵只以「索引算式」存在于 kernel 里，从不物化。</p>
+
+<h3>9.1 im2col 到底做了什么</h3>
+
+<p>把每个输出位置的 \(R\times S\times C\) 输入窗口<b>拉平成一行</b>，所有输出位置堆成矩阵 \(A\)，尺寸 \((N\cdot H'\cdot W')\times(C\cdot R\cdot S)\)；filter 拉平成 \(B\)，尺寸 \((C\cdot R\cdot S)\times K\)。卷积于是变成标准 GEMM \(Y=AB\)。本章示例 \(A\) 是 <b>1024 × 576</b> = 589824 个元素，而原始输入只有 65536 个——<b>膨胀 9 倍</b>（\(=R\cdot S\)）。</p>
+
+<p>好处：GEMM 是 GPU 上优化最彻底的算子（第 23 章），Tensor Core 与三级 tiling 全部现成。坏处：那 9 倍膨胀要<b>真的写进显存</b>再读回来。</p>
+
+<h3>9.2 三路线的算术强度账（python3 复核）</h3>
+
+<pre><code class="language-python">MB = 1e6
+N,C,H,W,R,S,K = 1,64,32,32,3,3,128
+flops = 2*N*K*H*W*C*R*S
+inp, out, filt = N*C*H*W*2, N*K*H*W*2, R*S*C*K*2
+ideal = inp + out + filt                   # 路线①/③ 的完整口径
+im2col = (N*H*W)*(C*R*S)*2                 # 路线② 的中间矩阵
+print("FLOPs =", flops)
+print("input/output/filter bytes =", inp, out, filt)
+print("ideal traffic =", ideal, "B =", ideal/MB, "MB   AI =", flops/ideal)
+print("im2col matrix =", im2col, "B =", im2col/MB, "MB  expansion =", im2col/inp)
+print("im2col extra (write+read) =", 2*im2col/MB, "MB")
+tot = ideal + 2*im2col
+print("im2col total =", tot/MB, "MB  ratio =", tot/ideal, "  AI =", flops/tot)
+print("H100 BF16 ridge =", 989e12/3350e9, " A100 BF16 ridge =", 312e12/2039e9)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>FLOPs = 150994944</code>；<code>input/output/filter bytes = 131072 262144 147456</code>；<code>ideal traffic = 540672 B = 0.540672 MB   AI = 279.27272727272725</code>；<code>im2col matrix = 1179648 B = 1.179648 MB  expansion = 9.0</code>；<code>im2col extra (write+read) = 2.359296 MB</code>；<code>im2col total = 2.899968 MB  ratio = 5.363636363636363   AI = 52.067796610169495</code>；<code>H100 BF16 ridge = 295.2238805970149  A100 BF16 ridge = 153.01618440411966</code>。脊点由<a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a> 的官方峰值直接相除，不做时钟反推。</p>
+
+<table>
+<tr><th>路线</th><th>显存流量</th><th>AI (FLOP/B)</th><th>相对 H100 BF16 脊点 295</th><th>算力单元</th><th>适用</th></tr>
+<tr><td>① 直接卷积（smem tiling）</td><td>≈0.54 MB（理想）</td><td><b>279.3</b></td><td>略低于脊点，接近算力瓶颈</td><td>CUDA core（fp16 存储 fp32 累加）</td><td>小核、少通道、depthwise、教学</td></tr>
+<tr><td>② im2col + GEMM</td><td>2.90 MB</td><td class="warnv"><b>52.1</b></td><td>远低于脊点 → <b>带宽瓶颈</b></td><td>Tensor Core</td><td>历史实现；显存充裕且 GEMM 库远优于自写卷积时</td></tr>
+<tr><td>③ implicit GEMM</td><td>≈0.54 MB</td><td class="okv"><b>279.3</b></td><td>同①，但用 Tensor Core 兑现</td><td>Tensor Core（mma / wgmma）</td><td><b>cuDNN / CUTLASS 主流</b>：大 C、大 K、标准卷积</td></tr>
+</table>
+
+<div class="keypoint"><b>核心问题的第二半答案：</b>cuDNN 走 implicit GEMM，因为它<b>同时</b>拿到 GEMM 的 Tensor Core 算力（②的优点）与直接卷积的低访存（①的优点）。im2col 的 5.36× 流量把 AI 从 279 砸到 52，在 H100 上从「接近算力瓶颈」掉进「深度带宽瓶颈」；implicit GEMM 把中间矩阵变成<b>索引算式</b>，不花显存就消掉了它。代价是 kernel 复杂度：要在 GEMM tile 循环里实时算「这个 \(A\) 元素对应原张量哪个 \((n,c,h,w)\)」并处理边界与 stride/dilation，这份复杂度被 CUTLASS 模板吃掉（<a href="../misc/triton-cutlass-cute-dsl.html">三条开发路线对比</a>、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>）。</div>
+
+<div class="infer">上表把①的 AI 也写成 279.3，隐含「tiling 完美、halo 全被吸收、filter 只读一次」，真实直接卷积达不到。AI 只说明瓶颈在哪一侧，不说明峰值多高：①的峰值是 CUDA core 峰值，③是 Tensor 峰值（<a href="pmpp-t0-overview.html#hw">表 0-1</a>，H100 BF16 稠密 989 TFLOPS），差一个数量级。这才是③成为主流的最终理由。</div>
+
+<h3>9.3 implicit GEMM 的索引算式长什么样</h3>
+
+<p>路线③的核心是把 \(A[m, k]\) 的地址<b>算出来</b>而不是<b>查出来</b>。设 GEMM 的 \(M = N\cdot H'\cdot W'\)（输出位置），\(K_{gemm} = C\cdot R\cdot S\)（展开维），则：</p>
+
+<div class="formula">
+\[ m \to (n, i, j),\quad k \to (c, a, b);\qquad A[m,k] = X\big[n,\; c,\; i\cdot s_h + a\cdot d_h - p_h,\; j\cdot s_w + b\cdot d_w - p_w\big] \]
+</div>
+
+<p>越界（padding 区）返回 0。这段算式在 GEMM kernel 的<b>每次 smem 载入</b>时执行，替代 im2col 的「预先物化」。额外整数运算（除法/取模拆 \(m,k\)）是纯开销，但相对 Tensor Core 算力可忽略；工程上用<b>预计算 iterator</b>（CUTLASS 的 <code>Conv2dFpropActivationTileAccessIterator</code> 一类）把除法消成增量加法。</p>
+
+<h2 id="dwc">10. depthwise：不是 GEMM，是 GEMV 批</h2>
+
+<p>depthwise 卷积（DWC）砍掉标准卷积的「跨通道求和」：<b>每个输入通道只和自己的 \(R\times S\) 核卷积</b>，输出通道数 = 输入通道数。MobileNet、ConvNeXt 及轻量视觉骨干的主力算子。形状是 \(C\) 个独立 2D 卷积，<b>没有通道间归约</b>。</p>
+
+<p>这一下把 GEMM 结构打没了。标准卷积的 \(K_{gemm}=C\cdot R\cdot S\) 是<b>归约维</b>，长度几百，Tensor Core 吃得饱；DWC 的归约维只有 \(R\cdot S=9\) 且每通道独立——写成矩阵就是 \(C\) 个 <b>\(M=H'\cdot W',\ N=1,\ K=9\) 的 GEMV</b>。\(N=1\) 意味着没有输出列方向的复用，Tensor Core 的 \(16\times8\times16\) 形状里绝大部分槽位是空的。</p>
+
+<pre><code class="language-python">N,C,H,W,R,S = 1,64,32,32,3,3
+fl = 2*N*C*H*W*R*S                         # DWC 的 FLOPs（K = C，无跨通道归约）
+ideal = N*C*H*W*2*2 + R*S*C*2              # 输入读 + 输出写 + filter
+naive = N*C*H*W*R*S*2 + N*C*H*W*2 + R*S*C*2
+print("DWC FLOPs =", fl)
+print("DWC ideal traffic =", ideal, "B   AI =", fl/ideal)
+print("DWC naive traffic =", naive, "B   AI =", fl/naive)
+print("conv(K=128) AI 279.27 / DWC AI =", 279.27272727272725/(fl/ideal))
+print("H100 BF16 ridge / DWC AI =", (989e12/3350e9)/(fl/ideal))
+print("per-channel GEMV: M =", H*W, " N = 1  K =", R*S)
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：<code>DWC FLOPs = 1179648</code>；<code>DWC ideal traffic = 263296 B   AI = 4.48031113271755</code>；<code>DWC naive traffic = 1311872 B   AI = 0.8992096789930725</code>；<code>conv(K=128) AI 279.27 / DWC AI = 62.33333333333332</code>；<code>H100 BF16 ridge / DWC AI = 65.89361137023216</code>；<code>per-channel GEMV: M = 1024  N = 1  K = 9</code>。</p>
+
+<table>
+<tr><th>量</th><th>标准卷积（C=64, K=128）</th><th>depthwise（C=64）</th><th>比值</th></tr>
+<tr><td>FLOPs</td><td>150994944</td><td>1179648</td><td>128×（=K）</td></tr>
+<tr><td>理想 AI (FLOP/B)</td><td>279.3</td><td><b>4.48</b></td><td>62.3×</td></tr>
+<tr><td>朴素 AI (FLOP/B)</td><td>—</td><td><b>0.899</b></td><td>—</td></tr>
+<tr><td>相对 H100 BF16 脊点 295</td><td>0.95×（接近）</td><td><b>1/65.9</b></td><td>深度带宽瓶颈</td></tr>
+<tr><td>GEMM 形状</td><td>\(M=1024, N=128, K=576\)</td><td>\(C\) 个 \(M=1024, N=1, K=9\)</td><td>归约维塌缩 64×</td></tr>
+</table>
+
+<div class="keypoint"><b>DWC 的优化方向与标准卷积相反：</b>标准卷积愁「怎么喂饱 Tensor Core」，DWC 愁「怎么少搬字节」。AI=4.48 意味着即使访存优化到理想下界，带宽折算的可达算力也只有 \(4.4803 \times 3350\,\text{GB/s} = 15009\,\text{GFLOPS} = \mathbf{15.0\ TFLOPS}\)（带宽取<a href="pmpp-t0-overview.html#hw">表 0-2</a> 的 H100 3350 GB/s），仅为 BF16 稠密峰值 989 TFLOPS 的 <b>1.52%</b>；朴素口径 AI=0.899 更只有 <b>3.01 TFLOPS</b>。所以 DWC 的一切努力都在分母：融合（DWC 与前后 pointwise/BN/激活合成一个 kernel）、通道并行、寄存器滑窗。</div>
+
+<p>能不能<b>硬塞</b>进 Tensor Core？能，但要付密度代价。<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 解读</a>（ACM TACO 2026, DOI <a href="https://doi.org/10.1145/3837088">10.1145/3837088</a>）把 GEMV 映射成 <b>Toeplitz 矩阵</b>的 GEMM：利用滑窗重叠，把「每个输出读 9 个输入」重排成下三角 \(8\times8\) 块，非零占比 \(36/64=\mathbf{56.25\%}\)；对照逐通道直塞 12.5%、块对角拼法 1.56%，密度提升 4.5× / 36×。<b>这是「用算式换形状」的典型：数学等价，但把 Tensor Core 利用率从个位数拉到一半以上。</b>该报告的加速比来自论文与开源实现，本页不转述为实测。</p>
+
+<div class="infer">AI=4.48 是<b>单算子、理想复用</b>口径。真实网络里 DWC 几乎从不单独出现：MobileNet bottleneck 是「pointwise 扩通道 → DWC → pointwise 压通道」，ConvNeXt 是「DWC 7×7 → LayerNorm → pointwise」。若<b>融合</b>成一个 kernel、中间张量不出片，整体 AI 会显著高于 4.48——pointwise 是 \(1\times1\) 卷积（无 halo、无重复读），其高 AI 会稀释 DWC 的低 AI。故「DWC 是带宽瓶颈」<b>对孤立算子成立，对融合后的 block 不一定</b>。第 18 章处理这种口径。</div>
+
+<h2 id="demo">11. 交互 demo：滑窗卷积步进器</h2>
+
+<p>一帧一个输出元素，高亮当前输出格、输入窗口、tile 内部与 halo（着色见图例），右侧列出 filter 权重与<b>全部乘加项及部分和</b>。拖 N / R / T / C，或用预置按钮跳到典型工况。口径：<b>valid padding、\(s=d=1\)、互相关</b>，输入与权重都是小整数（\(X[i][j]=((7i+3j)\bmod 9)-4\)，\(F[a][b]=((3a+7b)\bmod 5)-2\)），便于纸笔对账。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" id="c07p-1" data-p="p1">1D 3-tap 教学</button>
+    <button type="button" id="c07p-2" data-p="p2">2D 3×3 tile 4</button>
+    <button type="button" id="c07p-3" data-p="p3">2D 5×5 大 halo</button>
+    <button type="button" id="c07p-4" data-p="p4">2D 7×7 tile 2（halo 爆炸）</button>
+    <button type="button" id="c07p-5" data-p="p5">2D 3×3 tile 8 · C=64</button>
+  </div>
+  <div class="ctl">
+    <label>模式 <select id="c07s-mode"><option value="2">2D</option><option value="1">1D</option></select></label>
+    <label>输入边长 N <input id="c07s-n" type="range" min="6" max="16" step="1" value="8"><span class="val" id="c07v-n">8</span></label>
+    <label>filter 边长 R <input id="c07s-r" type="range" min="3" max="7" step="2" value="3"><span class="val" id="c07v-r">3</span></label>
+    <label>tile 边长 T <input id="c07s-t" type="range" min="2" max="8" step="2" value="4"><span class="val" id="c07v-t">4</span></label>
+    <label>通道数 C <input id="c07s-c" type="range" min="0" max="7" step="1" value="0"><span class="val" id="c07v-c">1</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c07p-prev">← 上一步</button>
+    <button type="button" id="c07p-next" class="pri">下一步 →</button>
+    <button type="button" id="c07p-play">播放</button>
+    <button type="button" id="c07p-reset">重置</button>
+    <span class="hint" id="c07v-steps">支持键盘 ← / →；共 36 步</span>
+  </div>
+  <div class="out-grid" id="c07dm-out"></div>
+  <p class="dnote" id="c07dm-note">输出 (0,0) 的窗口 = 输入行 0..2、列 0..2；本 tile 起点 (0,0)、边长 4，内部行/列是 1..4，所以窗口的第 0 行与第 0 列是 halo。</p>
+</div>
+
+<div class="fig">
+<svg id="c07dm-svg" viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="滑窗卷积步进图：左侧输入网格与当前窗口、halo 着色，右侧 filter 权重与乘加明细">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">滑窗卷积步进：一帧一个输出元素</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">valid padding · s=d=1 · 互相关（filter 不翻转）· 小整数输入，可纸笔对账</text>
+  <text id="c07dm-lab" x="50" y="72" font-size="12.5" font-weight="bold" fill="#163a86">输入 X（8×8）与当前窗口</text>
+  <text x="490" y="72" font-size="12.5" font-weight="bold" fill="#163a86">filter F（constant）</text>
+  <text x="700" y="72" font-size="12.5" font-weight="bold" fill="#163a86">乘加明细</text>
+  <g id="c07dm-grid"></g>
+  <g id="c07dm-filter"></g>
+  <g id="c07dm-detail"></g>
+  <rect x="50" y="392" width="380" height="8" fill="#e3e7ee" rx="4"/>
+  <rect id="c07dm-prog" x="50" y="392" width="8" height="8" fill="#2f9e63" rx="4"/>
+  <text id="c07dm-acc" x="700" y="384" font-size="12.5" font-weight="bold" fill="#2456c4">acc = −8（本输出完成）</text>
+  <text id="c07dm-idx" x="50" y="412" font-size="12" fill="#2a3040">当前输出 (0,0)</text>
+  <text id="c07dm-mac" x="50" y="434" font-size="12" fill="#2a3040">已完成乘加 0 / 324</text>
+  <text id="c07dm-halo" x="430" y="412" font-size="12" fill="#b3261e">本 tile ρ = 2.2500（+125.0%）</text>
+  <text id="c07dm-reuse" x="430" y="434" font-size="12" fill="#2a3040">输入重复读 ≤ 9 次</text>
+  <text id="c07dm-smem" x="700" y="412" font-size="12" fill="#2a3040">smem 72 B · filter 18 B</text>
+  <text id="c07dm-rounds" x="700" y="434" font-size="12" fill="#2a3040">载入 2 轮 / 线程 16 个</text>
+  <text x="50" y="458" font-size="11" fill="#5a6272">绿 = 当前窗口 · 橙 = halo · 浅蓝 = tile 内部 · 蓝格 = 当前输出 · 灰 = 未涉及</text>
+</svg>
+</div>
+<p class="cap"><b>图 7-4</b｜动态步进图。左侧网格的着色分层就是本章的全部几何：<b>灰</b>（本 tile 不碰）→ <b>橙</b>（halo，多载的）→ <b>浅蓝</b>（tile 内部）→ <b>绿</b>（当前输出的 \(R\times S\) 窗口）→ <b>蓝格</b>（当前输出元素，按核中心对齐画法）。右侧明细的行主序与 §2.2 手算表一致。C 滑块只影响 smem/filter 字节数与载入轮数，<b>乘加明细按单通道展示</b>。</p>
+
+<h3>11.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>「2D 7×7 tile 2」预置</b>：\(\rho=(2+6)^2/2^2=\mathbf{16.0}\)，载 64 元素只算出 4 个输出；block 仅 4 线程，每线程载 <b>16 轮</b>。橙色几乎铺满全图——「halo 爆炸」工况下 tiling <b>比不 tiling 还糟</b>。</li>
+  <li><b>「2D 3×3 tile 8 · C=64」预置</b>：\(\rho=100/64=\mathbf{1.5625}\)，smem \(100\times64\times2=12800\) B = 12.50 KB，载入 2 轮，橙色只剩薄薄一圈。T 从 8 拖到 2，\(\rho\) 跳到 \((2+2)^2/4=\mathbf{4.00}\)。</li>
+  <li><b>盯「输入重复读」卡片</b>：上界是 \(R^d\)，但实际放大比 \(O^dR^d/N^d\) 在 N 小时<b>低于</b> \(R^d\)（边缘元素窗口少）。N=8、R=7 时只有 3.06×，因为输出只有 2×2。故 §3 的 9× 是<b>大 N 渐近值</b>。</li>
+  <li><b>切 1D 模式</b>：halo 退化成左右各 \((R-1)/2\) 个元素，\(\rho=(T+R-1)/T\) 是<b>线性</b>账。T=4、R=7：1D 为 2.5，2D 为 6.25，3D（第 8 章）为 15.625。维度每加一就多乘一次因子。</li>
+  <li><b>用 ← / → 逐帧走</b>：窗口在 tile 内滑动时<b>橙色格子被反复使用</b>，同一块 halo 服务了边缘的多个输出。这就是 smem 复用兑现处——载一次，读 \(R\cdot S\) 次。</li>
+</ol>
+
+<h2 id="eng">12. 工程侧栏：卷积在真实系统里的位置</h2>
+
+<div class="eng">
+
+<h3>12.1 cuDNN 的 implicit GEMM 与 CUTLASS conv</h3>
+<p>cuDNN 把卷积算法枚举成 <code>IMPLICIT_GEMM</code>、<code>IMPLICIT_PRECOMP_GEMM</code>、<code>GEMM</code>（显式 im2col）、<code>DIRECT</code>、<code>FFT</code>、<code>WINOGRAD</code> 等，由 heuristics 或 <code>cudnnFindConvolutionForwardAlgorithm</code> 选择。<b>implicit 与 precomp 的区别</b>：前者在 kernel 内实时算索引，后者预计算一小份偏移表放显存以省整数运算——两者都<b>不物化</b>展开矩阵。CUTLASS 侧对应 <code>cutlass::conv::device::ImplicitGemmConvolution</code>，把 §9.3 的算式封装成 <b>activation / filter / output 三个 tile iterator</b> 喂给标准 GEMM mainloop，于是卷积继承第 23 章的全部优化：三级 tile、smem swizzle、多级流水、TMA 与 wgmma。开发路线取舍见 <a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 对比</a>，GEMM 深水区见 <a href="pmpp-c23-advanced-matmul.html">第 23 章</a>。</p>
+
+<h3>12.2 Flash-DWC：用 Toeplitz 把 GEMV 铺成 GEMM</h3>
+<p>§10 说 DWC 塞不进 Tensor Core。<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 解读</a>（ACM TACO 2026, Vol. 23 Issue 4, DOI <a href="https://doi.org/10.1145/3837088">10.1145/3837088</a>）的解法是<b>换形状不换数学</b>：滑窗重叠天然是 Toeplitz（每条对角线常数），把 8 个输出的 GEMV 重排成 \(8\times8\) 下三角块，非零 \(36/64=56.25\%\)，密度比逐通道直塞（12.5%）高 4.5×、比块对角拼法（1.56%）高 36×。加速比与峰值效率全部归给论文与开源实现，本页不转述为实测。<b>接口</b>：halo 账告诉你窗口重叠多少，Toeplitz 映射就是把这份重叠<b>显式写成矩阵结构</b>去满足 Tensor Core 的形状约束。</p>
+
+<h3>12.3 LLM 时代卷积残留在哪</h3>
+<p>Transformer 主干没有 2D 卷积，但它退到三处：① <b>vision encoder</b>——多模态 LLM 的 ViT 前端常有 conv stem（patch embedding 用 \(16\times16\) stride 16 卷积实现，等价于切块线性投影）及 ConvNeXt / SAM 类骨干；② <b>SSM / Mamba 的 Conv1d</b>——Mamba 块在 SSM 前有一个 <b>causal depthwise Conv1d</b>（典型 kernel 4），正是 §10 的低 AI 工况，因果掩码让 halo 只向一侧扩展；③ <b>positional / local mixing conv</b>——混合架构用短卷积补 attention 的局部归纳偏置。共同点是<b>核小、通道独立、AI 低</b>，优化靠融合而非 Tensor Core。脉络见 <a href="../misc/llm-arch-evolution.html">LLM 架构演进</a>；SSM 的 chunkwise 递推与 scan 见 <a href="pmpp-c11-scan.html">第 11 章</a>。</p>
+
+<h3>12.4 im2col 的 9 倍膨胀账与算子账本</h3>
+<p>im2col 膨胀 \(R\cdot S\) 倍（3×3 为 <b>9×</b>、7×7 为 <b>49×</b>），示例层流量 <b>5.36×</b>、AI 从 279 掉到 52（§9.2）。这就是现代框架把 im2col 当<b>兜底</b>而非默认的原因。<a href="pmpp-c18-deep-learning.html">第 18 章</a>的算子账本把「中间张量往返」推广到 attention 的 \(O(N^2)\) 矩阵与 MoE 的 dispatch/combine，口径一致：<b>凡物化了又能用索引算式替代的中间张量，都是纯浪费</b>。FlashAttention（<a href="../misc/flash-attention-v1-to-v4.html">v1→v4 解读</a>）对 attention 矩阵做的正是同一件事。</p>
+
+<h3>12.5 本章在全系列的位置</h3>
+<p>上游：<a href="pmpp-c05-memory-locality.html">第 5 章</a>（tiling / bank conflict）、<a href="pmpp-c06-performance.html">第 6 章</a>（合并访存 / 32 B sector）。下游：<a href="pmpp-c08-stencil.html">第 8 章</a>（立方账 + 时间维 tiling）、<a href="pmpp-c18-deep-learning.html">第 18 章</a>（CNN/LLM 负载）、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>（implicit GEMM mainloop）。硬件常数取 <a href="pmpp-t0-overview.html#hw">表 0-1 / 表 0-2</a>。</p>
+
+</div>
+
+<h2 id="check">13. 自查清单</h2>
+
+<ol class="checklist">
+  <li>DL 框架的 <code>conv2d</code> 算的是卷积还是互相关？差别在哪？什么核下两者相同？<span class="ans">→ 互相关，filter 不翻转；真卷积用 \(f[R-1-j]\)。对称核（Gaussian、Laplacian）下相同，非对称核（Sobel-x）下不同。§2.1 的 \([1,0,-1]\) 翻转恰好等于取负。</span></li>
+  <li>写出输出尺寸公式并解释 \(d(R-1)+1\) 这一项。<span class="ans">→ \(O=\lfloor (I+2p-d(R-1)-1)/s\rfloor+1\)；\(d(R-1)+1\) 是<b>有效核跨度</b>，dilation 让窗口跨越更多位置但只取 \(R\) 个（§1.2）。</span></li>
+  <li>\(N{=}1,C{=}64,H{=}W{=}32,R{=}S{=}3\)、fp16、单输出通道，朴素与理想输入流量各是多少？放大比？<span class="ans">→ 1179648 B = 1.18 MB vs 131072 B = 0.13 MB，放大 <b>9×</b> \(=R\cdot S\)；K=128 时 1152×（§3.1）。</span></li>
+  <li>constant memory 为什么适合放 filter？失效模式是什么？<span class="ans">→ filter 小且内层循环变量对全 warp 相同 → <b>同址广播</b>，一次访问服务 32 lane。失效：warp 内 lane 读<b>不同</b>地址时被串行化，比 global 还慢（§5.1，图 7-2）。</span></li>
+  <li>3×3×64×128 的 fp16 filter 能整份放进 constant memory 吗？不能怎么办？<span class="ans">→ 147456 B = <b>144 KB &gt; 64 KB</b>，放不下。按输出通道分块：每通道 1152 B，64 KB 装 56 个，K=128 分 <b>3 块</b>（56/56/16）；或改走 smem / 留 global 靠 L2（§5.3）。</span></li>
+  <li>\(R=S=3\) 时 T=8/16/32 的 halo 放大比与额外开销？本章 \(R\) 与第 8 章 \(r\) 怎么换算？<span class="ans">→ 100/64=<b>1.5625</b>（+56.25%）、324/256=<b>1.2656</b>（+26.56%）、1156/1024=<b>1.1289</b>（+12.89%）；\(r=(R-1)/2\)，R=3 即 r=1（§4.1）。</span></li>
+  <li>tiled kernel 里 <code>if (i&gt;=OH) return;</code> 为什么不能放在 <code>__syncthreads()</code> 之前？<span class="ans">→ 越界线程提前退出就到不了屏障，而 CUDA 要求 block 内<b>所有</b>线程到达 → 未定义行为/挂死。正确做法：所有线程参与载入，屏障后再用 if 只包住计算与写回（§6.2）。</span></li>
+  <li>block 有 \(T^2\) 个线程但要载 \((T+R-1)^2\) 个元素，怎么办？T=8、R=3 时怎么分？<span class="ans">→ 线性索引 <code>for(e=tid; e&lt;L*L; e+=T*T)</code>。100 元素 / 64 线程 = 2 轮，第二轮只有 <b>36</b> 个线程活跃、28 个空闲（§6.1）。</span></li>
+  <li>im2col 与 implicit GEMM 的本质区别？用 AI 数字说明。<span class="ans">→ im2col <b>物化</b>膨胀 \(R\cdot S\) 倍的中间矩阵并往返显存；implicit GEMM 把同一份展开写成<b>索引算式</b>，在 kernel 内按需 gather，不物化。示例层 AI 从 <b>52.1</b> 回到 <b>279.3</b>，流量差 5.36×（§9.2）。</span></li>
+  <li>depthwise 为什么用不上 Tensor Core？理想 AI 是多少？<span class="ans">→ 无跨通道归约，归约维只有 \(R\cdot S=9\)，形状是 C 个 \(M{=}1024,N{=}1,K{=}9\) 的 <b>GEMV</b>，N 维槽位几乎全空。理想 AI = <b>4.48</b> FLOP/B，是 H100 BF16 脊点 295 的 1/65.9（§10）。Flash-DWC 用 Toeplitz 把密度拉到 56.25% 才塞得进。</span></li>
+</ol>
+
+<h2 id="ex">14. 习题</h2>
+
+<ol>
+  <li><b>口径与尺寸。</b>某视觉骨干首层：\(I=224\)，\(R=S=7\)，\(s=2\)。(a) \(p=3, d=1\) 时输出边长？(b) 改 \(d=2\) 而保持 \(p=3\)，输出边长？(c) 要维持 (a) 的尺寸，\(d=2\) 时 \(p\) 取多少？(d) 改走 valid（\(p=0,d=1,s=2\)）输出边长？(e) 用 (a)(d) 说明「padding 补的量正好被 stride 吃掉一半」这个直觉对不对。</li>
+  <li><b>halo 与 smem 的拉锯。</b>\(R=S=5\)（第 8 章口径 \(r=2\)）、\(C=64\)、fp16，单 block 载一个 \((T+4)^2\) 的 tile。对 A100（\(S_{sm}=164\) KB）、H100（228 KB）、RTX 4090（100 KB）分别求<b>最大可行 T</b>（容量取<a href="pmpp-t0-overview.html#hw">表 0-1</a>，静态 smem 无额外开销），并给出各自的 \(\rho\) 与额外开销百分比。再答：哪台机器上「halo 划算」与「smem 装得下」的矛盾最尖锐？</li>
+  <li><b>constant memory 分块。</b>\(R=S=3, C=128, K=256\)，fp16。(a) filter 总字节与 KB？(b) 一个输出通道占多少字节？(c) 64 KB 最多装几个输出通道？(d) K=256 分几块，最后一块几个通道？(e) 每块一次 <code>cudaMemcpyToSymbol</code> + 一次 kernel 启动，比单块方案多几次启动？这对小特征图（\(H'=W'=8\)）意味着什么？</li>
+  <li><b>im2col 的账与路线选择。</b>沿用 §9.2 的层（\(N{=}1,C{=}64,H{=}W{=}32,R{=}S{=}3,K{=}128\)，fp16）。(a) im2col 矩阵的形状与字节数？(b) 写+读它额外增加多少流量？(c) 完整口径（输入+输出+filter+中间矩阵往返）的总流量与 AI？(d) 对照 H100 BF16 脊点 295.2 与 A100 BF16 脊点 153.0，判断 im2col 版与 implicit 版各在哪一侧瓶颈。(e) 核换成 \(7\times7\)，(b) 的额外流量变成多少倍？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) \(O=\lfloor(224+6-6-1)/2\rfloor+1=\lfloor223/2\rfloor+1=\mathbf{112}\)。(b) \(d=2\)：有效跨度 \(2\times6+1=13\)，\(O=\lfloor(224+6-12-1)/2\rfloor+1=\lfloor217/2\rfloor+1=\mathbf{109}\)。(c) 要 \(O=112\) 需 \(\lfloor(224+2p-13)/2\rfloor=111\)，即 \(224+2p-13\in[222,223]\)，\(2p\in[11,12]\)，取 \(p=\mathbf{6}\)（验算 \((224+12-12-1)/2\) 下取整 \(111+1=112\) ✓）。(d) \(O=\lfloor(224-6-1)/2\rfloor+1=\lfloor217/2\rfloor+1=\mathbf{109}\)。(e) <b>不完全对</b>。(a) 比 (d) 只多 3 个输出（112 vs 109），而 padding 补了 6 个位置——stride 2 下每 2 个输入位置才产生 1 个输出，补的 6 个位置只兑现成 3 个输出。故该直觉在<b>输出计数</b>上对，在<b>输入覆盖</b>上不对：p=3 让窗口能伸到图像外 3 格，边缘信息保留更完整。四个值均经 python3 复核。</li>
+  <li>约束 \((T+4)^2\times64\times2 \le S_{sm}\)，即 \((T+4)^2 \le S_{sm}/128\)。<b>A100</b>：\(164\times1024/128=1312\)，\(\sqrt{1312}=36.22\) → \(T+4\le36\) → \(T=\mathbf{32}\)；占用 \(36^2\times128=165888\) B = <b>162.00 KB</b>，\(\rho=1296/1024=\mathbf{1.265625}\)（+26.56%）；T=33 需 171.125 KB，超。<b>H100</b>：\(228\times1024/128=1824\)，\(\sqrt{1824}=42.71\) → \(T=\mathbf{38}\)；占用 \(42^2\times128=225792\) B = <b>220.50 KB</b>，\(\rho=1764/1444=\mathbf{1.221607}\)（+22.16%）；T=39 需 231.125 KB，超。<b>4090</b>：\(100\times1024/128=800\)，\(\sqrt{800}=28.28\) → \(T=\mathbf{24}\)；占用 \(28^2\times128=100352\) B = <b>98.00 KB</b>，\(\rho=784/576=\mathbf{1.361111}\)（+36.11%）；T=25 需 105.125 KB，超。<b>4090 上矛盾最尖锐</b>：被迫用最小 T，付最高 halo 开销（36.11% vs A100 的 26.56%）。注意 2D 的矛盾仍是「程度」问题（三台都有可行 T），第 8 章 3D 是「可行性」问题（划算的 T 根本装不下）。</li>
+  <li>(a) \(3\times3\times128\times256\times2=\mathbf{589824}\) B \(=\mathbf{576}\) KB。(b) 一个输出通道 \(3\times3\times128\times2=\mathbf{2304}\) B。(c) \(\lfloor65536/2304\rfloor=\mathbf{28}\) 个（\(28\times2304=64512\) B ≤ 65536 B；29 个需 66816 B，超）。(d) \(\lceil256/28\rceil=\mathbf{10}\) 块，前 9 块各 28 通道（252），最后一块 \(256-252=\mathbf{4}\) 通道。(e) 多 <b>9 次</b> kernel 启动与 9 次同步 <code>cudaMemcpyToSymbol</code>。\(H'=W'=8\) 时输出只有 \(64\times256=16384\) 个元素、每块 64×28=1792 个——单块工作量小到启动开销（微秒量级）与计算时间同量级，<b>分块在小特征图上很可能净亏</b>。这正是 §5.3 说「工业实现不走分块」的理由：宁可让 filter 留 global 靠 L2，也不要把并行度切碎。</li>
+  <li>(a) \(A\) 形状 \((N H' W')\times(C R S)=1024\times576\)，\(589824\) 元素 × 2 B = <b>1179648 B = 1.18 MB</b>，膨胀 \(589824/65536=\mathbf{9\times}\)。(b) 写一次 + 读一次 = <b>2.359296 MB</b>。(c) 理想三项 = 131072 + 262144 + 147456 = 540672 B；加往返 2359296 B → 总 <b>2899968 B = 2.90 MB</b>，是理想值的 <b>5.3636×</b>。FLOPs = \(2\times1\times128\times32\times32\times64\times9=150994944\)，AI = \(150994944/2899968=\mathbf{52.07}\) FLOP/B。(d) implicit 版 AI = 279.27：对 H100 脊点 295.2 是 <b>0.95×</b>（贴着脊点、略偏带宽侧），对 A100 脊点 153.0 是 <b>1.83×</b>（算力侧）。im2col 版 AI = 52.07：对 H100 是 <b>1/5.67</b>、对 A100 是 <b>1/2.94</b>，<b>两台都深度带宽瓶颈</b>。(e) \(7\times7\) 时膨胀 \(49\times\)，中间矩阵 \(1024\times3136=3211264\) 元素 × 2 B = 6422528 B，写+读 = <b>12.845 MB</b>，是 \(3\times3\) 情形（2.359 MB）的 <b>5.44×</b>（\(=49/9\)）。核越大 im2col 越不可接受，而 implicit GEMM 的流量<b>不随 \(R\cdot S\) 膨胀</b>（只随 halo 比缓慢增长），这是它的结构性优势。</li>
+</ol>
+</details>
+
+<h2 id="refs">15. 参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 7 章 Convolution</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，不标页码、不摘逐字引文、不编小节号）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Constant Memory（64 KB 上限、同址广播、分歧串行化）、Shared Memory（bank 与 sub-word 规则）、<code>__syncthreads()</code> 语义、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>cuDNN Documentation</i> — <code>cudnnConvolutionForward</code> 的算法枚举（IMPLICIT_GEMM / IMPLICIT_PRECOMP_GEMM / GEMM / DIRECT / FFT / WINOGRAD）与 heuristics。<a href="https://docs.nvidia.com/deeplearning/cudnn/">docs.nvidia.com/deeplearning/cudnn</a>。</li>
+  <li>NVIDIA. <i>CUTLASS</i> — <code>cutlass::conv::device::ImplicitGemmConvolution</code> 与 activation/filter/output tile iterator。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a>。</li>
+  <li><i>Flash-DWC: Accelerating Depthwise Convolution on Tensor Cores</i>. ACM TACO, 2026, Vol. 23, Issue 4. DOI <a href="https://doi.org/10.1145/3837088">10.1145/3837088</a> — §10 与 §12.2 的 Toeplitz 映射与 56.25% 密度出处。</li>
+  <li>硬件常数：<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1（计算与片上资源）/ 表 0-2（带宽与互连）</a>，原始出处为 A100 / H100 / RTX 4090 官方 datasheet 与架构白皮书。本章不重复声明，也不做时钟反推。</li>
+  <li>本仓库报告：<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC 解读</a>、<a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 三条开发路线</a>、<a href="../misc/llm-arch-evolution.html">LLM 架构演进</a>、<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>。</li>
+  <li>本系列接续：<a href="pmpp-c05-memory-locality.html">第 5 章</a>（tiling / bank conflict）、<a href="pmpp-c06-performance.html">第 6 章</a>（合并访存 / sector）、<a href="pmpp-c08-stencil.html">第 8 章</a>（3D 立方 halo 账与半径 \(r\)）、<a href="pmpp-c18-deep-learning.html">第 18 章</a>（算子账本）、<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>（GEMM 三级 tile）。</li>
+  <li><b>复算说明：</b>本章全部 python 片段与习题答案均以一次性 <code>python3</code> heredoc 在本机（darwin/arm64，numpy 2.0.2）实跑复核，输出原样粘贴；未向 <code>scripts/</code> 写入任何文件。CUDA 代码为教学简化示意，<b>未编译未运行</b>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c08-stencil.html">第 8 章 Stencil</a>——把平方账换成<b>立方账</b>：同样 T=8、r=2，1D 多搬 50%、2D 多搬 125%、3D 多搬 237.5%。「halo 想要的 T」与「smem 装得下的 T」在 3D 上差一个数量级，逼出 2.5D blocking 与时间维 tiling。换算关系 \(r=(R-1)/2\)，两章数字已对齐。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 7 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var step = 0, timer = null, MAXROWS = 12;
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function Xat(i, j) { return ((i * 7 + j * 3) % 9) - 4; }
+  function Fat(a, b) { return ((a * 3 + b * 7) % 5) - 2; }
+  function rect(x, y, s, f, st, sw) {
+    return '<rect x="' + x + '" y="' + y + '" width="' + s + '" height="' + s + '" fill="' + f + '" stroke="' + st + '" stroke-width="' + sw + '"/>';
+  }
+  function label(x, y, s, v, f) {
+    return '<text x="' + (x + s / 2) + '" y="' + (y + s / 2 + 4) + '" font-size="11" fill="' + f + '" text-anchor="middle">' + esc(v) + '</text>';
+  }
+
+  function params() {
+    var d = parseInt(g('c07s-mode').value, 10);
+    var R = parseInt(g('c07s-r').value, 10);
+    var N = parseInt(g('c07s-n').value, 10);
+    if (N < R + 1) { N = R + 1; g('c07s-n').value = String(N); }
+    var T = parseInt(g('c07s-t').value, 10);
+    var C = Math.pow(2, parseInt(g('c07s-c').value, 10));
+    var O = N - R + 1, Te = Math.min(T, O);
+    return { d: d, R: R, N: N, T: T, Te: Te, C: C, O: O, L: Te + R - 1, h: (R - 1) / 2,
+             total: d === 1 ? O : O * O, nT: d === 1 ? R : R * R };
+  }
+
+  function render() {
+    var p = params(), d1 = p.d === 1;
+    if (step > p.total) step = p.total;
+    var fin = step >= p.total, k = fin ? p.total - 1 : step;
+    var oi = d1 ? 0 : Math.floor(k / p.O), oj = d1 ? k : k % p.O;
+    var rWin = d1 ? 1 : p.R, rTile = d1 ? 1 : p.L;
+    var ti = Math.floor(oi / p.Te) * p.Te, tj = Math.floor(oj / p.Te) * p.Te;
+    var riS = ti + (d1 ? 0 : p.h), riN = d1 ? 1 : p.Te, ciS = tj + p.h;
+    var threads = d1 ? p.Te : p.Te * p.Te, load = d1 ? p.L : p.L * p.L;
+    var outN = d1 ? p.Te : p.Te * p.Te, rho = load / outN;
+    var rounds = Math.ceil(load / threads), last = load - (rounds - 1) * threads;
+    var smemB = load * p.C * 2, filtB = p.nT * p.C * 2;
+    var naiveReads = p.total * p.nT, inputN = d1 ? p.N : p.N * p.N, amp = naiveReads / inputN;
+
+    txt('c07v-n', String(p.N)); txt('c07v-r', String(p.R));
+    txt('c07v-t', String(p.T)); txt('c07v-c', String(p.C));
+    txt('c07v-steps', '支持键盘 ← / →；共 ' + p.total + ' 步');
+    txt('c07dm-lab', d1 ? '输入 x（N=' + p.N + '）与输出 y（O=' + p.O + '）'
+                        : '输入 X（' + p.N + '×' + p.N + '）与当前窗口');
+
+    // ---- 左侧：输入网格 / 条带 ----
+    var html = '', u, v, a, b;
+    function classify(u, v) {
+      var inTile = u >= ti && u < ti + rTile && v >= tj && v < tj + p.L;
+      var inter = u >= riS && u < riS + riN && v >= ciS && v < ciS + p.Te;
+      var inWin = u >= oi && u < oi + rWin && v >= oj && v < oj + p.R;
+      var isOut = u === oi + (d1 ? 0 : p.h) && v === oj + p.h;
+      var f = '#f6f8fa', st = '#c9d2e0', sw = 0.8, tf = '#5a6272';
+      if (inTile) { f = inter ? '#eef3fc' : '#fbe3cc'; st = inter ? '#9db8e8' : '#e8862a'; sw = 1; }
+      if (inWin) { f = '#d9f0e2'; st = '#2f9e63'; sw = 1.4; tf = '#1f7a49'; }
+      if (isOut) { f = '#2456c4'; st = '#163a86'; sw = 1.6; tf = '#ffffff'; }
+      return [f, st, sw, tf];
+    }
+    if (d1) {
+      var s1 = Math.min(30, Math.floor(380 / p.N));
+      html += '<text x="50" y="102" font-size="11.5" fill="#5a6272">输入 x（灰=未涉及，橙=halo，绿=窗口）</text>';
+      for (v = 0; v < p.N; v++) {
+        var c1 = classify(0, v);
+        html += rect(50 + v * s1, 110, s1, c1[0], c1[1], c1[2]) + label(50 + v * s1, 110, s1, Xat(0, v), c1[3]);
+      }
+      html += '<text x="50" y="212" font-size="11.5" fill="#5a6272">输出 y（绿=已完成，蓝=当前）</text>';
+      for (v = 0; v < p.O; v++) {
+        var acc0 = 0;
+        for (b = 0; b < p.R; b++) acc0 += Fat(0, b) * Xat(0, v + b);
+        var cur = (v === k && !fin);
+        html += rect(50 + v * s1, 220, s1, cur ? '#2456c4' : (v < k || fin ? '#d9f0e2' : '#f6f8fa'), '#c9d2e0', 1)
+              + label(50 + v * s1, 220, s1, acc0, cur ? '#ffffff' : '#2a3040');
+      }
+    } else {
+      var s2 = Math.min(26, Math.floor(300 / p.N));
+      for (u = 0; u < p.N; u++) for (v = 0; v < p.N; v++) {
+        var c2 = classify(u, v);
+        html += rect(50 + v * s2, 84 + u * s2, s2, c2[0], c2[1], c2[2]) + label(50 + v * s2, 84 + u * s2, s2, Xat(u, v), c2[3]);
+      }
+    }
+    g('c07dm-grid').innerHTML = html;
+
+    // ---- 右上：filter ----
+    var fs = Math.min(24, Math.floor(150 / p.R)), fr = d1 ? 1 : p.R, fh = '';
+    for (a = 0; a < fr; a++) for (b = 0; b < p.R; b++) {
+      var w = Fat(a, b);
+      fh += rect(490 + b * fs, 84 + a * fs, fs, w > 0 ? '#d9f0e2' : (w < 0 ? '#fff2f0' : '#f6f8fa'),
+                 w > 0 ? '#2f9e63' : (w < 0 ? '#b3261e' : '#c9d2e0'), 1.1)
+          + label(490 + b * fs, 84 + a * fs, fs, w, '#2a3040');
+    }
+    fh += '<text x="490" y="' + (84 + fr * fs + 18) + '" font-size="11" fill="#5a6272">constant · 全 warp 同址广播</text>';
+    g('c07dm-filter').innerHTML = fh;
+
+    // ---- 右中：乘加明细 ----
+    var terms = [], acc = 0;
+    for (a = 0; a < fr; a++) for (b = 0; b < p.R; b++) {
+      var xv = d1 ? Xat(0, oj + b) : Xat(oi + a, oj + b);
+      var pr = Fat(a, b) * xv; acc += pr;
+      terms.push('(' + a + ',' + b + ') ' + Fat(a, b) + '×' + xv + '=' + pr + ' → ' + acc);
+    }
+    var dh = '', shown = Math.min(terms.length, MAXROWS);
+    for (var t = 0; t < shown; t++) {
+      var isLast = t === terms.length - 1;
+      dh += '<text x="700" y="' + (96 + t * 22) + '" font-size="11" fill="' + (isLast ? '#2456c4' : '#2a3040') + '"'
+          + (isLast ? ' font-weight="bold"' : '') + '>' + esc(terms[t]) + '</text>';
+    }
+    if (terms.length > MAXROWS) {
+      dh += '<text x="700" y="' + (96 + MAXROWS * 22) + '" font-size="11" fill="#5a6272">… 共 ' + terms.length + ' 项，末项 acc = ' + acc + '</text>';
+    }
+    g('c07dm-detail').innerHTML = dh;
+    txt('c07dm-acc', 'acc = ' + acc + (fin ? '（末个输出）' : '（本输出完成）'));
+
+    // ---- 读数与卡片 ----
+    var haloWin = 0;
+    for (a = 0; a < rWin; a++) for (b = 0; b < p.R; b++) {
+      var uu = oi + a, vv = oj + b;
+      if (uu < riS || uu >= riS + riN || vv < ciS || vv >= ciS + p.Te) haloWin++;
+    }
+    set('c07dm-prog', 'width', Math.max(2, 380 * step / p.total).toFixed(1));
+    txt('c07dm-idx', fin ? '全部 ' + p.total + ' 个输出已完成' : (d1 ? '当前输出 y[' + oj + ']' : '当前输出 (' + oi + ',' + oj + ')'));
+    txt('c07dm-mac', '已完成乘加 ' + (step * p.nT) + ' / ' + (p.total * p.nT));
+    txt('c07dm-halo', '本 tile ρ = ' + rho.toFixed(4) + '（+' + ((rho - 1) * 100).toFixed(1) + '%）');
+    txt('c07dm-reuse', '输入重复读 ≤ ' + p.nT + ' 次 · 放大 ' + amp.toFixed(2) + '×');
+    txt('c07dm-smem', 'smem ' + smemB + ' B / F ' + filtB + ' B');
+    txt('c07dm-rounds', '载入 ' + rounds + ' 轮 · 线程 ' + threads + ' 个');
+
+    var oh = '';
+    oh += card('当前输出', fin ? '完成' : (d1 ? 'y[' + oj + ']' : '(' + oi + ',' + oj + ')'), '第 ' + step + ' / ' + p.total + ' 帧');
+    oh += card('已完成乘加', String(step * p.nT), '共 ' + (p.total * p.nT) + ' 次（每输出 ' + p.nT + ' 次）');
+    oh += card('本 tile halo ρ', rho.toFixed(4), '载入 ' + load + ' / 输出 ' + outN + '，+' + ((rho - 1) * 100).toFixed(1) + '%', rho > 2 ? 'warnv' : 'okv');
+    oh += card('输入重复读放大', amp.toFixed(2) + '×', '朴素 ' + naiveReads + ' 读 vs 输入 ' + inputN + ' 元素（上界 ' + p.nT + '×）');
+    oh += card('smem 占用', (smemB / 1024).toFixed(2) + ' KB', 'C=' + p.C + ' fp16；A100 上限 164 KB（表 0-1）', smemB > 164 * 1024 ? 'warnv' : '');
+    oh += card('载入轮数', String(rounds), threads + ' 线程载 ' + load + ' 元素，末轮 ' + last + ' 个活跃', rounds > 4 ? 'warnv' : '');
+    g('c07dm-out').innerHTML = oh;
+
+    var note = d1
+      ? '输出 y[' + oj + '] 的窗口 = 输入下标 ' + oj + '..' + (oj + p.R - 1) + '。本 tile 起点 ' + tj + '、边长 ' + p.Te + '，内部下标 ' + ciS + '..' + (ciS + p.Te - 1) + '；窗口里有 ' + haloWin + ' 个是 halo。'
+      : '输出 (' + oi + ',' + oj + ') 的窗口 = 输入行 ' + oi + '..' + (oi + rWin - 1) + '、列 ' + oj + '..' + (oj + p.R - 1) + '。本 tile 起点 (' + ti + ',' + tj + ')、边长 ' + p.Te + '，内部行 ' + riS + '..' + (riS + riN - 1) + '、内部列 ' + ciS + '..' + (ciS + p.Te - 1) + '；窗口里有 ' + haloWin + ' 格落在 halo。';
+    if (rho > 4) note += ' 注意：ρ > 4，载入的元素绝大多数是 halo，此工况下 tiling 比不 tiling 搬得更多。';
+    if (rounds > 4) note += ' 载入 ' + rounds + ' 轮意味着载入被严重串行化（线程太少）。';
+    if (smemB > 164 * 1024) note += ' smem 超过 A100 每 SM 的 164 KB（表 0-1），该配置不可启动。';
+    txt('c07dm-note', note);
+  }
+
+  function go(dd) { step = Math.max(0, Math.min(params().total, step + dd)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c07p-play').textContent = '播放'; } }
+
+  g('c07p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c07p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c07p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c07p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= params().total) step = 0;
+    g('c07p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= params().total) { stop(); } else { go(1); } }, 260);
+  });
+  g('c07s-mode').addEventListener('change', render);
+  g('c07s-n').addEventListener('input', render);
+  g('c07s-r').addEventListener('input', render);
+  g('c07s-t').addEventListener('input', render);
+  g('c07s-c').addEventListener('input', render);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = { p1: [1, 12, 3, 4, 0], p2: [2, 8, 3, 4, 0], p3: [2, 8, 5, 4, 0], p4: [2, 8, 7, 2, 0], p5: [2, 16, 3, 8, 6] };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var q = 0; q < btns.length; q++) {
+    btns[q].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c07s-mode').value = String(v[0]); g('c07s-n').value = String(v[1]);
+      g('c07s-r').value = String(v[2]); g('c07s-t').value = String(v[3]);
+      g('c07s-c').value = String(v[4]);
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

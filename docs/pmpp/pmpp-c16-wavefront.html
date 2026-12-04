@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 16 章：Wavefront——对角线依赖怎么变成波前并行，以及小表为什么喂不饱 GPU</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 16 章：Wavefront——对角线依赖怎么变成波前并行，以及小表为什么喂不饱 GPU</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c15-sparse.html">← 15 稀疏矩阵</a>
+  <a class="here">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a class="here">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 16 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 16 章 Wavefront</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取；本篇小节划分与展开均为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表；<a href="pmpp-c01-introduction.html">第 1 章</a>的 Amdahl 定律；<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的 occupancy 概念；<a href="pmpp-c11-scan.html">第 11 章</a>的 scan（本章 §9 要做关键对比）。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>并行模式章。回答「对角线依赖怎么变成波前并行，并行度曲线长什么样」。它和第 10 章归约、第 11 章 scan 同属「把依赖结构改写成可并行形态」的家族，但结论最冷峻：<b>波前能救步数，救不了同步</b>——这个账算完，你就知道为什么生产级序列比对靠的是 batch 而不是波前。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 看懂二维 DP 表的三方向依赖，理解为什么<b>同一条反对角线 \(i+j=d\) 上的格子互相不依赖</b>，从而可以整条整条地并行推进——这就是波前（wavefront）；② 掌握波前宽度闭式 \(w(d)=\min(d+1,\,m,\,n,\,m+n-1-d)\) 与它的梯形并行度曲线，会手算 4×4 与 3×6 两个小例子；③ 算清两笔诚实的账：<b>平均并行度 \(mn/(m+n-1)\)</b> 相对 GPU 容量有多小，以及<b>每条波前一次全局同步</b>的开销如何吃掉全部理论收益；④ 比较四种实现策略（逐波前 launch / cooperative grid.sync / 分块波前 / 多序列 batch），给出分块边长 \(T\) 的权衡公式；⑤ 手算 Smith-Waterman 4×4 例子并用 python3 复核，交付一个分块波前的 CUDA 骨架与一个波前推进步进器 demo。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#problem">问题：三方向依赖的二维递推表</a></li>
+  <li><a href="#geometry">依赖锥与波前几何：w(d) 的闭式</a></li>
+  <li><a href="#curve">并行度曲线：梯形、平均并行度与 GPU 容量</a></li>
+  <li><a href="#amdahl">诚实的上限：步数加速比 ≠ 时间加速比</a></li>
+  <li><a href="#strategies">四种实现策略：launch / grid.sync / 分块 / batch</a></li>
+  <li><a href="#sw">Smith-Waterman 递推与 4×4 手算</a></li>
+  <li><a href="#kernel">分块波前 kernel 骨架与数值等价验证</a></li>
+  <li><a href="#demo">交互 demo：波前推进步进器</a></li>
+  <li><a href="#eng">工程侧栏：生物信息学、LLM 与 scan 对比</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<div class="infer">本章是 PMPP 第 5 版<b>新增的四章之一</b>（第 14 / 16 / 19 / 23 章）。我们只拿到出版社的章节标题「Wavefront」与要点说明，<b>没有原书正文</b>。本章主题依据出版社章节标题与要点说明，具体展开为作者自有组织，未与原书正文核对。全部小节编号、例题、图、demo、习题均为本系列自拟；引用只到章级。</div>
+
+<h2 id="problem">1. 问题：三方向依赖的二维递推表</h2>
+
+<p>这一章的对象是一类长得非常像的负载：<b>二维递推表</b>。表里每个格子的值由它「左边、上边、左上角」三个邻居决定：</p>
+
+<div class="formula">
+\[ H[i][j] = f\big(H[i-1][j],\; H[i][j-1],\; H[i-1][j-1],\; a_i,\; b_j\big) \]
+</div>
+
+<p>这不是某个冷门算法，而是一整个家族：</p>
+
+<table>
+<tr><th>负载</th><th>递推的含义</th><th>典型规模</th></tr>
+<tr><td>Smith-Waterman / Needleman-Wunsch 序列比对</td><td>两条序列前缀的最优比对得分</td><td>几百 × 几千（蛋白/读段），数据库搜索时表的数量上万</td></tr>
+<tr><td>编辑距离（Levenshtein）</td><td>把 A 的前 i 个字符改成 B 的前 j 个字符的最少操作数</td><td>几十 × 几十（拼写检查）到几千 × 几千（文档对齐）</td></tr>
+<tr><td>DTW 动态时间规整</td><td>两条时间序列前缀的最小对齐代价</td><td>几百 × 几百（语音、传感器）</td></tr>
+<tr><td>图像 seam carving / 网格路径 DP</td><td>到某格子的最小能量路径</td><td>图像分辨率级，几千 × 几千</td></tr>
+</table>
+
+<p>它们的共同困境：<b>行优先串行填表要 \(mn\) 步</b>，每一步都依赖上一步的结果。那能不能让所有格子同时算？不能——线程 \((i,j)\) 要读 \(H[i-1][j]\)，而那个格子可能还没被算出来；谁先谁后取决于调度，结果就成了竞态。依赖是真实存在的，不能靠「加锁」或「原子操作」消除，只能<b>重排计算顺序</b>。</p>
+
+<p>但注意依赖的形状：三个邻居全部位于「左上方」。这意味着依赖关系是一个<b>偏序</b>而不是全序——行优先只是众多合法拓扑序中的一种。只要能找到一个「分层」的拓扑序，让同一层内部互不依赖，层与层之间严格先后，就能把一层交给 GPU 同时算。</p>
+
+<div class="keypoint"><b>本章的一句话：</b>二维 DP 的依赖是偏序，不是全序。把格子按 \(i+j\) 分层，每层内部零依赖——这一层就是<b>波前</b>，像水波一样从左上角向右下角推进。</div>
+
+<h2 id="geometry">2. 依赖锥与波前几何：w(d) 的闭式</h2>
+
+<div class="fig">
+<svg viewBox="0 0 900 460" font-size="12" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="4×4 DP 表的依赖箭头与 7 条反对角波前着色">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c16f1a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#163a86"/>
+    </marker>
+  </defs>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">4×4 DP 表：依赖箭头与 7 条反对角波前</text>
+  <text x="106" y="80" fill="#5a6272" text-anchor="middle">j=0</text>
+  <text x="178" y="80" fill="#5a6272" text-anchor="middle">j=1</text>
+  <text x="250" y="80" fill="#5a6272" text-anchor="middle">j=2</text>
+  <text x="322" y="80" fill="#5a6272" text-anchor="middle">j=3</text>
+  <text x="60" y="132" fill="#5a6272" text-anchor="end">i=0</text>
+  <text x="60" y="204" fill="#5a6272" text-anchor="end">i=1</text>
+  <text x="60" y="276" fill="#5a6272" text-anchor="end">i=2</text>
+  <text x="60" y="348" fill="#5a6272" text-anchor="end">i=3</text>
+  <rect x="70" y="90" width="72" height="72" fill="#eef3fc" stroke="#c9d2e0"/><text x="106" y="132" font-size="14" fill="#163a86" text-anchor="middle">d=0</text>
+  <rect x="142" y="90" width="72" height="72" fill="#dfe6f6" stroke="#c9d2e0"/><text x="178" y="132" font-size="14" fill="#163a86" text-anchor="middle">d=1</text>
+  <rect x="214" y="90" width="72" height="72" fill="#c3d2ef" stroke="#c9d2e0"/><text x="250" y="132" font-size="14" fill="#163a86" text-anchor="middle">d=2</text>
+  <rect x="286" y="90" width="72" height="72" fill="#9db6e4" stroke="#c9d2e0"/><text x="322" y="132" font-size="14" fill="#163a86" text-anchor="middle">d=3</text>
+  <rect x="70" y="162" width="72" height="72" fill="#dfe6f6" stroke="#c9d2e0"/><text x="106" y="204" font-size="14" fill="#163a86" text-anchor="middle">d=1</text>
+  <rect x="142" y="162" width="72" height="72" fill="#c3d2ef" stroke="#c9d2e0"/><text x="178" y="204" font-size="14" fill="#163a86" text-anchor="middle">d=2</text>
+  <rect x="214" y="162" width="72" height="72" fill="#9db6e4" stroke="#c9d2e0"/><text x="250" y="204" font-size="14" fill="#163a86" text-anchor="middle">d=3</text>
+  <rect x="286" y="162" width="72" height="72" fill="#6f92d6" stroke="#c9d2e0"/><text x="322" y="204" font-size="14" fill="#ffffff" text-anchor="middle">d=4</text>
+  <rect x="70" y="234" width="72" height="72" fill="#c3d2ef" stroke="#c9d2e0"/><text x="106" y="276" font-size="14" fill="#163a86" text-anchor="middle">d=2</text>
+  <rect x="142" y="234" width="72" height="72" fill="#9db6e4" stroke="#c9d2e0"/><text x="178" y="276" font-size="14" fill="#163a86" text-anchor="middle">d=3</text>
+  <rect x="214" y="234" width="72" height="72" fill="#6f92d6" stroke="#c9d2e0"/><text x="250" y="276" font-size="14" fill="#ffffff" text-anchor="middle">d=4</text>
+  <rect x="286" y="234" width="72" height="72" fill="#4470c9" stroke="#c9d2e0"/><text x="322" y="276" font-size="14" fill="#ffffff" text-anchor="middle">d=5</text>
+  <rect x="70" y="306" width="72" height="72" fill="#9db6e4" stroke="#c9d2e0"/><text x="106" y="348" font-size="14" fill="#163a86" text-anchor="middle">d=3</text>
+  <rect x="142" y="306" width="72" height="72" fill="#6f92d6" stroke="#c9d2e0"/><text x="178" y="348" font-size="14" fill="#ffffff" text-anchor="middle">d=4</text>
+  <rect x="214" y="306" width="72" height="72" fill="#4470c9" stroke="#c9d2e0"/><text x="250" y="348" font-size="14" fill="#ffffff" text-anchor="middle">d=5</text>
+  <rect x="286" y="306" width="72" height="72" fill="#163a86" stroke="#c9d2e0"/><text x="322" y="348" font-size="14" fill="#ffffff" text-anchor="middle">d=6</text>
+  <rect x="70" y="398" width="24" height="14" fill="#eef3fc" stroke="#c9d2e0"/><text x="98" y="410" font-size="11" fill="#5a6272">d=0</text>
+  <rect x="140" y="398" width="24" height="14" fill="#dfe6f6" stroke="#c9d2e0"/><text x="168" y="410" font-size="11" fill="#5a6272">d=1</text>
+  <rect x="210" y="398" width="24" height="14" fill="#c3d2ef" stroke="#c9d2e0"/><text x="238" y="410" font-size="11" fill="#5a6272">d=2</text>
+  <rect x="280" y="398" width="24" height="14" fill="#9db6e4" stroke="#c9d2e0"/><text x="308" y="410" font-size="11" fill="#5a6272">d=3</text>
+  <rect x="350" y="398" width="24" height="14" fill="#6f92d6" stroke="#c9d2e0"/><text x="378" y="410" font-size="11" fill="#5a6272">d=4</text>
+  <rect x="420" y="398" width="24" height="14" fill="#4470c9" stroke="#c9d2e0"/><text x="448" y="410" font-size="11" fill="#5a6272">d=5</text>
+  <rect x="490" y="398" width="24" height="14" fill="#163a86" stroke="#c9d2e0"/><text x="518" y="410" font-size="11" fill="#5a6272">d=6</text>
+  <text x="70" y="442" fill="#5a6272">同色 = 同一条波前（i+j 相同），波前内格子互相独立，可同时计算</text>
+  <text x="620" y="80" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">单个格子的依赖锥</text>
+  <rect x="500" y="120" width="96" height="56" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="6"/>
+  <text x="548" y="152" fill="#1a1f2e" text-anchor="middle">H[i-1][j-1]</text>
+  <rect x="640" y="120" width="96" height="56" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="6"/>
+  <text x="688" y="152" fill="#1a1f2e" text-anchor="middle">H[i-1][j]</text>
+  <rect x="500" y="240" width="96" height="56" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="6"/>
+  <text x="548" y="272" fill="#1a1f2e" text-anchor="middle">H[i][j-1]</text>
+  <rect x="640" y="240" width="96" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.6" rx="6"/>
+  <text x="688" y="272" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">H[i][j]</text>
+  <line x1="688" y1="176" x2="688" y2="238" stroke="#163a86" stroke-width="1.6" marker-end="url(#c16f1a)"/>
+  <line x1="596" y1="268" x2="638" y2="268" stroke="#163a86" stroke-width="1.6" marker-end="url(#c16f1a)"/>
+  <line x1="596" y1="160" x2="654" y2="238" stroke="#163a86" stroke-width="1.6" marker-end="url(#c16f1a)"/>
+  <text x="620" y="340" fill="#5a6272" text-anchor="middle">三个依赖的 i+j 都严格更小</text>
+  <text x="620" y="362" fill="#5a6272" text-anchor="middle">（d−2、d−1、d−1）→ 同对角线互不依赖</text>
+</svg>
+</div>
+<p class="cap"><b>图 16-1</b>｜左：4×4 表按波前编号 \(d=i+j\) 着色，共 7 条反对角波前（\(d=0\) 到 \(d=6\)），宽度依次 1,2,3,4,3,2,1。右：任取一格，它的三个依赖全部落在「左上方」，即 \(i+j\) 更小的波前上——所以第 \(d\) 条波前开始时，它需要的所有数据都已在第 \(d-1\) 条及更早的波前里算完。这就是波前并行的全部合法性来源。</p>
+
+<h3>2.1 波前宽度闭式：四个约束取最小</h3>
+
+<p>对 0-indexed 的 \(m\times n\) 表（\(i\in[0,m-1]\)，\(j\in[0,n-1]\)），第 \(d\) 条波前是满足 \(i+j=d\) 的格子集合。由 \(j=d-i\)，四个边界约束给出 \(i\) 的范围：</p>
+
+<div class="formula">
+\[ \max(0,\; d-n+1) \;\le\; i \;\le\; \min(m-1,\; d) \]
+</div>
+
+<p>格子数 = 上界 − 下界 + 1，整理后就是四个量取最小：</p>
+
+<div class="formula">
+\[ w(d) = \min\big(d+1,\; m,\; n,\; m+n-1-d\big), \qquad d = 0,1,\dots,m+n-2 \]
+</div>
+
+<p>四个约束各有来历：\(d+1\) 是「反对角线在无限大网格上的长度」，\(m\) 和 \(n\) 是「被行/列边界截断」，\(m+n-1-d\) 是「右下角收尾时的对称截断」。<b>总波前数 = \(m+n-1\)</b>，所有波前宽度之和 = \(mn\)（一个格子不多不少）。</p>
+
+<h3>2.2 两个手算例子</h3>
+
+<p><b>例 1：\(m=n=4\)。</b>逐条代入：\(w(0)=\min(1,4,4,6)=1\)，\(w(1)=2\)，\(w(2)=3\)，\(w(3)=\min(4,4,4,3)=4\)，\(w(4)=\min(5,4,4,2)=3\)，\(w(5)=2\)，\(w(6)=1\)。序列 <b>[1,2,3,4,3,2,1]</b>，共 <b>7 条波前、16 个格子</b>。串行要 16 步，波前只要 7 步。</p>
+
+<p><b>例 2：\(m=3,n=6\)。</b>\(w(0)=1,w(1)=2,w(2)=3\)，此后 \(d=3,4,5\) 都被 \(m=3\) 截住：\(w(3)=\min(4,3,6,5)=3\)，\(w(4)=3\)，\(w(5)=3\)，再收尾 \(w(6)=2,w(7)=1\)。序列 <b>[1,2,3,3,3,3,2,1]</b>，共 <b>8 条波前、18 个格子</b>。注意平台出现了：瘦表的波前宽度早早触顶，然后长时间维持。</p>
+
+<pre><code class="language-python"># 闭式 vs 暴力枚举：对 m,n = 1..12 全部 144 种组合逐一核对
+def widths_bf(m, n):          # 暴力：数每个 i+j=d 的格子
+    cnt = {}
+    for i in range(m):
+        for j in range(n):
+            cnt[i+j] = cnt.get(i+j, 0) + 1
+    return [cnt[d] for d in range(m+n-1)]
+
+def widths_cf(m, n):          # 闭式
+    return [min(d+1, m, n, m+n-1-d) for d in range(m+n-1)]
+
+bad = sum(widths_bf(m,n) != widths_cf(m,n)
+          for m in range(1,13) for n in range(1,13))
+print("closed-form vs brute force (m,n = 1..12): mismatches =", bad)
+print("4x4:", widths_cf(4,4), "waves =", len(widths_cf(4,4)), "cells =", sum(widths_cf(4,4)))
+print("3x6:", widths_cf(3,6), "waves =", len(widths_cf(3,6)), "cells =", sum(widths_cf(3,6)))</code></pre>
+<p class="cap">python3 实际输出（本机复核，下文所有 python 片段同）：</p>
+<pre><code class="language-plaintext">closed-form vs brute force (m,n = 1..12): mismatches = 0
+4x4: [1, 2, 3, 4, 3, 2, 1] waves = 7 cells = 16
+3x6: [1, 2, 3, 3, 3, 3, 2, 1] waves = 8 cells = 18</code></pre>
+
+<div class="trap">索引口径：本章一律用 <b>0-indexed 的 \(m\times n\) 内部表</b>，边界外一圈视为 0（或罚分），波前数 \(m+n-1\)。很多教材把边界行列也画进表里，得到 \((m+1)\times(n+1)\) 的表、\(m+n+1\) 条对角线——两套口径差 2 条纯边界波前，混用会让「波前数」对不上。看到任何波前计数，先问一句：边界算不算一格？</div>
+
+<h2 id="curve">3. 并行度曲线：梯形、平均并行度与 GPU 容量</h2>
+
+<p>把 \(w(d)\) 画出来，就是本章的核心定量对象——<b>梯形曲线</b>（设 \(m\le n\)）：</p>
+
+<table>
+<tr><th>阶段</th><th>d 的范围</th><th>波前条数</th><th>宽度</th></tr>
+<tr><td>上升沿</td><td>\(0 \le d \le m-2\)</td><td>\(m-1\)</td><td>1, 2, …, \(m-1\) 线性增长</td></tr>
+<tr><td>平台</td><td>\(m-1 \le d \le n-1\)</td><td>\(n-m+1\)</td><td>恒为 \(m=\min(m,n)\)</td></tr>
+<tr><td>下降沿</td><td>\(n \le d \le m+n-2\)</td><td>\(m-1\)</td><td>\(m-1,\dots,1\) 线性收缩</td></tr>
+</table>
+
+<p>三段合计 \((m-1)+(n-m+1)+(m-1)=m+n-1\)，与总波前数吻合。方阵没有平台（\(n-m+1=1\)，只有峰值那一条），是三角形；瘦表平台极长，是矮梯形。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 340" font-size="12" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="波前宽度 w(d) 的梯形曲线：方阵与瘦长表对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">波前宽度 w(d)：梯形并行度曲线（两图纵轴同刻度）</text>
+  <text x="250" y="50" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">m = n = 8（方阵：三角形）</text>
+  <line x1="70" y1="70" x2="70" y2="260" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="70" y1="260" x2="430" y2="260" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="62" y="84" font-size="11" fill="#5a6272" text-anchor="end">8</text>
+  <text x="62" y="264" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <polyline points="82.0,237.5 106.0,215.0 130.0,192.5 154.0,170.0 178.0,147.5 202.0,125.0 226.0,102.5 250.0,80.0 274.0,102.5 298.0,125.0 322.0,147.5 346.0,170.0 370.0,192.5 394.0,215.0 418.0,237.5" fill="none" stroke="#2456c4" stroke-width="2.2"/>
+  <text x="250" y="70" font-size="11" fill="#2456c4" text-anchor="middle">峰值 = min(m,n) = 8</text>
+  <text x="82" y="278" font-size="11" fill="#8a91a0" text-anchor="middle">d=0</text>
+  <text x="418" y="278" font-size="11" fill="#8a91a0" text-anchor="middle">d=14</text>
+  <text x="700" y="50" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">m = 3, n = 12（瘦长：矮梯形）</text>
+  <line x1="520" y1="170" x2="520" y2="260" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="520" y1="260" x2="880" y2="260" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="512" y="196" font-size="11" fill="#5a6272" text-anchor="end">3</text>
+  <text x="512" y="264" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <polyline points="532.9,237.5 558.6,215.0 584.3,192.5 610.0,192.5 635.7,192.5 661.4,192.5 687.1,192.5 712.9,192.5 738.6,192.5 764.3,192.5 790.0,192.5 815.7,192.5 841.4,215.0 867.1,237.5" fill="none" stroke="#e8862a" stroke-width="2.2"/>
+  <text x="700" y="180" font-size="11" fill="#e8862a" text-anchor="middle">平台 |m−n|+1 = 10 条，峰值只有 3</text>
+  <text x="533" y="278" font-size="11" fill="#8a91a0" text-anchor="middle">d=0</text>
+  <text x="867" y="278" font-size="11" fill="#8a91a0" text-anchor="middle">d=13</text>
+  <text x="450" y="316" fill="#5a6272" text-anchor="middle">纵轴 = 该波前的格子数（即可并行的线程数）；曲线下面积 = mn，高度上限 = min(m,n)</text>
+</svg>
+</div>
+<p class="cap"><b>图 16-2</b>｜左：8×8 方阵，15 条波前，宽度 1→8→1，峰值 8。右：3×12 瘦长表，14 条波前，宽度早早触顶 3 并维持 10 条波前之久。两图纵轴同刻度——瘦表的曲线「长而矮」：平台再长，峰值也只有 \(m\)，GPU 利用率天然低。坐标由 python3 按闭式生成。</p>
+
+<h3>3.1 平均并行度：mn/(m+n−1)</h3>
+
+<p>把 \(mn\) 个格子摊到 \(m+n-1\) 条波前上，<b>平均每条波前的格子数</b>就是平均并行度：</p>
+
+<div class="formula">
+\[ \bar{w} = \frac{mn}{m+n-1} \;\approx\; \frac{\min(m,n)}{2} \quad (\text{方阵时 } N^2/(2N-1)\approx N/2) \]
+</div>
+
+<p>代入大表：\(m=n=1024\) → \(1048576/2047 = 512.25\)；\(m=n=4096\) → \(16777216/8191 = 2048.25\)。看起来不小？拿去和 GPU 的容量对照就凉了。</p>
+
+<h3>3.2 对照 GPU 容量：小表根本喂不饱</h3>
+
+<p>硬件数字一律取自<a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1）：H100 SXM5 有 132 个 SM、每 SM 最多驻留 64 条 warp（2048 线程）。若一条波前的每个格子派一个线程：</p>
+
+<table>
+<tr><th>机器（表 0-1）</th><th>warp 槽 = SM × \(W_{sm}\)</th><th>线程槽 = SM × \(T_{sm}\)</th></tr>
+<tr><td>A100 SXM4 80GB</td><td>108 × 64 = 6912</td><td>108 × 2048 = 221184</td></tr>
+<tr><td>H100 SXM5 80GB</td><td>132 × 64 = <b>8448</b></td><td>132 × 2048 = <b>270336</b></td></tr>
+<tr><td>RTX 4090</td><td>128 × 48 = 6144</td><td>128 × 1536 = 196608</td></tr>
+</table>
+
+<pre><code class="language-python">for N in (1024, 4096):
+    cells, waves = N*N, 2*N-1
+    print(f"m=n={N}: avg parallelism = step speedup = {cells}/{waves} = {cells/waves:.2f}")
+print("sync: 2047 waves x 5 us =", 2047*5/1000, "ms")
+print("serial CPU: 1048576 cells x 5 ns =", 1048576*5/1e6, "ms")
+slots_warp, slots_thread = 132*64, 132*2048   # 表 0-1：H100 SXM5
+print("H100 warp slots =", slots_warp, "thread slots =", slots_thread)
+for N in (1024, 4096):
+    print(f"peak width {N} -&gt; {N//32} warps, thread-slot util = {N/slots_thread*100:.3f}%")</code></pre>
+<p class="cap">python3 实际输出：</p>
+<pre><code class="language-plaintext">m=n=1024: avg parallelism = step speedup = 1048576/2047 = 512.25
+m=n=4096: avg parallelism = step speedup = 16777216/8191 = 2048.25
+sync: 2047 waves x 5 us = 10.235 ms
+serial CPU: 1048576 cells x 5 ns = 5.24288 ms
+H100 warp slots = 8448 thread slots = 270336
+peak width 1024 -&gt; 32 warps, thread-slot util = 0.379%
+peak width 4096 -&gt; 128 warps, thread-slot util = 1.515%</code></pre>
+
+<p>读法：<b>1024×1024 的表，即使在最宽的那条波前上，也只有 1024 个线程 = 32 条 warp，占 H100 warp 槽的 0.379%</b>；平均并行度 512 线程 = 16 条 warp，连一个 SM 的 64 warp 都填不满。4096×4096 的大表峰值也只有 1.515%。单表波前在 GPU 上永远是「一小撮线程在干活，整台机器在围观」。</p>
+
+<div class="keypoint"><b>并行度曲线的残酷之处：</b>上限被 \(\min(m,n)\) 锁死，平均值只有上限的一半，而 GPU 的胃口是十万级线程。想让波前喂饱 GPU，要么表大到几十万行（不现实），要么——换并行来源（§5 策略④的 batch）。</div>
+
+<div class="trap">瘦表（\(m\ll n\)）的陷阱：平台长达 \(n-m+1\) 条波前，看起来「大部分时间都在满宽度运行」，但那个「满宽度」只有 \(m\)。3×12 的表峰值 3 个线程，连一条 warp（32 线程）的十分之一都不到——warp 内 29 条 lane 全程闲置，这是第 6 章控制分歧之外的另一种浪费：<b>不是分支分歧，是根本没有足够的活</b>。</div>
+
+<h2 id="amdahl">4. 诚实的上限：步数加速比 ≠ 时间加速比</h2>
+
+<p>波前把串行步数从 \(mn\) 压到 \(m+n-1\)，于是有一个听起来很美的数字：</p>
+
+<div class="formula">
+\[ S_{\text{steps}} = \frac{mn}{m+n-1} \approx \frac{\min(m,n)}{2} \]
+</div>
+
+<p>\(m=n=1024\) 时约 512 倍。但用<a href="pmpp-c01-introduction.html">第 1 章</a> Amdahl 的眼光看，这只是「假设有无限多零成本 worker」的<b>步数比</b>。真实时间还要付两笔账：</p>
+
+<h3>4.1 第一笔：每条波前一次全局同步</h3>
+
+<p>波前之间是严格串行的：第 \(d+1\) 条必须等第 \(d\) 条<b>全部</b>完成。在 GPU 上这意味着每条波前一次 kernel launch（策略①）或一次 <code>grid.sync()</code>（策略②）。\(m=n=1024\) 有 2047 条波前，就是 2047 次全局同步。</p>
+
+<div class="infer">单次同步成本按 <b>5 µs</b> 估算：这是 kernel launch / 全局屏障的<b>量级假设</b>（launch 含 host 提交与设备调度，典型几 µs；grid.sync 便宜些但同量级讨论），不是本机实测——本机无 NVIDIA GPU。真实值随架构、驱动、grid 尺寸变化，这里只用来判断量级。口径说明：按「每条波前一次」算是 2047 次；按「波前之间」算是 2046 次，差 1 不影响结论。</div>
+
+<p>账很简单：<b>2047 × 5 µs = 10.235 ms 纯同步开销</b>。而同一张表在 CPU 上串行填完要多久？每格一次 max 加三次比较，按每格 5 ns 估（同样是量级假设，挂推断）：\(1048576 \times 5\,\text{ns} = 5.24\,\text{ms}\)。</p>
+
+<div class="infer">每格 5 ns 是对现代 CPU 单核 DP 内循环的量级估计（几次整数比较 + 一次写内存，缓存友好），非实测。它只用于和同步开销比量级。</div>
+
+<p><b>结论反直觉但坚硬：光是波前间的同步开销（10.2 ms），就已经超过整个串行 CPU 计算（5.2 ms）。</b>逐波前 launch 的「512 倍步数加速」在墙钟时间上可能是<b>负加速</b>。这就是本章最有价值的洞察——波前并行的收益不是被计算吃掉的，是被同步吃掉的。</p>
+
+<h3>4.2 第二笔：并行度不均</h3>
+
+<p>即使同步免费，梯形曲线也意味着：开头 \(m-1\) 条波前和结尾 \(m-1\) 条波前宽度从 1 爬到 \(m\) 再落回 1，<b>首尾两条波前宽度为 1，纯串行</b>。平均并行度只有峰值的一半（§3.1）。把这两笔账合起来，实际加速比远小于 \(mn/(m+n-1)\)，而且表越小越惨——小表的波前数 \(m+n-1\) 相对格子数 \(mn\) 的比例更高，同步摊得更厚。</p>
+
+<div class="trap">「步数加速比 512 倍」与「时间加速比」是两个口径。前者假设每步零成本、worker 无限且随时可用；后者要扣掉同步成本、低宽度波前的闲置、以及 launch/occupancy 约束。任何只报前者不报后者的「波前加速」宣传，都值得警惕。</div>
+
+<div class="keypoint"><b>波前的真实下限：</b>总时间 ≥ 波前数 × 单次全局同步成本。\(m=n=1024\) 时这条下限就是 ~10 ms 量级——想赢，必须<b>减少波前数</b>（分块，§5③）或<b>换掉并行来源</b>（batch，§5④），而不是优化每条波前内部。</div>
+
+<h2 id="strategies">5. 四种实现策略：launch / grid.sync / 分块 / batch</h2>
+
+<table>
+<tr><th>策略</th><th>同步次数（m=n=N）</th><th>硬约束</th><th>适用场景</th></tr>
+<tr><td>① 每条格级波前一次 kernel launch</td><td>\(2N-1\)</td><td>无（任意大表都能跑）</td><td>教学演示；极小的表</td></tr>
+<tr><td>② 单 kernel + cooperative <code>grid.sync()</code></td><td>\(2N-1\) 次片上屏障</td><td>所有 block 必须同时驻留 → grid 尺寸受 occupancy 硬限（第 4 章）</td><td>中等表、block 数 ≤ 驻留上限</td></tr>
+<tr><td>③ 分块波前（tiled wavefront）</td><td>\(2\lceil N/T\rceil-1\)</td><td>块内串行化 + halo 依赖传递</td><td>大表、单表必须上 GPU 时</td></tr>
+<tr><td>④ 多序列 batch（表间并行）</td><td>表内 0 次全局同步</td><td>需要成千上万张独立的表</td><td><b>生产级生物信息学的真实答案</b></td></tr>
+</table>
+
+<h3>5.1 策略①与②：同步次数一样，成本与约束不同</h3>
+
+<p>①最简单：host 循环 \(d=0..m+n-2\)，每次 launch 一个「只算第 \(d\) 条对角线」的 kernel，同一 stream 内 launch 按序执行，依赖天然满足。代价是 §4 算过的 launch 账。</p>
+
+<p>②把循环搬进 kernel，用 cooperative groups 的 <code>grid.sync()</code> 代替 launch：屏障走片上路径，比 launch 便宜，但<b>要求 grid 里所有 block 同时驻留</b>——否则没被调度上 SM 的 block 永远到不了屏障，死锁。所以必须用 <code>cudaLaunchCooperativeKernel</code> 启动，且 grid 尺寸不能超过「SM 数 × 每 SM 最大驻留 block 数」。按表 0-1，H100 是 132 × 32 = 4224 个 block（还要再被寄存器/smem 的 occupancy 压低，见<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>）。1024×1024 的格级波前需要百万级线程、上万个 block，<b>根本放不下</b>——策略②只救得了中小表。</p>
+
+<h3>5.2 策略③：分块波前——用块内串行换同步次数</h3>
+
+<p>把表切成 \(T\times T\) 的块。块间的依赖结构和格级一模一样（每块依赖左、上、左上三块），所以<b>块级也走波前</b>：块对角线 \(b_x+b_y=d\) 上的块同时算，块内用局部波前（或干脆串行）填完。波前数从 \(m+n-1\) 降到 \(\lceil m/T\rceil+\lceil n/T\rceil-1\)。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 420" font-size="12" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="分块波前：块级波前与格级波前的同步次数对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c16f3a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#163a86"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">分块波前：同步次数换块内串行（8×8 表，T=2）</text>
+  <text x="190" y="64" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">格级波前：15 条</text>
+  <rect x="70" y="90" width="240" height="240" fill="#eef3fc" stroke="#c9d2e0"/>
+  <path d="M100 90V330 M130 90V330 M160 90V330 M190 90V330 M220 90V330 M250 90V330 M280 90V330 M70 120H310 M70 150H310 M70 180H310 M70 210H310 M70 240H310 M70 270H310 M70 300H310" stroke="#c9d2e0" stroke-width="1" fill="none"/>
+  <rect x="280" y="90" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="250" y="120" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="220" y="150" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="190" y="180" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="160" y="210" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="130" y="240" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="100" y="270" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="70" y="300" width="30" height="30" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="190" y="356" fill="#1a1f2e" text-anchor="middle">15 次全局同步（每波前一次）</text>
+  <text x="190" y="378" font-size="11" fill="#5a6272" text-anchor="middle">高亮：格级波前 d=7，宽度 8</text>
+  <line x1="330" y1="210" x2="450" y2="210" stroke="#163a86" stroke-width="1.8" marker-end="url(#c16f3a)"/>
+  <text x="390" y="198" fill="#163a86" text-anchor="middle">切块 T=2</text>
+  <text x="590" y="64" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">块级波前：4×4 块，7 条</text>
+  <rect x="470" y="90" width="240" height="240" fill="#eef3fc" stroke="#c9d2e0"/>
+  <path d="M500 90V330 M530 90V330 M560 90V330 M590 90V330 M620 90V330 M650 90V330 M680 90V330 M470 120H710 M470 150H710 M470 180H710 M470 210H710 M470 240H710 M470 270H710 M470 300H710" stroke="#c9d2e0" stroke-width="1" fill="none"/>
+  <rect x="650" y="90" width="60" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="590" y="150" width="60" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="530" y="210" width="60" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <rect x="470" y="270" width="60" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <path d="M530 90V330 M590 90V330 M650 90V330 M470 150H710 M470 210H710 M470 270H710" stroke="#163a86" stroke-width="1.8" fill="none"/>
+  <rect x="470" y="90" width="240" height="240" fill="none" stroke="#163a86" stroke-width="1.8"/>
+  <text x="590" y="356" fill="#1a1f2e" text-anchor="middle">7 次全局同步，减少 53.3%</text>
+  <text x="590" y="378" font-size="11" fill="#5a6272" text-anchor="middle">高亮：块对角线 bx+by=3，4 块 16 格</text>
+  <text x="450" y="404" fill="#5a6272" text-anchor="middle">m=n=1024、T=32 时：同步从 2047 次降到 63 次，代价是每波前块内要填 T²=1024 格</text>
+</svg>
+</div>
+<p class="cap"><b>图 16-3</b>｜同一张 8×8 表：左按格级波前推进要 15 次全局同步；右切成 2×2 的块后按块级波前推进只要 7 次（粗线为块边界）。块级波前内部，每个块还要自己填 4 个格子（块内局部波前或串行）。同步次数与块内串行量是一对跷跷板——\(T\) 就是跷跷板的支点。</p>
+
+<p>块间依赖靠 <b>halo</b> 传递：算块 \((b_x,b_y)\) 需要上一块行的底行（top）、左一块的右列（left）和左上角一格（corner）。这三样都在更早的块级波前里算完并写回 global memory，本块开工前读进来即可——和第 7、8 章 stencil 的 halo 是同一个概念，只是这里 halo 承载的是「已算完的 DP 值」而不是「原始输入」。</p>
+
+<h4>T 的权衡公式</h4>
+
+<p>建一个最简模型：块内由一个线程串行填 \(T^2\) 格（每格成本 \(c_{\text{cell}}\)），每条块级波前付一次同步 \(c_{\text{sync}}\)。方阵 \(N\times N\)、\(T\) 整除 \(N\) 时：</p>
+
+<div class="formula">
+\[ \text{Time}(T) = \Big(\frac{2N}{T}-1\Big)\big(T^2\,c_{\text{cell}} + c_{\text{sync}}\big) \;\approx\; 2N\Big(T\,c_{\text{cell}} + \frac{c_{\text{sync}}}{T}\Big) \]
+</div>
+
+<p>对 \(T\) 求导置零，得最优块边长：</p>
+
+<div class="formula">
+\[ T_{\text{opt}} \approx \sqrt{c_{\text{sync}} / c_{\text{cell}}} \]
+</div>
+
+<div class="infer">成本假设：\(c_{\text{sync}}=5\,\mu s\)（§4 的量级假设）、\(c_{\text{cell}}=5\,ns\)（GPU 单线程串行填一格的量级估计，含 smem 读写）。两者都非实测。代入得 \(T_{\text{opt}}\approx\sqrt{1000}\approx 31.6\)，工程上取 2 的幂 <b>T=32</b>。这个模型还假设块内单线程串行——若块内用 \(T\) 个线程走局部波前，块内时间降为 \((2T-1)\) 步，最优 \(T\) 会更大；结论的量级（几十）不变。</div>
+
+<pre><code class="language-python"># 分块成本模型：块数用 ceil，兼容不整除的 T
+def cost_ns(N, T, c_cell=5, c_sync=5000):   # 两个成本均为量级假设（推断）
+    nb = (N + T - 1)//T                    # 每维块数
+    waves = 2*nb - 1                       # 块级波前数
+    return waves * (T*T*c_cell + c_sync)   # 每波前：块内串行 T^2 格 + 一次同步
+
+for T in (1, 8, 16, 32, 64, 128):
+    print(f"T={T:3d}: {cost_ns(1024,T)/1000:9.2f} us")
+best = min(range(1,257), key=lambda T: cost_ns(1024,T))
+print("T_opt =", best, " sqrt(c_sync/c_cell) =", round((5000/5)**0.5, 2))</code></pre>
+<p class="cap">python3 实际输出（N=1024）：</p>
+<pre><code class="language-plaintext">T=  1:  10245.24 us
+T=  8:   1356.60 us
+T= 16:    797.56 us
+T= 32:    637.56 us
+T= 64:    789.88 us
+T=128:   1303.80 us
+T_opt = 32  sqrt(c_sync/c_cell) = 31.62</code></pre>
+
+<p>读法：\(T=1\)（纯格级）约 10.25 ms，几乎全是同步；\(T=32\) 降到 0.64 ms，<b>16 倍改善</b>；再大到 128 反而回升——块内串行 \(T^2\) 增长太快，跷跷板压过了头。注意这仍是模型账（成本是假设值），不是实测加速比。</p>
+
+<h3>5.3 策略④：batch——把并行度从「表内」换成「表间」</h3>
+
+<p>生物信息学的真实负载不是「比对两条序列」，而是「拿一条查询序列去比对数据库里<b>成千上万条</b>序列」。每张表内部依赖照旧，但<b>表与表之间完全独立</b>——这是 embarrassingly parallel（第 1 章）。给每张表派一个线程（表内串行）或一个 block（表内波前/SIMD），几万张表瞬间填满 GPU，<b>表内一次全局同步都不需要</b>。§3 的容量账立刻反转：单表峰值 1024 线程喂不饱，10000 张表就是千万级线程。</p>
+
+<div class="keypoint"><b>策略选择的优先级：</b>先找表间并行（batch），找不到再考虑表内波前；表内波前优先分块（③），单 kernel grid.sync（②）受驻留硬限，逐波前 launch（①）只配教学。生产级 GPU Smith-Waterman 工具走的就是 batch 路线（§9 工程侧栏给出处）。</div>
+
+<h2 id="sw">6. Smith-Waterman 递推与 4×4 手算</h2>
+
+<h3>6.1 口径声明：单矩阵线性 gap，局部比对</h3>
+
+<p>序列比对有两种常见罚分口径。<b>线性 gap</b>：每空一格罚固定分 \(g\)，一个矩阵 \(H\) 就够。<b>仿射 gap</b>（更贴近生物学：开一个 gap 贵、延长 gap 便宜）：需要三个矩阵 \(H/E/F\)，\(E\) 记录「以横向 gap 结尾」的最优分、\(F\) 记录「以纵向 gap 结尾」的最优分：</p>
+
+<div class="formula">
+\[ \begin{aligned}
+E[i][j] &= \max\big(H[i][j-1] - g_o,\; E[i][j-1] - g_e\big) \\
+F[i][j] &= \max\big(H[i-1][j] - g_o,\; F[i-1][j] - g_e\big) \\
+H[i][j] &= \max\big(H[i-1][j-1] + s(a_i,b_j),\; E[i][j],\; F[i][j]\big)
+\end{aligned} \]
+</div>
+
+<p>其中 \(g_o\) 是 gap 开启罚分、\(g_e\) 是延伸罚分。<b>仿射形式不破坏波前</b>：检查所有依赖——\(H[i][j-1]\)、\(E[i][j-1]\)、\(H[i-1][j]\)、\(F[i-1][j]\) 都在第 \(d-1\) 条波前，\(H[i-1][j-1]\) 在 \(d-2\)——全部指向更小的 \(i+j\)，分层依然合法，只是每格要同时维护三个值。</p>
+
+<p><b>本章手算与 demo 一律用简化口径</b>：单矩阵、线性 gap、Smith-Waterman <b>局部</b>比对（取 0 下限，允许从任意位置重新开始）：</p>
+
+<div class="formula">
+\[ H[i][j] = \max\big(0,\; H[i-1][j-1] + s(a_i,b_j),\; H[i-1][j] + g,\; H[i][j-1] + g\big) \]
+</div>
+
+<p>边界外一圈视为 0；\(s=+2\)（match）、\(-1\)（mismatch）、\(g=-2\)。最终得分是全表最大值（不是右下角），回溯从最大格走到 0 为止。对照一句：Needleman-Wunsch 是<b>全局</b>比对——去掉 0 下限、边界行列初始化为累积 gap 罚分、得分取右下角，依赖结构相同，波前照用。</p>
+
+<h3>6.2 手算 4×4：A = GATT，B = GATC</h3>
+
+<p>按波前顺序逐格填（每格 = max(0, 左上+配对分, 上−2, 左−2)）：</p>
+
+<table>
+<tr><th>波前 d</th><th>格子与计算</th><th>结果</th></tr>
+<tr><td>0</td><td>(0,0)：G/G match，max(0, 0+2, −2, −2)</td><td><b>2</b></td></tr>
+<tr><td>1</td><td>(0,1)：G/A，max(0, −1, −2, 2−2)；(1,0)：A/G，max(0, −1, 2−2, −2)</td><td>0, 0</td></tr>
+<tr><td>2</td><td>(0,2)：G/T → 0；(1,1)：A/A，max(0, 2+2, −2, −2)；(2,0)：T/G → 0</td><td>0, <b>4</b>, 0</td></tr>
+<tr><td>3</td><td>(0,3)：G/C → 0；(1,2)：A/T，max(0, −1, −2, 4−2)；(2,1)：T/A，max(0, −1, 4−2, −2)；(3,0)：T/G → 0</td><td>0, 2, 2, 0</td></tr>
+<tr><td>4</td><td>(1,3)：A/C，max(0, −1, −2, 2−2)；(2,2)：T/T，max(0, 4+2, 2−2, 2−2)；(3,1)：T/A，max(0, −1, 2−2, −2)</td><td>0, <b>6</b>, 0</td></tr>
+<tr><td>5</td><td>(2,3)：T/C，max(0, 2−1, −2, 6−2)；(3,2)：T/T，max(0, 2+2, 6−2, −2)</td><td>4, 4（tie！）</td></tr>
+<tr><td>6</td><td>(3,3)：T/C，max(0, 6−1, 4−2, 4−2)</td><td>5</td></tr>
+</table>
+
+<p>填完的表（行 = A 的 GATT，列 = B 的 GATC）：</p>
+
+<table>
+<tr><th></th><th>G</th><th>A</th><th>T</th><th>C</th></tr>
+<tr><th>G</th><td>2</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><th>A</th><td>0</td><td>4</td><td>2</td><td>0</td></tr>
+<tr><th>T</th><td>0</td><td>2</td><td><b>6</b></td><td>4</td></tr>
+<tr><th>T</th><td>0</td><td>0</td><td>4</td><td>5</td></tr>
+</table>
+
+<p><b>得分 = 6</b>，在 (2,2)。回溯：(2,2)=6 来自左上 (1,1)=4 加 match+2；(1,1)=4 来自 (0,0)=2 加 +2；(0,0)=2 来自边界 0 加 +2，停。比对路径 <b>G–G, A–A, T–T</b>，得分 2+2+2=6，与全表最大值一致。</p>
+
+<p>注意 (3,2) 那格：左上来源 = 2+2 = 4，上方来源 = 6−2 = 4，<b>两条路同分</b>。选哪条取决于代码里 max 的比较顺序（tie-break 规则）——这就是下面陷阱的实例。</p>
+
+<pre><code class="language-python">import numpy as np
+A, B = "GATT", "GATC"   # match=+2, mismatch=-1, gap=-2（线性 gap，SW 局部比对）
+H = np.zeros((4,4), dtype=int)
+for d in range(7):      # 按波前顺序 d = i+j 填表（与串行行优先结果必须一致）
+    for i in range(max(0,d-3), min(3,d)+1):
+        j = d - i
+        diag = (H[i-1,j-1] if i&gt;0 and j&gt;0 else 0) + (2 if A[i]==B[j] else -1)
+        up   = (H[i-1,j] if i&gt;0 else 0) - 2
+        left = (H[i,j-1] if j&gt;0 else 0) - 2
+        H[i,j] = max(0, diag, up, left)
+print(H)
+print("score =", int(H.max()), "at", tuple(int(v) for v in np.unravel_index(H.argmax(), H.shape)))
+print("H[3][2] tie: diag =", H[2,1]+2, " up =", H[2,2]-2)</code></pre>
+<p class="cap">python3/numpy 2.0.2 实际输出：</p>
+<pre><code class="language-plaintext">[[2 0 0 0]
+ [0 4 2 0]
+ [0 2 6 4]
+ [0 0 4 5]]
+score = 6 at (2, 2)
+H[3][2] tie: diag = 4  up = 4</code></pre>
+
+<div class="trap"><b>波前并行不改变数值结果</b>——它只是换了一个合法的拓扑序，每个格子读到的依赖值与串行完全相同（§7 用 60 组随机用例验证）。但<b>回溯路径可能不同</b>：tie-break 规则不同、或分块实现里块内用了近似/不同的比较顺序，都会在同分格子处选不同的路。<b>得分相同、路径不同是常见现象，不是 bug</b>；比对工具报告「最优比对之一」时尤其如此。</div>
+
+<h2 id="kernel">7. 分块波前 kernel 骨架与数值等价验证</h2>
+
+<p>下面是策略③的完整骨架：host 按块级波前循环 launch；每个 block 负责一个 \(T\times T\) 块，\(T\) 个线程各认领一列，块内走局部波前（第 \(t\) 步算所有 \(i_i+j_j=t\) 的格子），每步一次 <code>__syncthreads()</code>。halo（top 行、left 列、corner）从 global 读入 shared memory，之后块内三个邻居的读取统一走 smem。<b>教学简化示意：本机无 CUDA 工具链，未编译未运行</b>；数值行为由下方 python 镜像独立验证。</p>
+
+<pre><code class="language-cpp">// 教学简化示意（未编译未运行）：分块波前 Smith-Waterman
+// 口径：单矩阵线性 gap，match=+2 / mismatch=-1 / gap=-2，边界外为 0
+// sh 布局：(T+1)x(T+1)，第 0 行/第 0 列放 halo；局部格 (ii,jj) 存 sh[(ii+1)*(T+1)+(jj+1)]
+#include &lt;cuda_runtime.h&gt;
+
+#define MATCH 2
+#define MIS  (-1)
+#define GAP  (-2)
+
+__global__ void swTileWave(const char* A, const char* B, int m, int n,
+                           int T, int nbx, int nby, int d, int* H) {
+  extern __shared__ int sh[];
+  // 本 block 负责块对角线 bx+by=d 上的第 blockIdx.x 个块
+  int bx = max(0, d - (nby - 1)) + blockIdx.x;
+  int by = d - bx;
+  int i0 = bx * T, j0 = by * T;
+  int h = min(T, m - i0), w = min(T, n - j0);   // 边缘块可能不足 T
+  int jj = threadIdx.x;                         // 线程 jj 认领第 jj 列
+
+  // 1) 载入 halo：top 行 / left 列 / corner，全部来自更早的块级波前
+  if (jj &lt; w) sh[jj + 1] = (i0 &gt; 0) ? H[(i0 - 1) * n + j0 + jj] : 0;
+  if (jj &lt; h) sh[(jj + 1) * (T + 1)] = (j0 &gt; 0) ? H[(i0 + jj) * n + j0 - 1] : 0;
+  if (jj == 0) sh[0] = (i0 &gt; 0 &amp;&amp; j0 &gt; 0) ? H[(i0 - 1) * n + j0 - 1] : 0;
+  __syncthreads();
+
+  // 2) 块内局部波前：第 t 步算所有 ii+jj=t 的格子（互相独立）
+  for (int t = 0; t &lt; h + w - 1; ++t) {
+    int ii = t - jj;
+    if (ii &gt;= 0 &amp;&amp; ii &lt; h &amp;&amp; jj &lt; w) {
+      int diag = sh[ii * (T + 1) + jj];         // halo 偏移让三邻居读取统一
+      int up   = sh[ii * (T + 1) + jj + 1];
+      int left = sh[(ii + 1) * (T + 1) + jj];
+      int s = (A[i0 + ii] == B[j0 + jj]) ? MATCH : MIS;
+      int v = max(0, max(diag + s, max(up + GAP, left + GAP)));
+      sh[(ii + 1) * (T + 1) + jj + 1] = v;
+      H[(i0 + ii) * n + j0 + jj] = v;           // 写回 global，供后续块读 halo
+    }
+    __syncthreads();                            // 块内屏障：下一条局部波前依赖本条
+  }
+}
+
+// host：块级波前循环。同一 stream 内 launch 按序执行 → 块间依赖被严格尊重
+void swTiledWavefront(const char* dA, const char* dB, int m, int n, int T, int* dH) {
+  int nbx = (m + T - 1) / T, nby = (n + T - 1) / T;
+  size_t smem = (size_t)(T + 1) * (T + 1) * sizeof(int);
+  for (int d = 0; d &lt; nbx + nby - 1; ++d) {
+    int cnt = min(d, nbx - 1) - max(0, d - (nby - 1)) + 1;  // 本对角线上的块数
+    swTileWave&lt;&lt;&lt;cnt, T, smem&gt;&gt;&gt;(dA, dB, m, n, T, nbx, nby, d, dH);
+  }
+  cudaDeviceSynchronize();
+}</code></pre>
+
+<p>策略②的变体只改同步方式：把 host 循环搬进 kernel，用 cooperative groups 的网格屏障替换 launch（需 <code>cudaLaunchCooperativeKernel</code> 启动，grid 尺寸受驻留上限约束，§5.1）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：策略② 单 kernel + grid.sync 骨架
+#include &lt;cooperative_groups.h&gt;
+namespace cg = cooperative_groups;
+
+__global__ void swGridSync(/* 参数同上 */) {
+  cg::grid_group grid = cg::this_grid();
+  for (int d = 0; d &lt; nbx + nby - 1; ++d) {
+    if (blockIdx.x &lt; cnt_on_diagonal(d)) {
+      // 与 swTileWave 相同的块内局部波前（此处省略）
+    }
+    grid.sync();   // 所有 block 必须同时驻留并到达此屏障，否则死锁
+  }
+}</code></pre>
+
+<h3>7.1 数值等价：python 镜像 60 组随机用例</h3>
+
+<p>下面的 <code>sw_tiled</code> 与 CUDA 骨架<b>同构</b>：块级波前推进 + 块内局部波前 + halo 三件套（top/left/corner，注意对角邻居在边界处要取 <code>top[jj-1]</code>/<code>left[ii-1]</code>，差一格就错）。与行优先串行 DP 逐格比对：</p>
+
+<pre><code class="language-python">import numpy as np
+def sw_serial(a, b, mt, ms, gp):
+    m, n = len(a), len(b); H = np.zeros((m,n), dtype=int)
+    for i in range(m):
+        for j in range(n):
+            dg = (H[i-1,j-1] if i&gt;0 and j&gt;0 else 0) + (mt if a[i]==b[j] else ms)
+            H[i,j] = max(0, dg, (H[i-1,j] if i&gt;0 else 0)+gp, (H[i,j-1] if j&gt;0 else 0)+gp)
+    return H
+
+def sw_tiled(a, b, T, mt, ms, gp):   # 镜像 CUDA 骨架：块级波前 + 块内局部波前
+    m, n = len(a), len(b); H = np.zeros((m,n), dtype=int)
+    nbx, nby = (m+T-1)//T, (n+T-1)//T
+    for d in range(nbx+nby-1):                       # 块级波前
+        for bx in range(max(0,d-nby+1), min(nbx-1,d)+1):
+            by = d-bx; i0, j0 = bx*T, by*T
+            h, w = min(T,m-i0), min(T,n-j0)
+            top  = [H[i0-1,j0+j] if i0&gt;0 else 0 for j in range(w)]
+            left = [H[i0+i,j0-1] if j0&gt;0 else 0 for i in range(h)]
+            corner = H[i0-1,j0-1] if i0&gt;0 and j0&gt;0 else 0
+            for t in range(h+w-1):                   # 块内局部波前
+                for ii in range(max(0,t-w+1), min(h-1,t)+1):
+                    jj = t-ii; i, j = i0+ii, j0+jj
+                    if ii&gt;0 and jj&gt;0: dg = H[i-1,j-1]
+                    elif ii==0 and jj&gt;0: dg = top[jj-1]
+                    elif jj==0 and ii&gt;0: dg = left[ii-1]
+                    else: dg = corner
+                    dg += mt if a[i]==b[j] else ms
+                    up = (H[i-1,j] if ii&gt;0 else top[jj]) + gp
+                    lf = (H[i,j-1] if jj&gt;0 else left[ii]) + gp
+                    H[i,j] = max(0, dg, up, lf)
+    return H
+
+rng = np.random.default_rng(16); ok = True
+for _ in range(60):
+    m, n, T = int(rng.integers(1,25)), int(rng.integers(1,25)), int(rng.integers(1,6))
+    a = "".join(rng.choice(list("ACGT"), m)); b = "".join(rng.choice(list("ACGT"), n))
+    mt, ms, gp = int(rng.integers(1,5)), -int(rng.integers(1,5)), -int(rng.integers(1,5))
+    ok &amp;= np.array_equal(sw_serial(a,b,mt,ms,gp), sw_tiled(a,b,T,mt,ms,gp))
+print("tiled wavefront == serial DP, 60 random (m,n,T,params):", ok)</code></pre>
+<p class="cap">python3/numpy 实际输出（含不整除边界、瘦表、随机罚分参数）：</p>
+<pre><code class="language-plaintext">tiled wavefront == serial DP, 60 random (m,n,T,params): True</code></pre>
+
+<div class="keypoint"><b>两层屏障各管一层依赖：</b>块级波前靠「同一 stream 的 launch 顺序」（或 grid.sync）保证跨 block 依赖；块内局部波前靠 <code>__syncthreads()</code> 保证跨线程依赖。只要这两层都不漏，波前/分块实现与串行 DP <b>逐格数值等价</b>——60 组随机用例全过。</div>
+
+<h2 id="demo">8. 交互 demo：波前推进步进器</h2>
+
+<p>在 \(m\times n\) 的 DP 表上一帧一帧推进波前。序列固定为 A = <code>GATTACAGATCA</code>（行）、B = <code>GATCAGAATCAG</code>（列）的前缀，罚分口径与 §6 相同（match=+2 / mismatch=−1 / gap=−2，线性 gap，SW 局部比对）。滑块控制 \(m,n\)（2..12）与分块边长 \(T\)（1..4，\(T=1\) 即纯格级波前）；每一步高亮刚完成的波前、填入数值，右侧曲线实时标出当前 \(d\)。用「下一步」或键盘 → 推进，观察首尾波前的宽度 1 与中段的峰值。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="teach4">4×4 教学</button>
+    <button type="button" data-p="sq8">8×8 方阵</button>
+    <button type="button" data-p="thin">3×12 瘦长</button>
+    <button type="button" data-p="tile8">8×8 T=2 分块</button>
+  </div>
+  <div class="ctl">
+    <label>行数 m <input id="c16s-m" type="range" min="2" max="12" step="1" value="4"><span class="val" id="c16v-m">4</span></label>
+    <label>列数 n <input id="c16s-n" type="range" min="2" max="12" step="1" value="4"><span class="val" id="c16v-n">4</span></label>
+    <label>分块边长 T <input id="c16s-t" type="range" min="1" max="4" step="1" value="1"><span class="val" id="c16v-t">1（格级）</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c16p-prev">← 上一步</button>
+    <button type="button" id="c16p-next" class="pri">下一步 →</button>
+    <button type="button" id="c16p-play">播放</button>
+    <button type="button" id="c16p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；步数 = 波前数（随 m/n/T 变化）</span>
+  </div>
+  <div class="out-grid" id="c16dm-out"></div>
+  <p class="dnote" id="c16dm-note">初始：边界外一圈视为 0，尚未填任何格子。</p>
+</div>
+
+<div class="fig">
+<svg id="c16dm-svg" viewBox="0 0 900 560" font-size="12" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="波前推进步进器：DP 表与实时宽度曲线">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">波前推进步进器：m×n 表 + 实时宽度曲线</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">左：DP 表（橙 = 刚完成的波前，绿 = 已就绪，浅蓝 = 未填，红框 = 全表最优格）；右：宽度曲线</text>
+  <text id="c16dm-cl0" x="80" y="86" fill="#5a6272" text-anchor="middle">G</text>
+  <text id="c16dm-cl1" x="114" y="86" fill="#5a6272" text-anchor="middle">A</text>
+  <text id="c16dm-cl2" x="148" y="86" fill="#5a6272" text-anchor="middle">T</text>
+  <text id="c16dm-cl3" x="182" y="86" fill="#5a6272" text-anchor="middle">C</text>
+  <text id="c16dm-cl4" x="216" y="86" fill="#5a6272" text-anchor="middle" display="none">A</text>
+  <text id="c16dm-cl5" x="250" y="86" fill="#5a6272" text-anchor="middle" display="none">G</text>
+  <text id="c16dm-cl6" x="284" y="86" fill="#5a6272" text-anchor="middle" display="none">A</text>
+  <text id="c16dm-cl7" x="318" y="86" fill="#5a6272" text-anchor="middle" display="none">A</text>
+  <text id="c16dm-cl8" x="352" y="86" fill="#5a6272" text-anchor="middle" display="none">T</text>
+  <text id="c16dm-cl9" x="386" y="86" fill="#5a6272" text-anchor="middle" display="none">C</text>
+  <text id="c16dm-cl10" x="420" y="86" fill="#5a6272" text-anchor="middle" display="none">A</text>
+  <text id="c16dm-cl11" x="454" y="86" fill="#5a6272" text-anchor="middle" display="none">G</text>
+  <text id="c16dm-rl0" x="54" y="117" fill="#5a6272" text-anchor="end">G</text>
+  <text id="c16dm-rl1" x="54" y="151" fill="#5a6272" text-anchor="end">A</text>
+  <text id="c16dm-rl2" x="54" y="185" fill="#5a6272" text-anchor="end">T</text>
+  <text id="c16dm-rl3" x="54" y="219" fill="#5a6272" text-anchor="end">T</text>
+  <text id="c16dm-rl4" x="54" y="253" fill="#5a6272" text-anchor="end" display="none">A</text>
+  <text id="c16dm-rl5" x="54" y="287" fill="#5a6272" text-anchor="end" display="none">C</text>
+  <text id="c16dm-rl6" x="54" y="321" fill="#5a6272" text-anchor="end" display="none">A</text>
+  <text id="c16dm-rl7" x="54" y="355" fill="#5a6272" text-anchor="end" display="none">G</text>
+  <text id="c16dm-rl8" x="54" y="389" fill="#5a6272" text-anchor="end" display="none">A</text>
+  <text id="c16dm-rl9" x="54" y="423" fill="#5a6272" text-anchor="end" display="none">T</text>
+  <text id="c16dm-rl10" x="54" y="457" fill="#5a6272" text-anchor="end" display="none">C</text>
+  <text id="c16dm-rl11" x="54" y="491" fill="#5a6272" text-anchor="end" display="none">A</text>
+  <g text-anchor="middle" fill="#1a1f2e">
+  <rect id="c16dm-b0c0" x="64" y="96" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t0c0" x="80" y="117">2</text>
+  <rect id="c16dm-b0c1" x="98" y="96" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t0c1" x="114" y="117">0</text>
+  <rect id="c16dm-b0c2" x="132" y="96" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t0c2" x="148" y="117">0</text>
+  <rect id="c16dm-b0c3" x="166" y="96" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t0c3" x="182" y="117">0</text>
+  <rect id="c16dm-b0c4" x="200" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c4" x="216" y="117" display="none">0</text>
+  <rect id="c16dm-b0c5" x="234" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c5" x="250" y="117" display="none">0</text>
+  <rect id="c16dm-b0c6" x="268" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c6" x="284" y="117" display="none">0</text>
+  <rect id="c16dm-b0c7" x="302" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c7" x="318" y="117" display="none">0</text>
+  <rect id="c16dm-b0c8" x="336" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c8" x="352" y="117" display="none">0</text>
+  <rect id="c16dm-b0c9" x="370" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c9" x="386" y="117" display="none">0</text>
+  <rect id="c16dm-b0c10" x="404" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c10" x="420" y="117" display="none">0</text>
+  <rect id="c16dm-b0c11" x="438" y="96" width="32" height="32" display="none"/><text id="c16dm-t0c11" x="454" y="117" display="none">0</text>
+  <rect id="c16dm-b1c0" x="64" y="130" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t1c0" x="80" y="151">0</text>
+  <rect id="c16dm-b1c1" x="98" y="130" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t1c1" x="114" y="151">4</text>
+  <rect id="c16dm-b1c2" x="132" y="130" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t1c2" x="148" y="151">2</text>
+  <rect id="c16dm-b1c3" x="166" y="130" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t1c3" x="182" y="151">0</text>
+  <rect id="c16dm-b1c4" x="200" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c4" x="216" y="151" display="none">0</text>
+  <rect id="c16dm-b1c5" x="234" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c5" x="250" y="151" display="none">0</text>
+  <rect id="c16dm-b1c6" x="268" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c6" x="284" y="151" display="none">0</text>
+  <rect id="c16dm-b1c7" x="302" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c7" x="318" y="151" display="none">0</text>
+  <rect id="c16dm-b1c8" x="336" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c8" x="352" y="151" display="none">0</text>
+  <rect id="c16dm-b1c9" x="370" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c9" x="386" y="151" display="none">0</text>
+  <rect id="c16dm-b1c10" x="404" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c10" x="420" y="151" display="none">0</text>
+  <rect id="c16dm-b1c11" x="438" y="130" width="32" height="32" display="none"/><text id="c16dm-t1c11" x="454" y="151" display="none">0</text>
+  <rect id="c16dm-b2c0" x="64" y="164" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t2c0" x="80" y="185">0</text>
+  <rect id="c16dm-b2c1" x="98" y="164" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t2c1" x="114" y="185">2</text>
+  <rect id="c16dm-b2c2" x="132" y="164" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t2c2" x="148" y="185">6</text>
+  <rect id="c16dm-b2c3" x="166" y="164" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t2c3" x="182" y="185">4</text>
+  <rect id="c16dm-b2c4" x="200" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c4" x="216" y="185" display="none">0</text>
+  <rect id="c16dm-b2c5" x="234" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c5" x="250" y="185" display="none">0</text>
+  <rect id="c16dm-b2c6" x="268" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c6" x="284" y="185" display="none">0</text>
+  <rect id="c16dm-b2c7" x="302" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c7" x="318" y="185" display="none">0</text>
+  <rect id="c16dm-b2c8" x="336" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c8" x="352" y="185" display="none">0</text>
+  <rect id="c16dm-b2c9" x="370" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c9" x="386" y="185" display="none">0</text>
+  <rect id="c16dm-b2c10" x="404" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c10" x="420" y="185" display="none">0</text>
+  <rect id="c16dm-b2c11" x="438" y="164" width="32" height="32" display="none"/><text id="c16dm-t2c11" x="454" y="185" display="none">0</text>
+  <rect id="c16dm-b3c0" x="64" y="198" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t3c0" x="80" y="219">0</text>
+  <rect id="c16dm-b3c1" x="98" y="198" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t3c1" x="114" y="219">0</text>
+  <rect id="c16dm-b3c2" x="132" y="198" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t3c2" x="148" y="219">4</text>
+  <rect id="c16dm-b3c3" x="166" y="198" width="32" height="32" fill="#d9f0e2" stroke="#2f9e63"/><text id="c16dm-t3c3" x="182" y="219">5</text>
+  <rect id="c16dm-b3c4" x="200" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c4" x="216" y="219" display="none">0</text>
+  <rect id="c16dm-b3c5" x="234" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c5" x="250" y="219" display="none">0</text>
+  <rect id="c16dm-b3c6" x="268" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c6" x="284" y="219" display="none">0</text>
+  <rect id="c16dm-b3c7" x="302" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c7" x="318" y="219" display="none">0</text>
+  <rect id="c16dm-b3c8" x="336" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c8" x="352" y="219" display="none">0</text>
+  <rect id="c16dm-b3c9" x="370" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c9" x="386" y="219" display="none">0</text>
+  <rect id="c16dm-b3c10" x="404" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c10" x="420" y="219" display="none">0</text>
+  <rect id="c16dm-b3c11" x="438" y="198" width="32" height="32" display="none"/><text id="c16dm-t3c11" x="454" y="219" display="none">0</text>
+  <rect id="c16dm-b4c0" x="64" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c0" x="80" y="253" display="none">0</text>
+  <rect id="c16dm-b4c1" x="98" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c1" x="114" y="253" display="none">0</text>
+  <rect id="c16dm-b4c2" x="132" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c2" x="148" y="253" display="none">0</text>
+  <rect id="c16dm-b4c3" x="166" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c3" x="182" y="253" display="none">0</text>
+  <rect id="c16dm-b4c4" x="200" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c4" x="216" y="253" display="none">0</text>
+  <rect id="c16dm-b4c5" x="234" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c5" x="250" y="253" display="none">0</text>
+  <rect id="c16dm-b4c6" x="268" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c6" x="284" y="253" display="none">0</text>
+  <rect id="c16dm-b4c7" x="302" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c7" x="318" y="253" display="none">0</text>
+  <rect id="c16dm-b4c8" x="336" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c8" x="352" y="253" display="none">0</text>
+  <rect id="c16dm-b4c9" x="370" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c9" x="386" y="253" display="none">0</text>
+  <rect id="c16dm-b4c10" x="404" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c10" x="420" y="253" display="none">0</text>
+  <rect id="c16dm-b4c11" x="438" y="232" width="32" height="32" display="none"/><text id="c16dm-t4c11" x="454" y="253" display="none">0</text>
+  <rect id="c16dm-b5c0" x="64" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c0" x="80" y="287" display="none">0</text>
+  <rect id="c16dm-b5c1" x="98" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c1" x="114" y="287" display="none">0</text>
+  <rect id="c16dm-b5c2" x="132" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c2" x="148" y="287" display="none">0</text>
+  <rect id="c16dm-b5c3" x="166" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c3" x="182" y="287" display="none">0</text>
+  <rect id="c16dm-b5c4" x="200" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c4" x="216" y="287" display="none">0</text>
+  <rect id="c16dm-b5c5" x="234" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c5" x="250" y="287" display="none">0</text>
+  <rect id="c16dm-b5c6" x="268" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c6" x="284" y="287" display="none">0</text>
+  <rect id="c16dm-b5c7" x="302" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c7" x="318" y="287" display="none">0</text>
+  <rect id="c16dm-b5c8" x="336" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c8" x="352" y="287" display="none">0</text>
+  <rect id="c16dm-b5c9" x="370" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c9" x="386" y="287" display="none">0</text>
+  <rect id="c16dm-b5c10" x="404" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c10" x="420" y="287" display="none">0</text>
+  <rect id="c16dm-b5c11" x="438" y="266" width="32" height="32" display="none"/><text id="c16dm-t5c11" x="454" y="287" display="none">0</text>
+  <rect id="c16dm-b6c0" x="64" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c0" x="80" y="321" display="none">0</text>
+  <rect id="c16dm-b6c1" x="98" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c1" x="114" y="321" display="none">0</text>
+  <rect id="c16dm-b6c2" x="132" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c2" x="148" y="321" display="none">0</text>
+  <rect id="c16dm-b6c3" x="166" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c3" x="182" y="321" display="none">0</text>
+  <rect id="c16dm-b6c4" x="200" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c4" x="216" y="321" display="none">0</text>
+  <rect id="c16dm-b6c5" x="234" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c5" x="250" y="321" display="none">0</text>
+  <rect id="c16dm-b6c6" x="268" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c6" x="284" y="321" display="none">0</text>
+  <rect id="c16dm-b6c7" x="302" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c7" x="318" y="321" display="none">0</text>
+  <rect id="c16dm-b6c8" x="336" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c8" x="352" y="321" display="none">0</text>
+  <rect id="c16dm-b6c9" x="370" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c9" x="386" y="321" display="none">0</text>
+  <rect id="c16dm-b6c10" x="404" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c10" x="420" y="321" display="none">0</text>
+  <rect id="c16dm-b6c11" x="438" y="300" width="32" height="32" display="none"/><text id="c16dm-t6c11" x="454" y="321" display="none">0</text>
+  <rect id="c16dm-b7c0" x="64" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c0" x="80" y="355" display="none">0</text>
+  <rect id="c16dm-b7c1" x="98" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c1" x="114" y="355" display="none">0</text>
+  <rect id="c16dm-b7c2" x="132" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c2" x="148" y="355" display="none">0</text>
+  <rect id="c16dm-b7c3" x="166" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c3" x="182" y="355" display="none">0</text>
+  <rect id="c16dm-b7c4" x="200" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c4" x="216" y="355" display="none">0</text>
+  <rect id="c16dm-b7c5" x="234" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c5" x="250" y="355" display="none">0</text>
+  <rect id="c16dm-b7c6" x="268" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c6" x="284" y="355" display="none">0</text>
+  <rect id="c16dm-b7c7" x="302" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c7" x="318" y="355" display="none">0</text>
+  <rect id="c16dm-b7c8" x="336" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c8" x="352" y="355" display="none">0</text>
+  <rect id="c16dm-b7c9" x="370" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c9" x="386" y="355" display="none">0</text>
+  <rect id="c16dm-b7c10" x="404" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c10" x="420" y="355" display="none">0</text>
+  <rect id="c16dm-b7c11" x="438" y="334" width="32" height="32" display="none"/><text id="c16dm-t7c11" x="454" y="355" display="none">0</text>
+  <rect id="c16dm-b8c0" x="64" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c0" x="80" y="389" display="none">0</text>
+  <rect id="c16dm-b8c1" x="98" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c1" x="114" y="389" display="none">0</text>
+  <rect id="c16dm-b8c2" x="132" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c2" x="148" y="389" display="none">0</text>
+  <rect id="c16dm-b8c3" x="166" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c3" x="182" y="389" display="none">0</text>
+  <rect id="c16dm-b8c4" x="200" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c4" x="216" y="389" display="none">0</text>
+  <rect id="c16dm-b8c5" x="234" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c5" x="250" y="389" display="none">0</text>
+  <rect id="c16dm-b8c6" x="268" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c6" x="284" y="389" display="none">0</text>
+  <rect id="c16dm-b8c7" x="302" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c7" x="318" y="389" display="none">0</text>
+  <rect id="c16dm-b8c8" x="336" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c8" x="352" y="389" display="none">0</text>
+  <rect id="c16dm-b8c9" x="370" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c9" x="386" y="389" display="none">0</text>
+  <rect id="c16dm-b8c10" x="404" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c10" x="420" y="389" display="none">0</text>
+  <rect id="c16dm-b8c11" x="438" y="368" width="32" height="32" display="none"/><text id="c16dm-t8c11" x="454" y="389" display="none">0</text>
+  <rect id="c16dm-b9c0" x="64" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c0" x="80" y="423" display="none">0</text>
+  <rect id="c16dm-b9c1" x="98" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c1" x="114" y="423" display="none">0</text>
+  <rect id="c16dm-b9c2" x="132" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c2" x="148" y="423" display="none">0</text>
+  <rect id="c16dm-b9c3" x="166" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c3" x="182" y="423" display="none">0</text>
+  <rect id="c16dm-b9c4" x="200" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c4" x="216" y="423" display="none">0</text>
+  <rect id="c16dm-b9c5" x="234" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c5" x="250" y="423" display="none">0</text>
+  <rect id="c16dm-b9c6" x="268" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c6" x="284" y="423" display="none">0</text>
+  <rect id="c16dm-b9c7" x="302" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c7" x="318" y="423" display="none">0</text>
+  <rect id="c16dm-b9c8" x="336" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c8" x="352" y="423" display="none">0</text>
+  <rect id="c16dm-b9c9" x="370" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c9" x="386" y="423" display="none">0</text>
+  <rect id="c16dm-b9c10" x="404" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c10" x="420" y="423" display="none">0</text>
+  <rect id="c16dm-b9c11" x="438" y="402" width="32" height="32" display="none"/><text id="c16dm-t9c11" x="454" y="423" display="none">0</text>
+  <rect id="c16dm-b10c0" x="64" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c0" x="80" y="457" display="none">0</text>
+  <rect id="c16dm-b10c1" x="98" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c1" x="114" y="457" display="none">0</text>
+  <rect id="c16dm-b10c2" x="132" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c2" x="148" y="457" display="none">0</text>
+  <rect id="c16dm-b10c3" x="166" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c3" x="182" y="457" display="none">0</text>
+  <rect id="c16dm-b10c4" x="200" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c4" x="216" y="457" display="none">0</text>
+  <rect id="c16dm-b10c5" x="234" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c5" x="250" y="457" display="none">0</text>
+  <rect id="c16dm-b10c6" x="268" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c6" x="284" y="457" display="none">0</text>
+  <rect id="c16dm-b10c7" x="302" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c7" x="318" y="457" display="none">0</text>
+  <rect id="c16dm-b10c8" x="336" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c8" x="352" y="457" display="none">0</text>
+  <rect id="c16dm-b10c9" x="370" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c9" x="386" y="457" display="none">0</text>
+  <rect id="c16dm-b10c10" x="404" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c10" x="420" y="457" display="none">0</text>
+  <rect id="c16dm-b10c11" x="438" y="436" width="32" height="32" display="none"/><text id="c16dm-t10c11" x="454" y="457" display="none">0</text>
+  <rect id="c16dm-b11c0" x="64" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c0" x="80" y="491" display="none">0</text>
+  <rect id="c16dm-b11c1" x="98" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c1" x="114" y="491" display="none">0</text>
+  <rect id="c16dm-b11c2" x="132" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c2" x="148" y="491" display="none">0</text>
+  <rect id="c16dm-b11c3" x="166" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c3" x="182" y="491" display="none">0</text>
+  <rect id="c16dm-b11c4" x="200" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c4" x="216" y="491" display="none">0</text>
+  <rect id="c16dm-b11c5" x="234" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c5" x="250" y="491" display="none">0</text>
+  <rect id="c16dm-b11c6" x="268" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c6" x="284" y="491" display="none">0</text>
+  <rect id="c16dm-b11c7" x="302" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c7" x="318" y="491" display="none">0</text>
+  <rect id="c16dm-b11c8" x="336" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c8" x="352" y="491" display="none">0</text>
+  <rect id="c16dm-b11c9" x="370" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c9" x="386" y="491" display="none">0</text>
+  <rect id="c16dm-b11c10" x="404" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c10" x="420" y="491" display="none">0</text>
+  <rect id="c16dm-b11c11" x="438" y="470" width="32" height="32" display="none"/><text id="c16dm-t11c11" x="454" y="491" display="none">0</text>
+  </g>
+  <g id="c16dm-blocks"></g>
+  <text x="64" y="535" font-size="11" fill="#5a6272">行 = 序列 A 前缀，列 = 序列 B 前缀；数值为 SW 得分（match=+2 / mismatch=−1 / gap=−2）</text>
+  <text x="700" y="110" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">波前宽度曲线</text>
+  <text x="524" y="124" font-size="11" fill="#5a6272">格子数</text>
+  <line x1="520" y1="130" x2="520" y2="330" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="520" y1="330" x2="880" y2="330" stroke="#5a6272" stroke-width="1.1"/>
+  <polyline id="c16dm-curve" points="545.7,285.0 597.1,240.0 648.6,195.0 700.0,150.0 751.4,195.0 802.9,240.0 854.3,285.0" fill="none" stroke="#2456c4" stroke-width="2.2"/>
+  <line id="c16dm-cmark" x1="545.7" y1="130" x2="545.7" y2="330" stroke="#b3261e" stroke-width="1.6"/>
+  <circle id="c16dm-cdot" cx="545.7" cy="285" r="4" fill="#b3261e"/>
+  <text id="c16dm-cdlabel" x="552" y="146" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">d=0（下一步）</text>
+  <text id="c16dm-ymax" x="512" y="154" font-size="11" fill="#5a6272" text-anchor="end">4</text>
+  <text id="c16dm-xend" x="880" y="348" font-size="11" fill="#8a91a0" text-anchor="end">d=6</text>
+  <text x="700" y="364" font-size="11" fill="#5a6272" text-anchor="middle">波前序号 d（T&gt;1 时为块级波前）</text>
+  <text x="520" y="400" fill="#5a6272">曲线峰值 = 最宽波前的格子数；曲线下面积 = mn</text>
+  <text id="c16dm-score" x="520" y="428" font-size="13" font-weight="bold" fill="#163a86">全表最优得分 = 6（格 (2,2)）</text>
+  <text id="c16dm-wave" x="520" y="456" fill="#5a6272">当前波前宽度 w = 1</text>
+</svg>
+</div>
+<p class="cap"><b>图 16-4</b>｜动态步进器。左表按波前推进：橙色是刚完成的波前（其格子互相独立、同时算完），绿色是更早已就绪的格子，红框标出全表最优得分格。右侧曲线是当前粒度（格级或块级）的宽度曲线，红色游标标出当前 \(d\)。把 \(T\) 从 1 拖到 2，观察波前数从 \(m+n-1\) 掉到 \(\lceil m/T\rceil+\lceil n/T\rceil-1\)、同步开销卡片随之下降——这就是 §5.2 的跷跷板。数值由页面内 JS 按 §6 口径实时计算，与 python 串行 DP 逐格一致。</p>
+
+<h3>8.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>预置「3×12 瘦长」</b>：曲线又长又矮，峰值 3；播放时大部分帧只填 3 个格子。对照「8×8 方阵」的三角形——瘦表的平台不是优势，是低峰值的延长。</li>
+  <li><b>预置「8×8 T=2 分块」</b>：波前数从 15 掉到 7，同步开销卡片减半还多；但每帧一次性填一整块对角线（最多 16 格），块内其实走了 4 步局部波前——同步省在明处，串行藏在暗处。</li>
+  <li><b>盯住首尾两帧</b>：无论表多大，第一帧和最后一帧都只有 1 个格子。梯形曲线的两个底角永远是串行点，这是波前并行的结构性税。</li>
+</ol>
+
+<h2 id="eng">9. 工程侧栏：生物信息学、LLM 与 scan 对比</h2>
+
+<div class="eng">
+<h3>9.1 生物信息学的真实做法：batch，不是单表波前</h3>
+<p>GPU Smith-Waterman 的代表性工具——CUDASW++（Liu et al., 2009）与 CUDASW++ 3.0（Liu, Wirawan &amp; Schmidt, 2013）、NVIDIA 的 NVBIO 库——面对的都是「一条查询 × 整个蛋白数据库」的搜索：把<b>数据库序列</b>分给线程/warp，每个线程对一条序列做（SIMD 化的）比对，表与表之间零同步。CUDASW++ 3.0 进一步把 CPU SIMD 与 GPU 耦合起来并发搜索。</p>
+<div class="infer">「单表波前不划算、生产工具主要靠表间 batch」是本章 §3–§5 账目（峰值宽度 ≪ GPU 容量、同步开销 × 波前数）与上述论文公开设计取向共同支持的判断；论文报告的具体加速数字请以其原文为准，本页不转述未核对的实测值。</div>
+<h3>9.2 动态规划在 LLM 里的影子</h3>
+<p>同类依赖结构出现在：constrained decoding / beam search 的「步 × 候选」格子表、编辑距离型奖励模型、以及某些对齐/去重管线里的 DTW。它们的共同点是<b>表太小</b>（几十 × 几百），按 §3 的容量账，单表上 GPU 连一个 SM 都喂不满；实践里要么留在 CPU，要么把成千上万个请求 batch 起来（又回到策略④）。</p>
+<div class="infer">「LLM 管线中的 DP 规模通常太小、GPU 收益有限」是基于典型 beam 宽度（个位数到几十）与序列长度（千级）的量级判断，非实测结论。</div>
+<h3>9.3 与 scan 的关系：为什么 SSM 能并行而 Smith-Waterman 不能</h3>
+<p>这是本章最重要的概念落点。一维线性递推 \(h_t = a_t h_{t-1} + b_t\) 可以写成<b>幺半群 scan</b>：元素是 \((a,b)\) 对，结合律 \((a_1,b_1)\circ(a_2,b_2)=(a_1 a_2,\; a_1 b_2 + b_1)\) 成立，于是第 11 章的 Blelloch/Hillis-Steele 骨架用 \(O(\log n)\) 步完全并行——Mamba/SSD 的 chunkwise 递推正是这条路（见<a href="../misc/llm-arch-evolution.html">LLM 架构演进报告</a>）。</p>
+<p>二维 DP 能不能照抄？形式上可以：把「一整行」看作状态，行转移是一个 max-plus 矩阵算子，矩阵乘法满足结合律，于是可以对 \(m\) 行做 scan。<b>但账不对</b>：</p>
+<div class="infer">一维递推的幺半群元素是 \(O(1)\) 大小的 \((a,b)\) 对，组合一次 \(O(1)\)；二维 DP 的行转移算子是 \(n\) 维 max-plus 矩阵（下双对角结构），组合一次至少 \(O(n^2)\)。对 \(m\) 行做 scan 要 \(O(mn^2)\) 的总 work，比串行 \(O(mn)\) 还贵一个 \(n\) 倍——「能 scan」不等于「值得 scan」。SSM 能并行是因为状态小（或结构化到可压缩），Smith-Waterman 不能是因为行算子太大。这个对比是作者的分析，非原书内容。</div>
+<h3>9.4 Hopper cluster / distributed shared memory 的想象空间</h3>
+<p>分块波前的 halo 目前走 global memory 往返（写回 → 下一波前读入）。Hopper 的 thread block cluster 允许同一 cluster 内的 block 通过 distributed shared memory 直接读对方的 smem（见<a href="pmpp-c24-advanced-practices.html">第 24 章</a>与 CUDA Programming Guide 的 cluster 章节）。</p>
+<div class="infer">理论上，把相邻块放进同一 cluster（ portable 上限 8 block），块级波前的 halo 交换可以省掉 global 往返、降低同步成本，从而把 §5.2 的最优 \(T\) 推小、并行度推高。但 cluster 尺寸有限、跨 cluster 仍要走 global，收益量级需要实测——本机无 Hopper，此为方向性推断。</div>
+<h3>9.5 接续阅读</h3>
+<p><a href="pmpp-c01-introduction.html">第 1 章</a>（Amdahl：本章 §4 的理论框架）· <a href="pmpp-c04-arch-scheduling.html">第 4 章</a>（occupancy：策略②的驻留硬限）· <a href="pmpp-c11-scan.html">第 11 章</a>（scan 幺半群：§9.3 的对照对象）· <a href="pmpp-c17-graph-traversal.html">第 17 章</a>（BFS 前沿：不规则版的「波前」，负载不均更严重）· <a href="pmpp-c22-cluster.html">第 22 章</a>（streams 与异步重叠：把 host 循环藏到 GPU 执行背后）。</p>
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>为什么同一条反对角线 \(i+j=d\) 上的格子可以并行？<span class="ans">→ 三个依赖 \(H[i-1][j]\)、\(H[i][j-1]\)、\(H[i-1][j-1]\) 的 \(i+j\) 分别是 \(d-1,d-1,d-2\)，全部严格更小，波前内零依赖（§2，图 16-1）。</span></li>
+  <li>写出波前宽度闭式与总波前数。<span class="ans">→ \(w(d)=\min(d+1,m,n,m+n-1-d)\)，\(d=0..m+n-2\)，共 \(m+n-1\) 条；宽度之和 = \(mn\)（§2.1，python 对 1..12 全枚举核对 0 失配）。</span></li>
+  <li>4×4 与 3×6 的宽度序列各是什么？<span class="ans">→ [1,2,3,4,3,2,1]，7 条 16 格；[1,2,3,3,3,3,2,1]，8 条 18 格（§2.2）。</span></li>
+  <li>m=n=1024 的平均并行度是多少？相对 H100 容量意味着什么？<span class="ans">→ 1048576/2047 = 512.25 ≈ min/2；峰值 1024 线程 = 32 warp，仅占 H100 8448 个 warp 槽的 0.379%——单表喂不饱 GPU（§3）。</span></li>
+  <li>为什么逐波前 launch 对 1024² 的表可能是负加速？<span class="ans">→ 2047 次同步 × 5 µs = 10.235 ms，已超过串行 CPU 填全表的 ~5.24 ms（两个成本均为量级假设，挂推断）；同步开销吃掉全部步数收益（§4.1）。</span></li>
+  <li>分块边长 T 的最优量级由什么决定？<span class="ans">→ \(T_{\text{opt}}\approx\sqrt{c_{\text{sync}}/c_{\text{cell}}}\)；按 5 µs / 5 ns 假设 ≈ 31.6，取 T=32，模型时间从 10.25 ms 降到 0.64 ms（§5.2）。</span></li>
+  <li>波前并行会改变 DP 的数值结果吗？什么时候回溯路径会变？<span class="ans">→ 不会，依赖顺序被严格尊重，60 组随机用例逐格等价；tie-break 规则不同或块内近似会让同分格子选不同路径——得分相同、路径不同不是 bug（§6 陷阱、§7.1）。</span></li>
+  <li>为什么一维 SSM 递推能 scan 并行，二维 Smith-Waterman 不能（值得）？<span class="ans">→ 一维幺半群元素是 O(1) 的 (a,b) 对；二维行转移是 n 维 max-plus 矩阵，组合一次 O(n²)，scan 总 work O(mn²) 反而更贵（§9.3，推断）。</span></li>
+  <li>生产级 GPU 序列比对的并行度真正来自哪里？<span class="ans">→ 表间 batch：一条查询对数据库上万条序列，每表一个线程/block，表内零全局同步（§5.3、§9.1，CUDASW++/NVBIO）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>瘦表手算。</b>对 \(m=5,n=9\)：(a) 写出全部波前宽度序列；(b) 总波前数、格子数、平均并行度；(c) 平台有几条波前？(d) 按 5 µs/次估，逐波前 launch 的纯同步开销是多少？</li>
+  <li><b>T 的权衡。</b>沿用 §5.2 模型（\(c_{\text{sync}}=5\,\mu s\)、\(c_{\text{cell}}=5\,ns\)，块内单线程串行），对 \(N=2048\)：(a) 求 \(T=1\) 与 \(T=32\) 的模型时间；(b) 求 \(T_{\text{opt}}\) 的连续近似；(c) \(T=32\) 相对 \(T=1\) 改善多少倍？(d) 为什么 \(T=256\) 反而更慢？</li>
+  <li><b>SW 手算。</b>A = "GAT"，B = "GTT"，match=+2 / mismatch=−1 / gap=−2（线性 gap，局部比对）。(a) 按波前顺序填出 3×3 表；(b) 最优得分与位置；(c) 回溯路径与对应比对；(d) 这张表有几条波前、宽度序列是什么？</li>
+  <li><b>概念辨析。</b>有人说：「二维 DP 的行转移满足结合律，所以可以像 scan 一样 O(log m) 步并行，波前是过时技术。」用 §9.3 的 work 账反驳，并说明一维线性递推为什么没有这个问题。</li>
+  <li><b>容量账。</b>(a) 256×256 的单表在 H100 上峰值波前占多少线程槽（表 0-1）？(b) 若同时比对 10000 张这样的表（batch），峰值需求是多少线程？(c) 用这两个数字解释策略④为什么是生产答案。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) \(w(d)=\min(d+1,5,9,13-d)\)：<b>[1,2,3,4,5,5,5,5,5,4,3,2,1]</b>。(b) 13 条波前、45 格，平均并行度 \(45/13\approx\mathbf{3.46}\)。(c) 平台 \(n-m+1=9-5+1=\mathbf{5}\) 条（d=4..8，宽度恒 5）。(d) \(13\times5\,\mu s=\mathbf{65\,\mu s}\)。注意平均并行度 3.46 连一条 warp 的 1/9 都不到——小瘦表上 GPU 纯属浪费。</li>
+  <li>(a) \(T=1\)：波前数 \(2\times2048-1=4095\)，每波前 \(1\times5+5000=5005\,ns\)，共 \(4095\times5005=20495475\,ns\approx\mathbf{20.50\,ms}\)。\(T=32\)：每维 64 块、127 条波前，每波前 \(1024\times5+5000=10120\,ns\)，共 \(127\times10120=1285240\,ns\approx\mathbf{1.285\,ms}\)。(b) \(T_{\text{opt}}\approx\sqrt{5000/5}=\sqrt{1000}\approx\mathbf{31.6}\)，取 2 的幂 32。(c) \(20495.47/1285.24\approx\mathbf{15.9}\) 倍（模型账，非实测）。(d) \(T=256\)：每维 8 块、15 条波前，但每波前块内串行 \(256^2\times5=327680\,ns\)，共 \(15\times332680\approx4.99\,ms\)——块内串行 \(T^2\) 增长压过了同步次数的下降，跷跷板过头。</li>
+  <li>(a) 波前 d=0：(0,0) G/G → 2。d=1：(0,1) G/T → max(0,−1,−2,0)=0；(1,0) A/G → 0。d=2：(0,2) G/T → 0；(1,1) A/T → max(0,2−1,−2,−2)=1；(2,0) T/G → 0。d=3：(1,2) A/T → max(0,0−1,−2,1−2)=0；(2,1) T/T → max(0,0+2,1−2,−2)=2。d=4：(2,2) T/T → max(0,1+2,0−2,2−2)=3。表：<b>[[2,0,0],[0,1,0],[0,2,3]]</b>。(b) 得分 <b>3</b>，在 (2,2)。(c) 回溯 (2,2)=3 ← 左上 (1,1)=1 加 match+2 ← 左上 (0,0)=2 加 match+2 ← 边界 0。比对 <b>G–G, A–T, T–T</b>，得分 2−1+2=3。(d) 5 条波前，宽度 [1,2,3,2,1]。python 复核输出与手算一致（§6 同口径代码）。</li>
+  <li>结合律成立不代表 scan 划算。行转移算子是 \(n\) 维 max-plus 矩阵，scan 的每次组合要 \(O(n^2)\) work，\(m\) 行共 \(O(mn^2)\)——比串行 \(O(mn)\) 贵 \(n\) 倍，也比波前的 \(O(mn)\) work + \(O(m+n)\) 步贵。一维线性递推 \(h_t=a_t h_{t-1}+b_t\) 的幺半群元素是 \(O(1)\) 的 \((a,b)\) 对，组合 \(O(1)\)，scan 总 work \(O(n)\)、步数 \(O(\log n)\)，两头都赢。<b>判据不是「有没有结合律」，而是「组合一次的成本 × 组合次数」是否小于串行 work</b>。（§9.3，推断标注处）</li>
+  <li>(a) 峰值宽度 256 线程，H100 线程槽 270336（表 0-1：132 SM × 2048），占比 \(256/270336\approx\mathbf{0.095\%}\)。(b) batch 10000 张表：峰值需求 \(10000\times256=2{,}560{,}000\) 线程，是线程槽的 ~9.5 倍——GPU 被完全填满，还要排队分批。(c) 单表波前把并行度锁死在 min(m,n)=256，机器 99.9% 闲置；batch 把「表间独立」变成并行来源，需求瞬间超过供给。<b>同一台机器、同一个算法，换并行来源就从 0.095% 变成满载</b>——这就是策略④是生产答案的原因。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 16 章 Wavefront</b>（第 5 版新增章；仅有出版社章节标题与要点说明，原书正文未获取，本章内容为原创中文教学，引用只到章级）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Cooperative Groups、<code>grid.sync()</code>、<code>cudaLaunchCooperativeKernel</code>、Thread Block Clusters / Distributed Shared Memory。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>Smith, T. F. &amp; Waterman, M. S. <i>Identification of Common Molecular Subsequences</i>. Journal of Molecular Biology 147:195–197, 1981 — 局部比对递推的原始出处。<a href="https://doi.org/10.1016/0022-2836(81)90087-5">doi:10.1016/0022-2836(81)90087-5</a>。</li>
+  <li>Needleman, S. B. &amp; Wunsch, C. D. <i>A General Method Applicable to the Search for Similarities in the Amino Acid Sequence of Two Proteins</i>. Journal of Molecular Biology 48:443–453, 1970 — 全局比对。<a href="https://doi.org/10.1016/0022-2836(70)90057-4">doi:10.1016/0022-2836(70)90057-4</a>。</li>
+  <li>Liu, Y., Maskell, D. L. &amp; Schmidt, B. <i>CUDASW++: optimizing Smith-Waterman sequence database searches for CUDA-enabled graphics processing units</i>. BMC Research Notes 2:73, 2009 — GPU 序列比对的表间并行路线。<a href="https://doi.org/10.1186/1756-0500-2-73">doi:10.1186/1756-0500-2-73</a>。</li>
+  <li>Liu, Y., Wirawan, A. &amp; Schmidt, B. <i>CUDASW++ 3.0: accelerating Smith-Waterman protein database search by coupling CPU and GPU SIMD instructions</i>. BMC Bioinformatics 14:117, 2013。<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3637623/">pmc.ncbi.nlm.nih.gov/articles/PMC3637623</a>。</li>
+  <li>NVIDIA. <i>NVBIO: CUDA-accelerated bioinformatics library</i>。<a href="https://github.com/NVBIO/nvbio">github.com/NVBIO/nvbio</a>。</li>
+  <li>本仓库：<a href="pmpp-t0-overview.html">第 0 篇</a>（表 0-1 / 0-2 硬件常数）、<a href="pmpp-c01-introduction.html">第 1 章</a>（Amdahl）、<a href="pmpp-c11-scan.html">第 11 章</a>（scan 幺半群）、<a href="../misc/llm-arch-evolution.html">LLM 架构演进报告</a>（SSM/Mamba 递推的并行化脉络）。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c17-graph-traversal.html">第 17 章 Graph traversal</a>——BFS 的前沿（frontier）是「不规则版的波前」：每层宽度不再服从漂亮的梯形闭式，而是由图结构决定，负载不均与原子冲突成为主角。本章的「分层拓扑序」思想原样继承，但账要重新算。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 16 章（第 5 版新增章，主题依据出版社章节标题与要点说明；原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var SEQ_A = 'GATTACAGATCA', SEQ_B = 'GATCAGAATCAG';
+  var MATCH = 2, MIS = -1, GAP = -2, SYNC_US = 5;
+  var step = 0, timer = null;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  // 闭式波前宽度（与 §2 python 枚举核对一致）
+  function widths(m, n) {
+    var a = [], d;
+    for (d = 0; d < m + n - 1; d++) a.push(Math.min(d + 1, m, n, m + n - 1 - d));
+    return a;
+  }
+
+  // SW 局部比对，按波前顺序填表（数值与行优先串行逐格一致）
+  function dp(m, n, match, mis, gap) {
+    var H = [], i, j, d;
+    for (i = 0; i < m; i++) { H.push([]); for (j = 0; j < n; j++) H[i].push(0); }
+    for (d = 0; d < m + n - 1; d++) {
+      for (i = Math.max(0, d - n + 1); i <= Math.min(m - 1, d); i++) {
+        j = d - i;
+        var diag = (i > 0 && j > 0 ? H[i - 1][j - 1] : 0) + (SEQ_A.charAt(i) === SEQ_B.charAt(j) ? match : mis);
+        var up = (i > 0 ? H[i - 1][j] : 0) + gap;
+        var left = (j > 0 ? H[i][j - 1] : 0) + gap;
+        H[i][j] = Math.max(0, diag, up, left);
+      }
+    }
+    var score = 0, bi = 0, bj = 0;
+    for (i = 0; i < m; i++) for (j = 0; j < n; j++) if (H[i][j] > score) { score = H[i][j]; bi = i; bj = j; }
+    return { H: H, score: score, bi: bi, bj: bj };
+  }
+
+  // 波前列表：T=1 为格级；T>1 为块级（每波前 = 若干整块的全部格子）
+  function buildWaves(m, n, T) {
+    var ws = [], d, i, j, bx, by, cs;
+    if (T <= 1) {
+      for (d = 0; d < m + n - 1; d++) {
+        cs = [];
+        for (i = Math.max(0, d - n + 1); i <= Math.min(m - 1, d); i++) cs.push([i, d - i]);
+        ws.push(cs);
+      }
+    } else {
+      var nbx = Math.ceil(m / T), nby = Math.ceil(n / T);
+      for (d = 0; d < nbx + nby - 1; d++) {
+        cs = [];
+        for (bx = Math.max(0, d - nby + 1); bx <= Math.min(nbx - 1, d); bx++) {
+          by = d - bx;
+          for (i = bx * T; i < Math.min(m, (bx + 1) * T); i++)
+            for (j = by * T; j < Math.min(n, (by + 1) * T); j++) cs.push([i, j]);
+        }
+        ws.push(cs);
+      }
+    }
+    return ws;
+  }
+  function waveIndex(i, j, T) { return T <= 1 ? i + j : Math.floor(i / T) + Math.floor(j / T); }
+
+  function render() {
+    var m = parseInt(g('c16s-m').value, 10);
+    var n = parseInt(g('c16s-n').value, 10);
+    var T = parseInt(g('c16s-t').value, 10);
+    txt('c16v-m', String(m)); txt('c16v-n', String(n));
+    txt('c16v-t', T === 1 ? '1（格级）' : String(T));
+
+    var ws = buildWaves(m, n, T), W = ws.length;
+    if (step > W) step = W;
+    var res = dp(m, n, MATCH, MIS, GAP);
+    var i, j, done = 0;
+    for (i = 0; i < 12; i++) {
+      for (j = 0; j < 12; j++) {
+        var show = i < m && j < n;
+        var bid = 'c16dm-b' + i + 'c' + j, tid = 'c16dm-t' + i + 'c' + j;
+        set(bid, 'display', show ? 'inline' : 'none');
+        set(tid, 'display', show ? 'inline' : 'none');
+        if (!show) continue;
+        var wi = waveIndex(i, j, T);
+        var filled = wi < step, cur = wi === step - 1;
+        var best = filled && i === res.bi && j === res.bj;
+        set(bid, 'fill', cur ? '#fbe3cc' : (filled ? '#d9f0e2' : '#eef3fc'));
+        set(bid, 'stroke', best ? '#b3261e' : (cur ? '#e8862a' : (filled ? '#2f9e63' : '#c9d2e0')));
+        set(bid, 'stroke-width', (cur || best) ? '2' : '1');
+        txt(tid, filled ? String(res.H[i][j]) : '·');
+        set(tid, 'font-weight', best ? 'bold' : 'normal');
+        if (filled) done++;
+      }
+    }
+    for (j = 0; j < 12; j++) {
+      set('c16dm-cl' + j, 'display', j < n ? 'inline' : 'none');
+      txt('c16dm-cl' + j, SEQ_B.charAt(j));
+    }
+    for (i = 0; i < 12; i++) {
+      set('c16dm-rl' + i, 'display', i < m ? 'inline' : 'none');
+      txt('c16dm-rl' + i, SEQ_A.charAt(i));
+    }
+
+    // 块边界（T>1 时叠加粗线框）
+    var bh = '', bx, by;
+    if (T > 1) {
+      for (bx = 0; bx < Math.ceil(m / T); bx++) {
+        for (by = 0; by < Math.ceil(n / T); by++) {
+          var bw = Math.min(T, m - bx * T) * 34 - 2, bhh = Math.min(T, n - by * T) * 34 - 2;
+          bh += '<rect x="' + (64 + bx * T * 34) + '" y="' + (96 + by * T * 34) + '" width="' + bw + '" height="' + bhh + '" fill="none" stroke="#163a86" stroke-width="1.6" rx="3"/>';
+        }
+      }
+    }
+    g('c16dm-blocks').innerHTML = bh;
+
+    // 宽度曲线与游标
+    var ww = [], maxW = 1, k;
+    for (k = 0; k < W; k++) { ww.push(ws[k].length); if (ws[k].length > maxW) maxW = ws[k].length; }
+    var pts = [], xd, yd;
+    for (k = 0; k < W; k++) {
+      xd = 520 + (k + 0.5) * 360 / W;
+      yd = 330 - ww[k] / maxW * 180;
+      pts.push(xd.toFixed(1) + ',' + yd.toFixed(1));
+    }
+    set('c16dm-curve', 'points', pts.join(' '));
+    var cd = Math.max(step - 1, 0);
+    var mx = 520 + (cd + 0.5) * 360 / W, my = 330 - ww[cd] / maxW * 180;
+    set('c16dm-cmark', 'x1', mx.toFixed(1)); set('c16dm-cmark', 'x2', mx.toFixed(1));
+    set('c16dm-cdot', 'cx', mx.toFixed(1)); set('c16dm-cdot', 'cy', my.toFixed(1));
+    txt('c16dm-cdlabel', 'd=' + cd + (step === 0 ? '（下一步）' : ''));
+    set('c16dm-cdlabel', 'x', Math.min(mx + 6, 790).toFixed(1));
+    set('c16dm-cdlabel', 'y', Math.max(my - 10, 142).toFixed(1));
+    txt('c16dm-ymax', String(maxW));
+    set('c16dm-ymax', 'y', String(330 - 180 + 4));
+    txt('c16dm-xend', 'd=' + (W - 1));
+    txt('c16dm-score', '全表最优得分 = ' + res.score + '（格 (' + res.bi + ',' + res.bj + ')）');
+    var curW = step > 0 ? ws[step - 1].length : ws[0].length;
+    txt('c16dm-wave', '当前波前宽度 w = ' + curW + (step === 0 ? '（即将推进 d=0）' : '（d=' + (step - 1) + ' 刚完成）'));
+
+    // 输出卡片
+    var avg = m * n / W;
+    var html = '';
+    html += card('当前波前宽度', String(curW), step > 0 ? '刚完成的波前 d=' + (step - 1) : '下一波 d=0', '');
+    html += card('已完成格子', done + ' / ' + (m * n), '波前推进 ' + step + ' / ' + W + ' 步', done === m * n ? 'okv' : '');
+    html += card('总波前数', String(W), T > 1 ? '块级波前，T=' + T : '格级波前 m+n−1', '');
+    html += card('平均并行度', avg.toFixed(2), '= 理论步数加速比 mn/波前数', avg < 32 ? 'warnv' : '');
+    html += card('峰值宽度', String(maxW), '最宽波前的格子数（可并行线程数）', maxW < 32 ? 'warnv' : '');
+    html += card('同步次数', String(W), '每波前一次 launch 或 grid.sync', '');
+    html += card('同步开销（估）', (W * SYNC_US / 1000).toFixed(3) + ' ms', '按 5 µs/次量级假设，非实测', W * SYNC_US / 1000 > 1 ? 'warnv' : '');
+    g('c16dm-out').innerHTML = html;
+
+    if (step === 0) {
+      txt('c16dm-note', '初始：边界外一圈视为 0，尚未填任何格子。第一条波前 d=0 只有 (0,0) 一格——并行度 1，纯串行起点。');
+    } else if (step < W) {
+      txt('c16dm-note', T <= 1
+        ? '不变量：波前 d=' + (step - 1) + ' 完成后，所有 i+j≤' + (step - 1) + ' 的格子已就绪；下一波 d=' + step + ' 含 ' + ws[step].length + ' 格，互相独立、可同时计算。'
+        : '不变量：块级波前 ' + (step - 1) + ' 完成后，所有 bx+by≤' + (step - 1) + ' 的块已整块就绪（块内按局部波前填完）；下一块波前含 ' + ws[step].length + ' 格。同步省在块间，串行藏在块内。');
+    } else {
+      txt('c16dm-note', '全部 ' + W + ' 条波前完成，' + (m * n) + ' 格就绪，最优得分 ' + res.score + '。注意首尾波前宽度都是 1——梯形曲线的两个底角永远是串行点，这是波前并行的结构性税。');
+    }
+  }
+
+  function go(d) {
+    var m = parseInt(g('c16s-m').value, 10), n = parseInt(g('c16s-n').value, 10), T = parseInt(g('c16s-t').value, 10);
+    var W = buildWaves(m, n, T).length;
+    step = Math.max(0, Math.min(W, step + d));
+    render();
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c16p-play').textContent = '播放'; } }
+
+  g('c16p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c16p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c16p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c16p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    var m = parseInt(g('c16s-m').value, 10), n = parseInt(g('c16s-n').value, 10), T = parseInt(g('c16s-t').value, 10);
+    if (step >= buildWaves(m, n, T).length) step = 0;
+    g('c16p-play').textContent = '暂停';
+    timer = setInterval(function () {
+      var m2 = parseInt(g('c16s-m').value, 10), n2 = parseInt(g('c16s-n').value, 10), T2 = parseInt(g('c16s-t').value, 10);
+      if (step >= buildWaves(m2, n2, T2).length) { stop(); } else { go(1); }
+    }, 240);
+  });
+  function onSlide() { stop(); step = 0; render(); }
+  g('c16s-m').addEventListener('input', onSlide);
+  g('c16s-n').addEventListener('input', onSlide);
+  g('c16s-t').addEventListener('input', onSlide);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = { teach4: [4, 4, 1], sq8: [8, 8, 1], thin: [3, 12, 1], tile8: [8, 8, 2] };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c16s-m').value = v[0]; g('c16s-n').value = v[1]; g('c16s-t').value = v[2];
+      stop(); step = 0; render();
+    });
+  }
+
+  // 测试钩子：供离线一致性校验（node/python 对照），不影响页面交互
+  if (typeof window !== 'undefined') {
+    window.__c16 = {
+      dp: dp, widths: widths,
+      waveWidths: function (m, n, T) {
+        var ws = buildWaves(m, n, T), a = [], k;
+        for (k = 0; k < ws.length; k++) a.push(ws[k].length);
+        return a;
+      }
+    };
+  }
+  render();
+})();
+</script>
+</body>
+</html>

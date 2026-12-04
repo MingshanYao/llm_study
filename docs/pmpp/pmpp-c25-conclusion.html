@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 25 章：Conclusion——五条主线、能力自查矩阵与你的下一步</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 25 章：Conclusion——五条主线、能力自查矩阵与你的下一步</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c24-advanced-practices.html">← 24 进阶实践</a>
+  <a class="here">25 结语</a>
+  <a href="pmpp-t0-overview.html">回到 0 全景图</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a class="here">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 25 章，全系列收尾）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 25 章 Conclusion</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a>的硬件常数表（表 0-1/0-2）与 roofline 账本，以及<a href="pmpp-c24-advanced-practices.html">第 24 章</a>的排查流程。本篇是全系列回顾，建议读完 1–24 章后再来；只读过部分章节也可以，用 §8 的评分卡定位缺口。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「我现在能独立做什么，下一步该读什么、练什么」。不做逐章复述，而是提炼<b>五条跨章不变量</b>、交付一张<b>12 项能力自查矩阵</b>、走一个<b>全流程 capstone</b>（判 bound → 分解 → tile/occupancy → 访存账 → kernel 骨架 → 下一步），并给出具体到文件与验收标准的阅读/练习路线。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 把 25 章压缩成<b>五条主线</b>——roofline 先行、结合律/独立性、访存层级、规整性、硬件约束即输入——各配跨章链接表与已验证的代表数字；② 交付<b>能力自查矩阵</b>：12 项可验证技能，每项有达标判据、权重与对应章节，配可交互评分卡 demo；③ 用 <b>fused RMSNorm + GEMV + top-k</b> capstone 走一遍全流程，每步都有 python3 复核的数字（H100 权重 262.144 MB、roofline 下界 78.25 µs、grid 受限占用率 23.67%）；④ 清算六个常见误解，给出文档 / 源码 / 练习三条<b>可执行</b>路线，并显式声明边界：未与原书正文核对、所有 kernel 未编译未运行、性能数字是规格推导而非实测。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#threads">五条主线：跨 25 章的不变量</a></li>
+  <li><a href="#ladder">访存层级的带宽阶梯：主线③的物理基础</a></li>
+  <li><a href="#matrix">能力自查矩阵：12 项可验证技能</a></li>
+  <li><a href="#capstone">综合 capstone：fused RMSNorm + GEMV + top-k</a></li>
+  <li><a href="#traps">六个常见误解清算</a></li>
+  <li><a href="#next">下一步读什么：文档、源码、练习</a></li>
+  <li><a href="#boundary">本系列的边界与诚实声明</a></li>
+  <li><a href="#demo">交互 demo：全系列能力自查评分卡</a></li>
+  <li><a href="#eng">工程侧栏：从本系列到真实工程</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="threads">1. 五条主线：跨 25 章的不变量</h2>
+
+<p>本章不做空泛总结，而是把 25 章里反复出现的判断压缩成<b>五条不变量</b>——遇到任何新问题，先过这五关，再决定写什么代码。每条主线给一张跨章链接表和一个<b>已用 python3 复核</b>的代表数字。图 25-1 是主线与章节的关系总览。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="五条主线与 25 章的关系图：每条主线一行，右侧列出支撑章节">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">五条主线：跨章不变量（芯片内数字为章号）</text>
+
+  <rect x="16" y="48" width="190" height="64" rx="8" fill="#eef3fc" stroke="#2456c4" stroke-width="1.2"/>
+  <text x="111" y="74" font-size="13" font-weight="bold" fill="#2456c4" text-anchor="middle">① 一切始于 roofline</text>
+  <text x="111" y="95" font-size="11" fill="#5a6272" text-anchor="middle">AI=F/B 决定你该修什么</text>
+  <text x="530" y="85" font-size="12" fill="#1a1f2e">先判 bound 再谈手段（GEMV AI=1）</text>
+  <rect x="16" y="130" width="190" height="64" rx="8" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="111" y="156" font-size="13" font-weight="bold" fill="#1f7a49" text-anchor="middle">② 并行=结合律/独立性</text>
+  <text x="111" y="177" font-size="11" fill="#5a6272" text-anchor="middle">找到它，就能并行</text>
+  <text x="530" y="167" font-size="12" fill="#1a1f2e">归约/scan/波前/前沿（scan work 差 5 倍）</text>
+  <rect x="16" y="212" width="190" height="64" rx="8" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2"/>
+  <text x="111" y="238" font-size="13" font-weight="bold" fill="#b05f10" text-anchor="middle">③ 层级决定算法形状</text>
+  <text x="111" y="259" font-size="11" fill="#5a6272" text-anchor="middle">tiling = 把工作集压进上一层</text>
+  <text x="530" y="249" font-size="12" fill="#1a1f2e">每跨一层带宽掉一个量级（§2 阶梯图）</text>
+  <rect x="16" y="294" width="190" height="64" rx="8" fill="#dfe6f6" stroke="#163a86" stroke-width="1.2"/>
+  <text x="111" y="320" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">④ 规整性比稀疏性值钱</text>
+  <text x="111" y="341" font-size="11" fill="#5a6272" text-anchor="middle">快在访存可预测，不在少算</text>
+  <text x="530" y="331" font-size="12" fill="#1a1f2e">ELL 利用率 37.5% 时反而多搬 2.67 倍</text>
+  <rect x="16" y="376" width="190" height="64" rx="8" fill="#f6f8fa" stroke="#5a6272" stroke-width="1.2"/>
+  <text x="111" y="402" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">⑤ 硬件约束是设计输入</text>
+  <text x="111" y="423" font-size="11" fill="#5a6272" text-anchor="middle">常数直接决定 tile 与线程映射</text>
+  <text x="530" y="413" font-size="12" fill="#1a1f2e">warp=32 / sector=32B / bank=32×4B</text>
+  <g fill="#fff" stroke="#c9d2e0">
+    <rect x="222" y="65" width="40" height="30" rx="6"/><rect x="270" y="65" width="40" height="30" rx="6"/><rect x="318" y="65" width="40" height="30" rx="6"/><rect x="366" y="65" width="40" height="30" rx="6"/><rect x="414" y="65" width="40" height="30" rx="6"/><rect x="462" y="65" width="40" height="30" rx="6"/>
+    <rect x="222" y="147" width="40" height="30" rx="6"/><rect x="270" y="147" width="40" height="30" rx="6"/><rect x="318" y="147" width="40" height="30" rx="6"/><rect x="366" y="147" width="40" height="30" rx="6"/><rect x="414" y="147" width="40" height="30" rx="6"/>
+    <rect x="222" y="229" width="40" height="30" rx="6"/><rect x="270" y="229" width="40" height="30" rx="6"/><rect x="318" y="229" width="40" height="30" rx="6"/><rect x="366" y="229" width="40" height="30" rx="6"/><rect x="414" y="229" width="40" height="30" rx="6"/><rect x="462" y="229" width="40" height="30" rx="6"/>
+    <rect x="222" y="311" width="40" height="30" rx="6"/><rect x="270" y="311" width="40" height="30" rx="6"/><rect x="318" y="311" width="40" height="30" rx="6"/>
+    <rect x="222" y="393" width="40" height="30" rx="6"/><rect x="270" y="393" width="40" height="30" rx="6"/><rect x="318" y="393" width="40" height="30" rx="6"/><rect x="366" y="393" width="40" height="30" rx="6"/><rect x="414" y="393" width="40" height="30" rx="6"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <g fill="#2456c4"><text x="242" y="85">0</text><text x="290" y="85">6</text><text x="338" y="85">18</text><text x="386" y="85">20</text><text x="434" y="85">23</text><text x="482" y="85">24</text></g>
+    <g fill="#2f9e63"><text x="242" y="167">10</text><text x="290" y="167">11</text><text x="338" y="167">16</text><text x="386" y="167">17</text><text x="434" y="167">21</text></g>
+    <g fill="#e8862a"><text x="242" y="249">2</text><text x="290" y="249">5</text><text x="338" y="249">7</text><text x="386" y="249">8</text><text x="434" y="249">19</text><text x="482" y="249">22</text></g>
+    <g fill="#163a86"><text x="242" y="331">6</text><text x="290" y="331">13</text><text x="338" y="331">15</text></g>
+    <g fill="#5a6272"><text x="242" y="413">3</text><text x="290" y="413">4</text><text x="338" y="413">5</text><text x="386" y="413">6</text><text x="434" y="413">23</text></g>
+  </g>
+  <text x="450" y="458" font-size="11" fill="#5a6272" text-anchor="middle">同一章可出现在多条主线上（如第 5、6 章）；章号链接见各主线小节与篇首目录</text>
+</svg>
+</div>
+<p class="cap"><b>图 25-1</b>｜五条主线与支撑章节。主线是本系列自拟的提炼，不是原书的组织结构。读法：拿到一个新问题，从上往下过五关——先算 AI 判 bound（①），再找结合律或独立性（②），然后决定把工作集压到哪一层（③），检查访存是否规整（④），最后用硬件常数定 tile 尺寸与线程映射（⑤）。§4 的 capstone 就是这个顺序的完整演示。</p>
+
+<h3>1.1 主线①：一切优化都始于 roofline</h3>
+
+<p><b>为什么存在：</b>优化手段分两类——减少搬运字节（tiling、融合、量化、稀疏化）与提高计算效率（Tensor Core、占用率、指令级并行）。<b>用错类别等于白干</b>：带宽瓶颈的 kernel 换 Tensor Core 一纳秒都不会快。所以第一步永远是算 \(\mathrm{AI}=F/B\)，对照脊点 \(\mathrm{AI}_{\text{ridge}}=P_{\text{peak}}/\beta\) 判 bound。这是第 0 篇 §7 定下的全系列账本。</p>
+
+<table>
+<tr><th>章</th><th>在这条主线上的贡献</th></tr>
+<tr><td><a href="pmpp-t0-overview.html">0 全景图</a></td><td>roofline 计算器与硬件常数表（表 0-1/0-2），全系列取数来源</td></tr>
+<tr><td><a href="pmpp-c06-performance.html">6 性能</a></td><td>合并访存与控制分歧：让实际带宽逼近 ceiling</td></tr>
+<tr><td><a href="pmpp-c18-deep-learning.html">18 深度学习</a></td><td>prefill 算力瓶颈 vs decode 带宽瓶颈的翻转账</td></tr>
+<tr><td><a href="pmpp-c20-electrostatic.html">20 静电势</a></td><td>O(N·M) 负载的高 AI 与 tiling 收益</td></tr>
+<tr><td><a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a></td><td>三级 tile 把 GEMM 的 AI 推到脊点之上</td></tr>
+<tr><td><a href="pmpp-c24-advanced-practices.html">24 进阶实践</a></td><td>排查顺序第一步：先判 bound，再选手段</td></tr>
+</table>
+
+<p><b>代表数字（已复核）：</b>脊点 FP32 三代为 <b>9.56 / 20.0 / 81.94</b> FLOP/B（A100 / H100 / 4090），BF16 Tensor 为 <b>153.0 / 295.2</b>（A100 / H100），全部由表 0-1 峰值 ÷ 表 0-2 带宽直接推出（<a href="pmpp-t0-overview.html#hw">表 0-1/0-2</a>）。decode GEMV 的 AI=1.0，比 H100 BF16 脊点低 <b>295 倍</b>——这就是「decode 吞吐几乎正比于显存带宽」的数学来源。</p>
+
+<h3>1.2 主线②：并行 = 找到结合律或独立性</h3>
+
+<p><b>为什么存在：</b>「能不能并行」不是态度问题，是代数问题。数据并行靠<b>独立性</b>（输出元素互不依赖）；归约与 scan 靠<b>结合律</b>（\((a\oplus b)\oplus c = a\oplus(b\oplus c)\)，于是可以重新括号化）；波前靠<b>反对角线独立</b>；图遍历靠<b>前沿内独立</b>。找不到这两样东西之一，就该考虑换分解（第 21 章）而不是硬写 kernel。</p>
+
+<table>
+<tr><th>章</th><th>在这条主线上的贡献</th></tr>
+<tr><td><a href="pmpp-c10-reduction.html">10 归约</a></td><td>结合律 → 树形重括号化；无分歧写法与 warp shuffle</td></tr>
+<tr><td><a href="pmpp-c11-scan.html">11 前缀和</a></td><td>scan 幺半群；Hillis-Steele 与 Blelloch 的 work/step 权衡</td></tr>
+<tr><td><a href="pmpp-c16-wavefront.html">16 波前</a></td><td>对角线依赖 → 反对角线独立集</td></tr>
+<tr><td><a href="pmpp-c17-graph-traversal.html">17 图遍历</a></td><td>BFS 前沿内独立；负载不均的代价</td></tr>
+<tr><td><a href="pmpp-c21-thinking.html">21 计算思维</a></td><td>分解策略决策树与 Amdahl 上限</td></tr>
+</table>
+
+<p><b>代表数字（已复核，口径与<a href="pmpp-c11-scan.html">第 11 章</a>及 <code>scripts/pmpp_checks.py</code> 一致）：</b>\(N=1024\) 的 inclusive scan：Hillis-Steele 走 \(\log_2 N=10\) 步、总 work \(N\log_2 N-(N-1)=9217\) 次加法（每轮只有 \(N-2^d\) 个线程真正做加法，越界的那些被守卫掉）；Blelloch 走 20 步（上扫 10 + 下扫 10）、总 work \(2(N-1)=2046\) 次。<b>work 差 4.50 倍</b>。步数少 ≠ 更快：work 决定总能耗与吞吐占用，step 决定关键路径长度，线程充裕时选 Blelloch，线程稀缺（每步都要塞满机器）时 HS 的短关键路径反而有利。归约同理：串行 1023 步 → 树形 10 步 → warp 内 shuffle 只要 5 步。</p>
+
+<h3>1.3 主线③：访存层级决定算法形状</h3>
+
+<p><b>为什么存在：</b>register → smem → L2 → HBM → NVLink/PCIe → IB，每跨一层带宽掉约一个量级（§2 给出阶梯图与推导）。<b>tiling 的本质不是「分块」，而是把工作集压进上一层</b>：卷积/模板的 halo tile（第 7、8 章）、GEMM 的三级 tile（第 23 章）、多卡的通信分桶（第 19、22 章）全是同一件事在不同层级上的重演。算法形状（tile 多大、循环怎么嵌套、通信怎么分桶）由层级容量与带宽反推，而不是先写算法再想访存。</p>
+
+<table>
+<tr><th>章</th><th>在这条主线上的贡献</th></tr>
+<tr><td><a href="pmpp-c02-heterogeneous.html">2 异构并行</a></td><td>PCIe 搬运 vs kernel 时间的盈亏账</td></tr>
+<tr><td><a href="pmpp-c05-memory-locality.html">5 内存·tiling</a></td><td>smem tiling 与 bank conflict；访存量闭式</td></tr>
+<tr><td><a href="pmpp-c07-convolution.html">7 卷积</a> / <a href="pmpp-c08-stencil.html">8 模板</a></td><td>halo 开销比 \(((T+2r)/T)^d\)：tile 太小 halo 吃掉收益</td></tr>
+<tr><td><a href="pmpp-c19-multi-gpu.html">19 多GPU API</a></td><td>NVLink/IB 层级上的集合通信原语与通信量</td></tr>
+<tr><td><a href="pmpp-c22-cluster.html">22 异构集群</a></td><td>streams 流水：把 H2D/kernel/D2H 压到不同层级上重叠</td></tr>
+</table>
+
+<p><b>代表数字（已复核）：</b>A100 的 HBM 带宽 2039 GB/s 是 PCIe Gen4 ×16 单向理论值 32 GB/s 的 <b>63.7 倍</b>（表 0-2）；smem 聚合理想带宽 \(108\,\text{SM}\times128\,\text{B/clk}\times1.41\,\text{GHz}=19.49\,\text{TB/s}\)，约为 HBM 的 <b>9.6 倍</b>（推导见 §2，属推断口径）。8 卡 ring All-Reduce 一个 256 MB 桶：每卡收发 \(2\times\frac{7}{8}\times256=448\,\text{MB}\)，按 NVLink 单向 300 GB/s 需 <b>1.493 ms</b>——层级越低，同样的字节越贵。</p>
+
+<h3>1.4 主线④：规整性比稀疏性更值钱</h3>
+
+<p><b>为什么存在：</b>GPU 的带宽是按<b>连续、可预测</b>的访问模式设计的（32 B sector、128 B cache line、合并访存）。稀疏化减少了 FLOPs，但如果访存变得随机、行长不齐，<b>分母（有效搬运字节）反而膨胀</b>。ELL/2:4/block-sparse 之所以快，不是因为少算了，而是因为访存重新可预测：ELL 定长行、2:4 固定 4 选 2 的硬件约束、block-sparse 以整块为单位跳过。radix sort（第 13 章）胜过比较排序也是同一逻辑：访存模式规整、pass 数可预测。</p>
+
+<table>
+<tr><th>章</th><th>在这条主线上的贡献</th></tr>
+<tr><td><a href="pmpp-c06-performance.html">6 性能</a></td><td>stride → 32 B sector 利用率：不规整访存的量化代价</td></tr>
+<tr><td><a href="pmpp-c13-sorting.html">13 排序</a></td><td>radix sort 的规整 pass 结构；top-k 路由</td></tr>
+<tr><td><a href="pmpp-c15-sparse.html">15 稀疏矩阵</a></td><td>CSR/ELL/COO 取舍；行倾斜与负载均衡</td></tr>
+</table>
+
+<p><b>代表数字（已复核）：</b>8 行矩阵，每行非零数 \([3,1,4,2,8,1,2,3]\)，共 24 个非零。ELL 按最长行 8 对齐 → 64 个槽位，<b>利用率 24/64 = 37.5%</b>，搬运与计算都放大 <b>2.67 倍</b>。行倾斜越严重 ELL 越亏，此时要么 CSR + 负载均衡分解（第 15/17 章），要么按行长分桶。反面参照：2:4 结构化稀疏把 A100 BF16 峰值从 312 抬到 624 TFLOPS（第 0 篇 §4 的稠密/稀疏口径说明），前提是权重满足硬件约束——<b>规整性是拿到翻倍峰值的门票</b>。</p>
+
+<h3>1.5 主线⑤：硬件约束是设计输入而非事后限制</h3>
+
+<p><b>为什么存在：</b>warp=32、sector=32 B、bank=32×4 B、每 SM 的 smem/寄存器/线程上限、mma 指令形状——这些不是「写完 kernel 再检查有没有违反」的限制，而是<b>设计 tile 尺寸与线程映射的输入参数</b>。tile 边长取 32 的倍数是为了 warp 与 sector 对齐；smem 数组 padding 一列是为了 bank conflict；CTA tile 128×128 是由 smem 容量与寄存器预算反推的（第 23 章）。先查表 0-1/0-2，再动笔。</p>
+
+<table>
+<tr><th>章</th><th>在这条主线上的贡献</th></tr>
+<tr><td><a href="pmpp-c03-grids-data.html">3 网格与数据</a></td><td>多维索引 → 线程映射；row-major 跨步</td></tr>
+<tr><td><a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a></td><td>四资源 min 模型算 occupancy；延迟掩盖</td></tr>
+<tr><td><a href="pmpp-c05-memory-locality.html">5 内存·tiling</a></td><td>bank=32×4 B 与 conflict 的几何来源</td></tr>
+<tr><td><a href="pmpp-c06-performance.html">6 性能</a></td><td>sector=32 B 决定合并访存的粒度</td></tr>
+<tr><td><a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a></td><td>CTA/warp/instruction 三级 tile 由 mma 形状与 smem 预算反推</td></tr>
+</table>
+
+<p><b>代表数字（已复核）：</b>一个 BF16 双缓冲 GEMM 的 CTA tile 128×128、K 步 64：每 stage 载入 \((128\times64 + 64\times128)\times2\,\text{B}=32\,\text{KB}\)，双缓冲 64 KB。A100 每 SM 可用 smem 164 KB（表 0-1）→ 每 SM 最多驻留 \(\lfloor164/64\rfloor=2\) 个这样的 CTA。<b>tile 尺寸不是拍脑袋，是容量除法</b>。§4.3 会对 capstone kernel 做同样的四资源 min 计算。</p>
+
+<h3>1.6 手算例题：这个问题映射到哪个模式</h3>
+
+<p>四条小问题，先用主线②找代数结构，再对号入座。全部小整数，可以在纸上算完。</p>
+
+<table>
+<tr><th>问题</th><th>代数结构</th><th>模式与章节</th></tr>
+<tr><td>(a) 对 32000 个 logits 求 softmax 的分母（max 与 sum）</td><td>max 与 + 都满足结合律</td><td>归约（<a href="pmpp-c10-reduction.html">10</a>）；两遍或 online 一遍</td></tr>
+<tr><td>(b) 8 个 token 各选一个专家（共 3 个），按专家分组紧凑排列</td><td>计数独立 + 前缀和定位置</td><td>直方图（<a href="pmpp-c09-histogram.html">9</a>）+ compaction（<a href="pmpp-c14-filtering.html">14</a>）</td></tr>
+<tr><td>(c) 4×4 动态规划表，格 (i,j) 依赖左、上、左上</td><td>反对角线内互不依赖</td><td>波前（<a href="pmpp-c16-wavefront.html">16</a>）</td></tr>
+<tr><td>(d) 合并两个已排序的 KV 索引列表</td><td>输出秩 = 前缀 A + 前缀 B 的 co-rank</td><td>归并路径（<a href="pmpp-c12-merge.html">12</a>）</td></tr>
+</table>
+
+<p><b>把 (b) 算到底：</b>8 个 token 的专家编号 \([2,0,2,1,0,2,1,1]\)。① 直方图：专家 0/1/2 各得 \([2,3,3]\) 个 token。② exclusive scan：\([0,2,5]\)——这是每个专家输出段的起点。③ scatter：按 token 顺序把每个 token 放进「所属专家段起点 + 段内偏移」，得到紧凑输出 \([1,4,3,6,7,0,2,5]\)（token 编号）。三步各自独立可并行，段内顺序稳定。这就是 MoE 路由的骨架，放大到 4096 token × 8 专家结构不变。</p>
+
+<p><b>把 (c) 算到底：</b>4×4 表的反对角线宽度序列为 \([1,2,3,4,3,2,1]\)，共 7 条对角线、16 个格子。最大并行度 4（中间那条），两端退化到 1——波前的并行度是<b>菱形</b>，不是常数，这决定了它的 Amdahl 形状（第 16/21 章）。</p>
+
+<h3>1.7 数值验证片段（主线代表数字）</h3>
+
+<pre><code class="language-python">import numpy as np
+# 全部输入取自表 0-1 / 0-2（pmpp-t0-overview.html#hw），本机 python3 实跑
+ridge = lambda p, bw: p * 1e12 / (bw * 1e9)
+print("ridge FP32 A100/H100/4090:", [round(ridge(p, b), 2) for p, b in
+      [(19.5, 2039), (67, 3350), (82.6, 1008)]])
+print("ridge BF16 A100/H100:", [round(ridge(p, b), 1) for p, b in [(312, 2039), (989, 3350)]])
+N = 1024
+print("scan N=1024: HS work", N * 10 - (N - 1), "Blelloch work", 2 * (N - 1),
+      "ratio", round((N * 10 - (N - 1)) / (2 * (N - 1)), 2))
+nnz = np.array([3, 1, 4, 2, 8, 1, 2, 3])
+print("ELL: nnz", nnz.sum(), "slots", 8 * nnz.max(), "util", nnz.sum() / (8 * nnz.max()))
+S, n = 256e6, 8
+per = 2 * (n - 1) / n * S
+print("ring AllReduce per-GPU MB:", per / 1e6,
+      "A100 ms:", round(per / 300e9 * 1e3, 3), "H100 ms:", round(per / 450e9 * 1e3, 3))
+print("A100 smem aggregate TB/s:", round(108 * 128 * 1.41e9 / 1e12, 2))
+print("wavefront 4x4 diagonal widths:", [min(i + 1, 7 - i) for i in range(7)])
+e = np.array([2, 0, 2, 1, 0, 2, 1, 1])          # §1.6 (b)
+hist = np.bincount(e, minlength=3)
+exc = np.concatenate([[0], np.cumsum(hist)[:-1]])
+run = exc.copy(); out = np.empty(8, int)
+for t in range(8):
+    out[run[e[t]]] = t; run[e[t]] += 1
+print("hist", hist.tolist(), "exc", exc.tolist(), "scatter", out.tolist())
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，未做任何修改）：</p>
+
+<pre><code class="language-plaintext">ridge FP32 A100/H100/4090: [9.56, 20.0, 81.94]
+ridge BF16 A100/H100: [153.0, 295.2]
+scan N=1024: HS work 9217 Blelloch work 2046 ratio 4.5
+ELL: nnz 24 slots 64 util 0.375
+ring AllReduce per-GPU MB: 448.0 A100 ms: 1.493 H100 ms: 0.996
+A100 smem aggregate TB/s: 19.49
+wavefront 4x4 diagonal widths: [1, 2, 3, 4, 3, 2, 1]
+hist [2, 3, 3] exc [0, 2, 5] scatter [1, 4, 3, 6, 7, 0, 2, 5]
+</code></pre>
+
+<h2 id="ladder">2. 访存层级的带宽阶梯：主线③的物理基础</h2>
+
+<p>「每跨一层掉一个量级」不是修辞。图 25-2 把 A100 一列的通路按对数刻度排开。取数纪律：HBM/NVLink/PCIe 直接引<a href="pmpp-t0-overview.html#hw">表 0-2</a>；smem 聚合带宽由表 0-1 的 SM 数与官方 bank 结构推导；L2 聚合带宽<b>没有官方公布值</b>，只给推断量级；IB 取 NVIDIA NDR 官方规格 400 Gb/s。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="访存层级带宽阶梯：register、smem、L2、HBM、NVLink、IB、PCIe 的对数刻度条形图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">带宽阶梯（A100 列，对数刻度，GB/s）</text>
+  <g stroke="#e3e7ee" stroke-dasharray="3 4">
+    <line x1="180" y1="52" x2="180" y2="352"/><line x1="380" y1="52" x2="380" y2="352"/><line x1="580" y1="52" x2="580" y2="352"/><line x1="780" y1="52" x2="780" y2="352"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="180" y="370">10</text><text x="380" y="370">100</text><text x="580" y="370">1000</text><text x="780" y="370">10000</text>
+  </g>
+  <text x="856" y="370" font-size="11" fill="#5a6272" text-anchor="end">GB/s</text>
+  <rect x="180" y="106" width="658" height="22" rx="3" fill="#2456c4"/>
+  <rect x="180" y="148" width="540" height="22" rx="3" fill="#2456c4" opacity="0.72"/>
+  <rect x="180" y="190" width="462" height="22" rx="3" fill="#2f9e63"/>
+  <rect x="180" y="232" width="356" height="22" rx="3" fill="#e8862a"/>
+  <rect x="180" y="274" width="140" height="22" rx="3" fill="#163a86"/>
+  <rect x="180" y="316" width="101" height="22" rx="3" fill="#5a6272"/>
+  <g font-size="11" fill="#fff" text-anchor="end">
+    <text x="830" y="122">≈19.5 TB/s（推导，推断）</text><text x="712" y="164">≈5 TB/s（推断量级）</text><text x="634" y="206">2039 GB/s · 表 0-2</text><text x="528" y="248">600 GB/s 双向 · 表 0-2</text><text x="312" y="290">50 GB/s</text><text x="273" y="332">32 GB/s 单向</text>
+  </g>
+  <text x="188" y="80" font-size="11" fill="#5a6272">每线程私有，指令级访问，无「聚合带宽」概念</text>
+  <g font-size="12" fill="#1a1f2e" text-anchor="end">
+    <text x="170" y="80">register</text><text x="170" y="122">smem 聚合</text><text x="170" y="164">L2（推断）</text><text x="170" y="206">HBM2e 显存</text><text x="170" y="248">NVLink 3 双向</text><text x="170" y="290">IB NDR 单端口</text><text x="170" y="332">PCIe Gen4 ×16</text>
+  </g>
+  <text x="450" y="400" font-size="11" fill="#5a6272" text-anchor="middle">smem/L2 为推断值（推导见正文）· ring 通信按 NVLink 单向 300 GB/s 计 · IB 为 NDR 400 Gb/s ÷ 8</text>
+</svg>
+</div>
+<p class="cap"><b>图 25-2</b>｜带宽阶梯。register 没有聚合带宽概念（每线程私有，随指令访问），故不画条。注意两个容易排错的位置：<b>NVLink（600）在 PCIe（32）之上</b>，而 <b>IB NDR 单端口（50）也高于 PCIe Gen4 ×16（32）</b>——「机内一定比机间快」只对 PCIe 成立，对 NVLink 与 IB 的比较要逐通路看。HBM 与 PCIe 之间差 63.7 倍，是第 2 章「搬上去算一下再搬回来」常常亏本的根源。</p>
+
+<table>
+<tr><th>层级</th><th>作用域</th><th>A100 列带宽</th><th>口径与出处</th></tr>
+<tr><td>register</td><td>每线程</td><td>无聚合概念</td><td>65536 × 32-bit / SM（表 0-1），随指令访问</td></tr>
+<tr><td>smem</td><td>每 SM（block 共享）</td><td>≈19.49 TB/s 聚合</td><td>推导：108 SM × 32 bank × 4 B × 1.41 GHz；理想无 conflict 上限</td></tr>
+<tr><td>L2</td><td>整卡</td><td>≈数 TB/s（推断）</td><td>无官方聚合值；容量 40 MB（表 0-1）</td></tr>
+<tr><td>HBM2e</td><td>整卡</td><td>2039 GB/s</td><td>表 0-2，官方 datasheet</td></tr>
+<tr><td>NVLink 3</td><td>卡间（机内）</td><td>600 GB/s 双向 / 300 单向</td><td>表 0-2；ring 算法沿单向环走</td></tr>
+<tr><td>IB NDR</td><td>节点间</td><td>50 GB/s / 端口</td><td>官方规格 400 Gb/s ÷ 8，忽略编码开销</td></tr>
+<tr><td>PCIe Gen4 ×16</td><td>host–device</td><td>≈32 GB/s 单向</td><td>表 0-2，理论值，实测通常七到八折</td></tr>
+</table>
+
+<div class="infer">smem 的 19.49 TB/s 是<b>理想聚合上限</b>：假设每个 SM 每时钟都完成一次无 conflict 的 128 B 访问（32 bank × 4 B 是 Programming Guide 公布的结构），时钟取第 0 篇 §4.3 用过的 1.41 GHz。真实 kernel 受 bank conflict、发射率与占用率限制，达不到。L2「≈5 TB/s」只是量级占位（约 2–3 倍 HBM 的微基准常见区间），<b>无官方出处，不得用于精确计算</b>；本系列 roofline 账一律只用 HBM 带宽做 ceiling。</div>
+
+<div class="keypoint"><b>一句话：</b>算法设计的自由度在于「让哪些数据在哪一层停留多久」。tiling、融合、通信分桶、KV cache 常驻——全是这一个自由度的不同用法。第 5 章的 smem tile、第 23 章的三级 tile、第 22 章的 stream 流水，是同一句话在三个尺度上的展开。</div>
+
+<h2 id="matrix">3. 能力自查矩阵：12 项可验证技能</h2>
+
+<p>「读完了」不等于「会了」。本节把 25 章拆成 <b>12 项可验证技能</b>，每项给达标判据、达标等级、权重与章节。等级口径：<b>0 不会 / 1 知道概念 / 2 能算 / 3 能写 kernel</b>。「能算」= 给具体数字能独立列式算对；「能写」= 能写出数值正确的 kernel 骨架（numpy 镜像验数值，实测需 GPU）。</p>
+
+<table>
+<tr><th>#</th><th>技能</th><th>达标判据（能独立完成什么）</th><th>达标级</th><th>权重</th><th>主线</th><th>章节</th></tr>
+<tr><td>S1</td><td>roofline 判 bound</td><td>给任意 kernel 的 F 与 B，算 AI、对照脊点判 bound，并说出该修哪一类手段</td><td>2</td><td>10</td><td>①</td><td><a href="pmpp-t0-overview.html">0</a>/<a href="pmpp-c06-performance.html">6</a>/<a href="pmpp-c18-deep-learning.html">18</a></td></tr>
+<tr><td>S2</td><td>occupancy 四资源账</td><td>用线程/smem/寄存器/block 上限四个 min 算占用率，指出限制项</td><td>2</td><td>8</td><td>③</td><td><a href="pmpp-c04-arch-scheduling.html">4</a>/<a href="pmpp-c24-advanced-practices.html">24</a></td></tr>
+<tr><td>S3</td><td>无分歧 block 归约</td><td>写出 warp shuffle 5 步 + smem 跨 warp 的归约，N=1024 数值对</td><td>3</td><td>8</td><td>②</td><td><a href="pmpp-c10-reduction.html">10</a></td></tr>
+<tr><td>S4</td><td>scan 权衡选择</td><td>算出 HS 与 Blelloch 的 work/step，按线程充裕度选对实现</td><td>2</td><td>8</td><td>②</td><td><a href="pmpp-c11-scan.html">11</a></td></tr>
+<tr><td>S5</td><td>co-rank 并行归并</td><td>用 co-rank 二分给两个有序数组找划分点，写出归并路径骨架</td><td>3</td><td>6</td><td>②</td><td><a href="pmpp-c12-merge.html">12</a></td></tr>
+<tr><td>S6</td><td>compaction 三段式</td><td>写出 predicate → scan → scatter，选择率变化时账算得对</td><td>3</td><td>7</td><td>②</td><td><a href="pmpp-c14-filtering.html">14</a></td></tr>
+<tr><td>S7</td><td>稀疏分解选择</td><td>给行倾斜分布，在 CSR/ELL/分桶间选对格式并算利用率</td><td>2</td><td>7</td><td>④</td><td><a href="pmpp-c15-sparse.html">15</a>/<a href="pmpp-c17-graph-traversal.html">17</a></td></tr>
+<tr><td>S8</td><td>三级 tile 资源账</td><td>给 CTA/warp/instruction tile，算 smem 与寄存器预算并判驻留数</td><td>2</td><td>10</td><td>⑤</td><td><a href="pmpp-c23-advanced-matmul.html">23</a>/<a href="pmpp-c05-memory-locality.html">5</a></td></tr>
+<tr><td>S9</td><td>集合通信账</td><td>算 8 卡 All-Reduce 的每卡通信量与时间，分清单向/双向口径</td><td>2</td><td>8</td><td>③</td><td><a href="pmpp-c19-multi-gpu.html">19</a></td></tr>
+<tr><td>S10</td><td>stream 重叠判断</td><td>设计 3-stream 流水，用 max(计算, 通信) 判断通信能否被藏住</td><td>2</td><td>7</td><td>③</td><td><a href="pmpp-c22-cluster.html">22</a></td></tr>
+<tr><td>S11</td><td>分解决策树</td><td>给新问题，按独立性/结合律/层级选分解，并估 Amdahl 上限</td><td>2</td><td>9</td><td>②</td><td><a href="pmpp-c21-thinking.html">21</a></td></tr>
+<tr><td>S12</td><td>慢 kernel 排查</td><td>按「判 bound → 访存 → 占用率 → 指令」顺序定位瓶颈，不跳步</td><td>2</td><td>12</td><td>①</td><td><a href="pmpp-c24-advanced-practices.html">24</a>/<a href="pmpp-c06-performance.html">6</a></td></tr>
+</table>
+
+<p>权重合计 <b>100</b>。总分公式：</p>
+
+<div class="formula">
+\[ \text{总分} = \sum_{i=1}^{12} \frac{w_i \cdot \ell_i}{3},\qquad \ell_i\in\{0,1,2,3\},\qquad \text{主线得分率} = \frac{\sum_{i\in g} w_i\ell_i/3}{\sum_{i\in g} w_i} \]
+</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="能力与主线归属热图：12 项技能在五条主线上的分布，格内数字为权重">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">能力 × 主线归属热图（格内数字 = 权重）</text>
+  <text x="20" y="62" font-size="12" font-weight="bold" fill="#1a1f2e">技能（括号内为达标等级）</text>
+  <g font-size="12" font-weight="bold" text-anchor="middle">
+    <text x="350" y="62" fill="#2456c4">① roofline</text><text x="458" y="62" fill="#2f9e63">② 并行</text><text x="566" y="62" fill="#e8862a">③ 层级</text><text x="674" y="62" fill="#163a86">④ 规整</text><text x="782" y="62" fill="#5a6272">⑤ 约束</text>
+  </g>
+  <g fill="#f6f8fa" stroke="#e3e7ee">
+    <rect x="300" y="72" width="100" height="426" rx="4"/><rect x="408" y="72" width="100" height="426" rx="4"/><rect x="516" y="72" width="100" height="426" rx="4"/><rect x="624" y="72" width="100" height="426" rx="4"/><rect x="732" y="72" width="100" height="426" rx="4"/>
+  </g>
+  <g font-size="12" fill="#1a1f2e">
+    <text x="20" y="92">S1 roofline 判 bound（2）</text><text x="20" y="128">S2 occupancy 账（2）</text><text x="20" y="164">S3 无分歧归约（3）</text><text x="20" y="200">S4 scan 权衡（2）</text><text x="20" y="236">S5 co-rank 归并（3）</text><text x="20" y="272">S6 compaction（3）</text><text x="20" y="308">S7 稀疏分解（2）</text><text x="20" y="344">S8 三级 tile 账（2）</text><text x="20" y="380">S9 AllReduce 账（2）</text><text x="20" y="416">S10 stream 重叠（2）</text><text x="20" y="452">S11 分解决策树（2）</text><text x="20" y="488">S12 慢 kernel 排查（2）</text>
+  </g>
+  <rect x="300" y="72" width="100" height="30" rx="4" fill="#2456c4"/><text x="350" y="92" font-size="12" fill="#fff" text-anchor="middle">10</text>
+  <rect x="516" y="108" width="100" height="30" rx="4" fill="#e8862a"/><text x="566" y="128" font-size="12" fill="#fff" text-anchor="middle">8</text>
+  <rect x="408" y="144" width="100" height="30" rx="4" fill="#2f9e63"/><text x="458" y="164" font-size="12" fill="#fff" text-anchor="middle">8</text>
+  <rect x="408" y="180" width="100" height="30" rx="4" fill="#2f9e63"/><text x="458" y="200" font-size="12" fill="#fff" text-anchor="middle">8</text>
+  <rect x="408" y="216" width="100" height="30" rx="4" fill="#2f9e63"/><text x="458" y="236" font-size="12" fill="#fff" text-anchor="middle">6</text>
+  <rect x="408" y="252" width="100" height="30" rx="4" fill="#2f9e63"/><text x="458" y="272" font-size="12" fill="#fff" text-anchor="middle">7</text>
+  <rect x="624" y="288" width="100" height="30" rx="4" fill="#163a86"/><text x="674" y="308" font-size="12" fill="#fff" text-anchor="middle">7</text>
+  <rect x="732" y="324" width="100" height="30" rx="4" fill="#5a6272"/><text x="782" y="344" font-size="12" fill="#fff" text-anchor="middle">10</text>
+  <rect x="516" y="360" width="100" height="30" rx="4" fill="#e8862a"/><text x="566" y="380" font-size="12" fill="#fff" text-anchor="middle">8</text>
+  <rect x="516" y="396" width="100" height="30" rx="4" fill="#e8862a"/><text x="566" y="416" font-size="12" fill="#fff" text-anchor="middle">7</text>
+  <rect x="408" y="432" width="100" height="30" rx="4" fill="#2f9e63"/><text x="458" y="452" font-size="12" fill="#fff" text-anchor="middle">9</text>
+  <rect x="300" y="468" width="100" height="30" rx="4" fill="#2456c4"/><text x="350" y="488" font-size="12" fill="#fff" text-anchor="middle">12</text>
+  <text x="20" y="524" font-size="11" fill="#5a6272">实色格 = 技能归属该主线，数字 = 权重 w；权重合计 100，总分 = Σ w·等级/3（等级 0–3）</text>
+  <text x="20" y="546" font-size="11" fill="#5a6272">S3/S5/S6 达标级为 3（能写 kernel），其余为 2（能算）——判据见上表</text>
+</svg>
+</div>
+<p class="cap"><b>图 25-3</b>｜能力 × 主线归属。每项技能只归一条主线（评分卡按此分组），但常跨主线——如 S8 同时用主线③的层级容量与主线⑤的硬件常数。主线②权重最大（38），因为并行模式是全系列的主体；主线①次之（22），因为它是所有优化的入口。</p>
+
+<h3>3.1 手算例题：给「能写 GEMM 但不懂多卡」画像打分</h3>
+
+<p>设等级向量 \(\ell = [3,3,3,2,2,2,2,3,0,1,2,2]\)（S1–S12）。逐项乘权重：</p>
+
+<div class="formula">
+\[ \sum w_i\ell_i = 30+24+24+16+12+14+14+30+0+7+18+24 = 213,\qquad \text{总分} = 213/3 = \mathbf{71.0} \]
+</div>
+
+<p>主线③（S2/S9/S10，权重 8+8+7=23）：\((8\times3 + 8\times0 + 7\times1)/3 = 31/3 = 10.33\)，得分率 \(10.33/23 = \mathbf{44.9\%}\)——五条主线里最低，正是「不懂多卡」的量化画像。最薄弱三项按（等级升序，权重降序）排：<b>S9（0 级，w8）→ S10（1 级，w7）→ S12（2 级，w12）</b>。S12 已达达标级 2 仍可进「最薄弱三项」——薄弱是相对排序，不是不及格。未达标技能（等级 &lt; 达标级）为 S5/S6/S9/S10，对应推荐路线 <b>12 → 14 → 19 → 22</b>。以上数字与 §8 评分卡 JS 经 node/python 双实现对照 10 组配置一致。</p>
+
+<h2 id="capstone">4. 综合 capstone：fused RMSNorm + GEMV + top-k</h2>
+
+<p>选一个真实负载把五条主线走全：<b>LLM decode 单 token 的输出头</b>——隐藏态 \(x\in\mathbb{R}^{d}\)（\(d=4096\)）先做 RMSNorm，再乘词表投影 \(W\in\mathbb{R}^{V\times d}\)（\(V=32000\)，BF16）得 logits，最后取 top-k（\(k=8\)）候选送采样。流程按图 25-1 顺序：判 bound → 选分解 → 算 tile/occupancy → 算访存与 AI → 写骨架 → 指出瓶颈与下一步。</p>
+
+<h3>4.1 第一步：判 bound（主线①）</h3>
+
+<p>权重必须整个读一遍：\(B_W = V\cdot d\cdot 2\,\text{B} = 32000\times4096\times2 = 262.144\,\text{MB}\)。GEMV 的 FLOPs：\(F = 2Vd = 262.144\,\text{MFLOP}\)。\(\mathrm{AI} \approx 1.0\) FLOP/B，对照 H100 BF16 脊点 295.2（表 0-1/0-2）低约 <b>294 倍</b> → <b>彻底的带宽瓶颈</b>。roofline 下界：</p>
+
+<div class="formula">
+\[ t_{\min} = \frac{B_W}{\beta} = \frac{262.144\times10^6}{3350\times10^9} = \mathbf{78.25\,\mu s}\ (\text{H100}),\quad 128.56\,\mu s\ (\text{A100}),\quad 260.06\,\mu s\ (\text{4090}) \]
+</div>
+
+<div class="keypoint"><b>结论先行：</b>一切优化只能围绕「少搬字节」与「吃满带宽」。换 Tensor Core、提算力峰值都<b>不改变 78.25 µs 下界</b>——除非把权重变窄（量化，直接砍 \(B_W\)）。</div>
+
+<h3>4.2 第二步：选分解（主线②）</h3>
+
+<p>三个子问题各自对号入座（§1.6 的方法）：</p>
+
+<table>
+<tr><th>子问题</th><th>代数结构</th><th>分解</th></tr>
+<tr><td>RMSNorm 的 \(\sum x_i^2\)</td><td>+ 结合律</td><td>单 block 归约：warp shuffle 5 步 + smem 跨 warp（第 10 章）</td></tr>
+<tr><td>\(y_v = \sum_k W_{vk}\hat{x}_k\)</td><td>输出行独立 + 行内 + 结合律</td><td>数据并行：每 block 128 行（BV=128），行内两线程各算一半再合并（第 3/10 章）</td></tr>
+<tr><td>top-k 候选紧凑化</td><td>predicate 独立 + scan 定位置</td><td>阈值 τ 由前置 radix-select 给出（第 13 章）；predicate → HS scan → scatter（第 14 章）</td></tr>
+</table>
+
+<p>选择率：\(k/V = 8/32000 = \mathbf{0.025\%}\)。绝大多数 logits 被过滤，compaction 输出极小——正是第 14 章「选择率越低、紧凑化收益越大」的场景。</p>
+
+<h3>4.3 第三步：tile 与 occupancy（主线⑤）</h3>
+
+<p>kernel 2 每 block 256 线程，smem 预算：x tile \(4096\times4\,\text{B}=16384\,\text{B}\) + scan 缓冲 \(128\times4\,\text{B}=512\,\text{B}\) + 段基址 4 B = <b>16900 B ≈ 16.5 KB</b>。四资源 min 模型（第 4 章），寄存器按每线程 40 个假设：</p>
+
+<table>
+<tr><th>限制项</th><th>A100</th><th>H100</th><th>RTX 4090</th></tr>
+<tr><td>线程：\(T_{sm}/256\)</td><td>8</td><td>8</td><td>6</td></tr>
+<tr><td>smem：\(\lfloor S_{sm}/16900\rfloor\)</td><td>9</td><td>13</td><td>6</td></tr>
+<tr><td>寄存器：\(\lfloor65536/(256\times40)\rfloor\)</td><td>6</td><td>6</td><td>6</td></tr>
+<tr><td>block 上限 \(B_{sm}\)</td><td>32</td><td>32</td><td>24</td></tr>
+<tr><td><b>min → 驻留 block/SM</b></td><td><b>6</b></td><td><b>6</b></td><td><b>6</b></td></tr>
+<tr><td><b>occupancy</b></td><td><b>75%</b></td><td><b>75%</b></td><td><b>100%</b></td></tr>
+</table>
+
+<div class="infer">每线程 40 个寄存器是<b>假设值</b>，真实用量由编译器决定（<code>-Xptxas -v</code> 可查，本机无 nvcc 无法验证）。三代卡的限制项都是寄存器——该 kernel 属「寄存器受限」型，降寄存器压力（如缩小 x tile 分块粒度）比加 smem 更能提占用率；但占用率不是它的主要矛盾（见下段）。</div>
+
+<p><b>grid 才是真限制：</b>grid 只有 \(V/\text{BV} = 32000/128 = \mathbf{250}\) 个 block。H100 132 SM（表 0-1），250 block 每 SM 不到 2 个，全机驻留 warp 仅 \(250\times8=2000\)，机器容量 \(132\times64=8448\) → <b>grid 受限占用率 23.67%</b>。75% 是「资源允许的天花板」，grid 太小连天花板都摸不到。解法 split-K：行内归约再切 4 段，grid 变 1000 block（每 SM 7.58 个 &gt; 寄存器限制的 6）→ 占用率回 75%，代价是跨 block 归约（atomicAdd 或第二遍 kernel，第 10/12 章）。</p>
+
+<h3>4.4 第四步：访存与 AI——融合到底省了什么（主线③④）</h3>
+
+<p>融合方案：kernel 1 单 block 算 RMS scale；kernel 2 每 block <b>重算</b>归一化（读 x、乘 scale），不物化 \(\hat{x}\)，logits 留在寄存器直接谓词过滤，只写回 k 个候选。逐项记账（H100，BF16 权重 / FP32 激活）：</p>
+
+<table>
+<tr><th>项</th><th>字节数</th><th>说明</th></tr>
+<tr><td>权重 W 读一遍</td><td>262 144 000</td><td>不可省，带宽瓶颈的主体</td></tr>
+<tr><td>x 首次读入</td><td>8 192</td><td>4096 × 2 B（BF16）</td></tr>
+<tr><td>x 被 250 个 block 重读</td><td>2 048 000（名义）</td><td>8 KB ≪ 50 MB L2（表 0-1），预期命中 L2，<b>不消耗 HBM 带宽</b></td></tr>
+<tr><td>scale 广播</td><td>1 000</td><td>250 block × 4 B</td></tr>
+<tr><td>候选输出</td><td>64</td><td>8 × (4 B idx + 4 B val)</td></tr>
+<tr><td><b>融合计（L2 命中）</b></td><td><b>262 153 256 ≈ 262.15 MB</b></td><td>\(\mathrm{AI} = F/B = \mathbf{1.0039}\)</td></tr>
+<tr><td>融合计（重读全 miss，最坏）</td><td>264 201 256 ≈ 264.20 MB</td><td>AI = 0.9961；比不融合还多——见下方推断</td></tr>
+<tr><td>不融合（3 kernel）</td><td>262 424 640 ≈ 262.42 MB</td><td>x̂ 写+读 16 KB、logits 写+读 256 KB</td></tr>
+</table>
+
+<p>其中 \(F = 2Vd + 250\times d + 2d = 263\,176\,192\) FLOPs（GEMV + 每 block 重算归一化 + 一次平方和）。诚实的结论：<b>这个场景里融合省下的字节只有约 0.27 MB（0.1%），主要收益是省掉 1 次 kernel 启动</b>（3 kernel → 2 kernel）。</p>
+
+<div class="infer">① x 重读命中 L2 是预期而非保证：8 KB 工作集 ≪ 50 MB L2，250 个 block 反复读同一地址，应当驻留；但若被其他流量冲刷，最坏 2.048 MB 全落 HBM——融合总字节（264.20 MB）<b>反而高于</b>不融合（262.42 MB）。② 单次 kernel 启动开销按经验取 2–5 µs（无官方常数，随驱动/图模式变化），省 1 次启动约赚 2–5 µs，占 78.25 µs 的 <b>2.6%–6.4%</b>。用 CUDA Graphs 可以把启动开销进一步摊薄（第 24 章）。这两条都是推断口径，不是实测。</div>
+
+<div class="keypoint"><b>融合不是教条：</b>它省的是「中间结果的写回 + 读回」与启动次数。当中间结果本来就小（x̂ 只有 8 KB）、而重算引入的重复读更大时，融合的字节账可能持平甚至变亏——本例靠 L2 兜底才成立。第 18 章 attention 的融合之所以收益巨大，是因为中间矩阵是 \(S\times S\)（GB 级），不是 8 KB。<b>先记账，再融合。</b></div>
+
+<h3>4.5 第五步：kernel 骨架（教学简化示意）</h3>
+
+<p>组合了 tiling（x tile 进 smem）+ warp 归约（shuffle 5 步）+ scan（HS 7 步）+ compaction（scatter）。<b>未编译未运行</b>；数值行为由 §4.6 的 numpy 镜像独立验证。为教学清晰做了两处简化：每行由相邻两线程各算一半（真实实现应 warp-per-row + 向量化载入以保证合并访存，见 §4.7）；d=4096、BV=128 硬编码。</p>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 nvcc，未编译未运行。数值等价性见 §4.6 numpy 镜像。
+// decode 单 token：x[d] --RMSNorm--> xhat --W[V,d]--> logits --tau--> top-k 候选
+#include &lt;cuda_bf16.h&gt;
+
+// kernel 1：单 block 256 线程算 RMS scale（warp shuffle 归约 + smem 跨 warp）
+__global__ void rms_scale(const float* x, float* scale, int d, float eps) {
+  __shared__ float warp_sum[8];                  // 256 线程 = 8 warp
+  int t = threadIdx.x;
+  float s = 0.f;
+  for (int k = t; k &lt; d; k += 256) s += x[k] * x[k];
+  for (int o = 16; o &gt; 0; o &gt;&gt;= 1)               // warp 内蝶式 5 步，无分歧
+    s += __shfl_down_sync(0xffffffff, s, o);
+  if ((t &amp; 31) == 0) warp_sum[t &gt;&gt; 5] = s;
+  __syncthreads();
+  if (t &lt; 8) {
+    float v = warp_sum[t];
+    for (int o = 4; o &gt; 0; o &gt;&gt;= 1) v += __shfl_down_sync(0xff, v, o);
+    if (t == 0) scale[0] = rsqrtf(v / d + eps);
+  }
+}
+
+// kernel 2：每 block 128 行词表；归一化在 block 内重算（x 仅 8 KB，L2 常驻）
+// predicate -&gt; Hillis-Steele scan -&gt; scatter；tau 由前置 radix-select 给出
+__global__ void gemv_topk(const float* x, const float* scale,
+                          const __nv_bfloat16* W, int d, float tau,
+                          int* out_idx, float* out_val, int* counter) {
+  __shared__ float xs[4096];                     // x tile：16 KB
+  __shared__ int scan[128];                      // scan 缓冲：512 B
+  __shared__ int base;                           // 本 block 段基址
+  int t = threadIdx.x;                           // 0..255
+  for (int k = t; k &lt; d; k += 256) xs[k] = x[k] * scale[0];   // tiling + 融合
+  __syncthreads();
+  int r = t &gt;&gt; 1, half = t &amp; 1;                  // 每行 2 线程，相邻 lane
+  float acc = 0.f;
+  const __nv_bfloat16* wrow = W + (size_t)(blockIdx.x * 128 + r) * d;
+  for (int k = half; k &lt; d; k += 2)              // 行内各算一半（简化！见 4.7）
+    acc += __bfloat162float(wrow[k]) * xs[k];
+  acc += __shfl_down_sync(0xffffffff, acc, 1);   // 相邻 lane 合并，免 smem
+  int pred = ((t &amp; 1) == 0 &amp;&amp; acc &gt; tau) ? 1 : 0;
+  if ((t &amp; 1) == 0) scan[r] = pred;
+  __syncthreads();
+  for (int off = 1; off &lt; 128; off &lt;&lt;= 1) {      // HS inclusive scan，7 步
+    int v = (t &gt;= off &amp;&amp; t &lt; 128) ? scan[t - off] : 0;
+    __syncthreads();
+    if (t &lt; 128) scan[t] += v;
+    __syncthreads();
+  }
+  if (t == 0) base = atomicAdd(counter, scan[127]);  // 整段预留，块间顺序确定
+  __syncthreads();
+  if ((t &amp; 1) == 0 &amp;&amp; pred) {
+    int pos = base + scan[r] - pred;             // inclusive -&gt; exclusive
+    out_idx[pos] = blockIdx.x * 128 + r;         // scatter
+    out_val[pos] = acc;
+  }
+}
+// 启动：rms_scale&lt;&lt;&lt;1,256&gt;&gt;&gt;(x, scale, 4096, 1e-5f);
+//       gemv_topk&lt;&lt;&lt;250,256&gt;&gt;&gt;(x, scale, W, 4096, tau, idx, val, counter);
+// counter 需先清零；V=32000 恰为 128 的倍数，无边界 block。
+</code></pre>
+
+<h3>4.6 第六步：数值验证（python3/numpy 镜像）</h3>
+
+<p>用小整数规模（d=8、V=16、BV=4、k=3）逐 block 模拟 kernel 2 的「重算归一化 → 部分积 → 谓词 → HS scan → 段预留 scatter」，与 numpy 参考实现对照；随后把真实规模（d=4096、V=32000）的账全部复算。float 输入避免整数点积的并列值。</p>
+
+<pre><code class="language-python">import numpy as np
+d, V, BV, k = 8, 16, 4, 3
+rng = np.random.default_rng(25)
+x = np.round(rng.uniform(-2, 2, d), 2).astype(np.float32)
+W = np.round(rng.uniform(-1, 1, (V, d)), 2).astype(np.float32)
+eps = 1e-5
+scale = 1.0 / np.sqrt(float(np.sum(x * x)) / d + eps)   # kernel 1
+ref = W @ (x * scale)
+srt = np.sort(ref)[::-1]
+tau = float((srt[k - 1] + srt[k]) / 2)                  # 恰保留 k 个
+logits = np.empty(V, np.float32); kept = []; counter = 0
+for b in range(V // BV):                                # kernel 2 逐 block
+    rows = slice(b * BV, (b + 1) * BV)
+    lb = W[rows] @ (x * scale)                          # tiling + 重算归一化
+    logits[rows] = lb
+    pred = (lb &gt; tau).astype(np.int32)
+    inc = pred.copy(); off = 1
+    while off &lt; BV:                                     # Hillis-Steele scan
+        inc = inc + np.concatenate([np.zeros(off, np.int32), inc[:-off]])
+        off *= 2
+    exc = inc - pred
+    for j in range(BV):                                 # scatter（段预留）
+        if pred[j]:
+            kept.append((counter + int(exc[j]), b * BV + j))
+    counter += int(inc[-1])
+kept = [i for _, i in sorted(kept)]
+print("scale =", round(scale, 6), " tau =", round(tau, 4))
+print("logits max err =", float(np.max(np.abs(logits - ref))))
+print("compaction match:", kept == list(np.nonzero(ref &gt; tau)[0]), kept)
+print("kept", counter, "of", V)
+print("--- accounting (d=4096, V=32000, BF16) ---")
+d2, V2, BV2 = 4096, 32000, 128
+Wb = V2 * d2 * 2; xb = d2 * 2; nb = V2 // BV2
+F = 2 * V2 * d2 + nb * d2 + 2 * d2
+B_l2 = Wb + xb + nb * 4 + 8 * 8
+B_worst = B_l2 + nb * xb
+B_unf = 3 * xb + Wb + 2 * V2 * 4 + 8 * 8
+print("W MB =", Wb / 1e6, " t_min H100 us =", round(Wb / 3350e9 * 1e6, 2))
+print("blocks =", nb, " x reread MB =", nb * xb / 1e6,
+      " overhead % =", round(nb * xb / Wb * 100, 3))
+print("AI fused(L2 hit) =", round(F / B_l2, 4), " AI fused(worst) =", round(F / B_worst, 4))
+print("B unfused MB =", B_unf / 1e6, " B fused(L2) MB =", round(B_l2 / 1e6, 4))
+smem_b = 4096 * 4 + 128 * 4 + 4
+for gpu, Ssm, Tsm, Wsm in [("A100", 164*1024, 2048, 64),
+                           ("H100", 228*1024, 2048, 64),
+                           ("4090", 100*1024, 1536, 48)]:
+    lim = [Tsm // 256, Ssm // smem_b, 65536 // (256 * 40), 32 if gpu != "4090" else 24]
+    print(gpu, "limits", lim, "-&gt; blocks/SM", min(lim), " occupancy", min(lim) * 8 / Wsm)
+print("grid-limited occupancy H100 =", round(nb * 8 / (132 * 64) * 100, 2), "%")
+print("splitK=4 -&gt; blocks", nb * 4, " per SM", round(nb * 4 / 132, 2), "-&gt; occupancy 75%")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑，未做任何修改）：</p>
+
+<pre><code class="language-plaintext">scale = 0.665843  tau = 1.8643
+logits max err = 9.995910055238255e-08
+compaction match: True [5, 9, 14]
+kept 3 of 16
+--- accounting (d=4096, V=32000, BF16) ---
+W MB = 262.144  t_min H100 us = 78.25
+blocks = 250  x reread MB = 2.048  overhead % = 0.781
+AI fused(L2 hit) = 1.0039  AI fused(worst) = 0.9961
+B unfused MB = 262.42464  B fused(L2) MB = 262.1533
+A100 limits [8, 9, 6, 32] -&gt; blocks/SM 6  occupancy 0.75
+H100 limits [8, 13, 6, 32] -&gt; blocks/SM 6  occupancy 0.75
+4090 limits [6, 6, 6, 24] -&gt; blocks/SM 6  occupancy 1.0
+grid-limited occupancy H100 = 23.67 %
+splitK=4 -&gt; blocks 1000  per SM 7.58 -&gt; occupancy 75%
+</code></pre>
+
+<p>logits 误差 ~1e-7 来自 fp32 求和顺序（两线程各半 vs numpy 整行），数值等价通过；compaction 的位置与成员和 <code>np.nonzero</code> 完全一致。镜像 smem 取 16900 B（含 4 B 段基址），与 §4.3 表一致。</p>
+
+<h3>4.7 第七步：瓶颈与下一步</h3>
+
+<table>
+<tr><th>问题</th><th>量化</th><th>下一步（章）</th></tr>
+<tr><td>grid 太小，占用率 23.67%</td><td>250 block / 132 SM</td><td>split-K=4 → 1000 block → 75%；跨 block 归约用 atomicAdd 或两遍（<a href="pmpp-c10-reduction.html">10</a>/<a href="pmpp-c12-merge.html">12</a>）</td></tr>
+<tr><td>行访问不合并</td><td>相邻线程读不同行，跨步 d×2 B=8 KB</td><td>改 warp-per-row + <code>ld.global.v4</code> 向量化，sector 利用率拉满（<a href="pmpp-c06-performance.html">6</a>/<a href="pmpp-c23-advanced-matmul.html">23</a>）</td></tr>
+<tr><td>权重字节是下界主体</td><td>262.144 MB 不可省（BF16）</td><td>INT8/INT4 量化直接砍分母：INT8 → 131 MB → 39.1 µs（<a href="pmpp-c18-deep-learning.html">18</a>）</td></tr>
+<tr><td>τ 从哪来</td><td>本页假设已知</td><td>radix-select / 分桶直方图求第 k 大（<a href="pmpp-c13-sorting.html">13</a>/<a href="pmpp-c09-histogram.html">9</a>）</td></tr>
+<tr><td>启动开销</td><td>2 kernel，推断 2–5 µs/次</td><td>CUDA Graphs 摊薄（<a href="pmpp-c24-advanced-practices.html">24</a>）</td></tr>
+</table>
+
+<div class="infer">INT8 量化的 39.1 µs 是 roofline 下界（131.072 MB ÷ 3350 GB/s），假设反量化开销可忽略且精度可接受——真实收益取决于量化方案与校准，不是本页能担保的。它展示「带宽瓶颈下砍字节是唯一一阶优化」如何落到具体数字。</div>
+
+<h2 id="traps">5. 六个常见误解清算</h2>
+
+<p>每条给错误口径、正确口径与一个已验证数字：</p>
+
+<div class="trap"><b>「occupancy 越高越快。」</b>错。占用率是<b>延迟掩盖的手段</b>，不是性能目标。带宽瓶颈的 kernel 只要有足够多的 load 在飞就能吃满带宽，更高占用率不增加带宽。本页 capstone 即例：grid 受限占用率 23.67%，但它是带宽瓶颈，下界由 262.144 MB ÷ 3350 GB/s 决定；占用率从 75% 提到 100% 也不会快于 78.25 µs。经典出处：Vasily Volkov 在 GTC 2010 的 <i>Better Performance at Lower Occupancy</i>（见参考文献）。正确口径：先判 bound（第 6 章），再决定占用率值不值得提（第 4 章）。</div>
+
+<div class="trap"><b>「Tensor Core 一定比 CUDA Core 快。」</b>错。memory bound 时算力峰值无关。decode GEMV 的 AI=1.0，可达算力 \(=1.0\times3350\,\text{GB/s}=3.35\,\text{TFLOPS}\)——远低于 FP32 峰值 67，更远低于 BF16 Tensor 峰值 989（表 0-1）。<b>两条 roofline 水平线都碰不到</b>，换哪条都不改变 78.25 µs。Tensor Core 只在 AI 超过脊点（H100 BF16 为 295.2）后才有意义（第 18/23 章）。</div>
+
+<div class="trap"><b>「稀疏一定更快。」</b>错。稀疏减 FLOPs，但可能增字节、毁规整。§1.4 的例子：行倾斜 \([3,1,4,2,8,1,2,3]\) 的 ELL 利用率 37.5%，搬运放大 2.67 倍——若原负载是带宽瓶颈，稀疏化后<b>更慢</b>。CSR 的随机行访问同样毁合并。2:4 结构化稀疏的翻倍峰值（A100 BF16 312→624）以硬件约束为门票。正确口径：先算稀疏格式的<b>有效字节</b>与 sector 利用率，再谈收益（第 6/15 章）。</div>
+
+<div class="trap"><b>「多卡一定线性加速。」</b>错。两道天花板：Amdahl（串行占比 s 封顶 \(1/s\)，第 1/21 章）与通信（第 19 章）。8 卡 ring All-Reduce 一个 256 MB 桶每卡收发 448 MB，A100 单向 300 GB/s 下需 1.493 ms——若每步计算只有 1 ms，通信<b>藏不住</b>，8 卡加速比远低于 8。正确口径：先算通信量与时间，再对照计算时间判重叠可行性（第 22 章），最后用 Amdahl 估上限。</div>
+
+<div class="trap"><b>「fp16 一定比 fp32 快一倍。」</b>错。要分清收益来源：compute bound 时来自 Tensor 峰值翻倍（BF16 989 vs FP32 67 甚至不止一倍，但那是 Tensor vs CUDA 的差别）；memory bound 时来自<b>字节减半</b>——前提是 IO 真的变窄。若权重仍按 fp32 搬运、只在计算时转 fp16，分母没变，带宽瓶颈的 kernel 一纳秒不省。正确口径：先判 bound，再问「精度改变动了 F 还是动了 B」（第 6/18 章）。</div>
+
+<div class="trap"><b>「重叠能消除通信。」</b>错。重叠只能<b>藏</b>通信，不能减少一个字节。3-stream 流水的稳态下界是 \(\max(\text{计算}, \text{通信})\) 而不是两者之和；通信大于计算时，超出部分照样暴露。448 MB 的 All-Reduce 不会因为开了 stream 就变成 0——它只是有机会躲在计算背后。正确口径：重叠的收益上限 = min(计算, 通信)，想真正减通信要改算法（梯度累积、压缩、拓扑）（第 19/22 章，仓库<a href="../misc/collective-communication.html">集合通信指南</a>）。</div>
+
+<h2 id="next">6. 下一步读什么：文档、源码、练习</h2>
+
+<h3>6.1 官方文档：读哪些主题</h3>
+
+<table>
+<tr><th>文档</th><th>该读的主题（与本系列章节对应）</th></tr>
+<tr><td><a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">CUDA C++ Programming Guide</a></td><td>Compute Capabilities（表 0-1 的原始出处，第 4 章）；Shared Memory 与 bank 结构（第 5 章）；Warp Shuffle Functions（第 10 章）；Cooperative Groups（第 10/24 章）；Hopper 的 TMA / cluster / distributed shared memory（第 24 章）</td></tr>
+<tr><td><a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">CUDA C++ Best Practices Guide</a></td><td>Memory Optimizations 全章：合并访存、smem、寄存器压力（第 5/6 章）；Execution Configuration 与占用率方法论（第 4 章）</td></tr>
+<tr><td><a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">PTX ISA</a></td><td><code>mma</code> / <code>wgmma</code> 指令形状与寄存器布局（第 23 章）；<code>cp.async</code> 与异步屏障（第 24 章）；向量载入宽度（第 6 章）</td></tr>
+<tr><td><a href="https://docs.nvidia.com/cuda/cuda-runtime-api/">CUDA Runtime API</a></td><td>Stream / Event / 异步 memcpy（第 22 章）；<code>cudaFuncSetAttribute</code> 的 smem carveout（第 4/5 章）；CUDA Graphs（第 24 章）</td></tr>
+<tr><td><a href="https://docs.nvidia.com/nsight-compute/">Nsight Compute 文档</a></td><td>Speed Of Light 与 Memory Workload Analysis 两节——把 roofline 账落到真实 profiler 读数（第 6/24 章；本机无 GPU 无法演示）</td></tr>
+</table>
+
+<h3>6.2 源码路线：先读哪个文件、看什么</h3>
+
+<div class="infer">下面的阅读顺序是本系列的经验建议；文件路径以各仓库公开主分支为参照，<b>可能随版本漂移</b>，找不到时以仓库目录树为准。顺序原则：<b>先 tutorial/example，再 kernel 主体，最后 template/layout 元编程</b>——不要一上来啃 CuTe 的 layout 代数。</div>
+
+<table>
+<tr><th>仓库</th><th>第一步</th><th>第二步</th><th>第三步（最后）</th></tr>
+<tr><td><a href="https://github.com/NVIDIA/cutlass">CUTLASS</a></td><td><code>examples/00_basic_gemm/</code>：看 device 级 GEMM 怎么被调用、模板参数是什么（对应第 23 章的 Shape 三元组）</td><td><code>include/cutlass/gemm/device/</code> 与 kernel 层：看 CTA tile 循环与 smem 双缓冲</td><td><code>include/cute/</code>（<code>layout.hpp</code>、<code>atom/mma_atom.hpp</code>）：layout 代数与 mma 原子，配合仓库 <a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a></td></tr>
+<tr><td><a href="https://github.com/triton-lang/triton">Triton</a></td><td><code>python/tutorials/03-matrix-multiplication.py</code>：block 级 tiling 的最小完整实现（第 5/23 章）</td><td><code>python/tutorials/06-fused-attention.py</code>：online softmax 与不物化 S×S（第 10/11/18 章）</td><td><code>09-persistent-matmul.py</code> 与 TMA descriptor：persistent kernel 与 Hopper 特性（第 24 章）</td></tr>
+<tr><td><a href="https://github.com/Dao-AILab/flash-attention">FlashAttention</a></td><td><code>csrc/flash_attn/flash_api.cpp</code>：host 侧入口，看 launch 配置与形状分派</td><td><code>csrc/flash_attn/flash_fwd_kernel.h</code>：fwd kernel 主体，对照第 18 章的 tile 账</td><td><code>hopper/</code>（FA3）：wgmma 与流水化，配合仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a></td></tr>
+<tr><td><a href="https://github.com/NVIDIA/cccl">CCCL（含 CUB）</a></td><td><code>cub/block/block_reduce.cuh</code>：工业级 block 归约，对照第 10 章骨架</td><td><code>cub/block/block_scan.cuh</code>：三种 scan 算法的模板选择，对照第 11 章权衡</td><td><code>cub/device/device_radix_sort.cuh</code>：device 级 radix sort 的分桶与 pass 组织（第 13 章）</td></tr>
+</table>
+
+<h3>6.3 本仓库的延伸报告</h3>
+
+<p>本系列讲「模式与账」，仓库报告讲「系统怎么落地」。接续关系：</p>
+
+<table>
+<tr><th>报告</th><th>接续本系列哪几章</th></tr>
+<tr><td><a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a></td><td>5/10/11/18/23：tiling + online softmax 的完整工程史</td></tr>
+<tr><td><a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL 报告</a></td><td>23/24：三级 tile 的三种表达层</td></tr>
+<tr><td><a href="../misc/collective-communication.html">集合通信零基础指南</a></td><td>19/22：八原语的通信量推导与计算器</td></tr>
+<tr><td><a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：depthwise 卷积上 Tensor Core</a></td><td>7/8/23：Toeplitz 视角把不规整负载改规整（主线④）</td></tr>
+<tr><td><a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a></td><td>0/18：roofline 账本在 attention 上的专用化</td></tr>
+<tr><td><a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE 部署</a></td><td>14/15/19：compaction 路由 + 稀疏 + 通信的组合</td></tr>
+<tr><td><a href="../misc/mla-training-inference.html">MLA 训练与推理深潜</a></td><td>18/23：低秩 KV 压缩如何改访存账</td></tr>
+<tr><td><a href="../misc/deepinfer.html">DeepInfer 框架报告</a></td><td>18/22/24：推理系统层的 kernel 组织</td></tr>
+<tr><td><a href="../hub/inference.html">推理主题</a> · <a href="../hub/hardware.html">硬件主题</a> · <a href="../hub/training.html">训练主题</a></td><td>系统级接续入口</td></tr>
+</table>
+
+<h3>6.4 练习路线：六步渐进清单，每步有验收标准</h3>
+
+<table>
+<tr><th>步</th><th>练什么</th><th>验收标准（数值验收本机可做，性能验收需 GPU）</th><th>章</th></tr>
+<tr><td>1</td><td>手写 vecadd</td><td>N 不是 blockDim 倍数时边界守卫正确；能说出 AI=1/12 与「永远带宽瓶颈」；有 GPU 后测带宽利用率 ≥80%</td><td><a href="pmpp-c02-heterogeneous.html">2</a>/<a href="pmpp-c06-performance.html">6</a></td></tr>
+<tr><td>2</td><td>tiled GEMM 32×32</td><td>smem 账 2×32×32×4 B=8 KB 算得对；边界 tile 正确；与 numpy 逐元素一致</td><td><a href="pmpp-c05-memory-locality.html">5</a></td></tr>
+<tr><td>3</td><td>block reduce</td><td>warp shuffle 5 步 + smem 跨 warp；无分歧；N=1024 与 sum 一致</td><td><a href="pmpp-c10-reduction.html">10</a></td></tr>
+<tr><td>4</td><td>scan 双实现</td><td>HS 与 Blelloch 都写；N=1024 时 work 计数均为 9217 / 2046；结果与 cumsum 一致</td><td><a href="pmpp-c11-scan.html">11</a></td></tr>
+<tr><td>5</td><td>row softmax</td><td>两遍（max/sum）或 online 一遍；不物化中间矩阵；与参考实现误差 &lt;1e-5</td><td><a href="pmpp-c10-reduction.html">10</a>/<a href="pmpp-c18-deep-learning.html">18</a></td></tr>
+<tr><td>6</td><td>flash attention 单 tile</td><td>QK^T → online softmax → PV 在一个 tile 内完成；数值与参考一致；能口头算出 AI 相对朴素实现的提升倍数</td><td><a href="pmpp-c18-deep-learning.html">18</a>/<a href="pmpp-c23-advanced-matmul.html">23</a></td></tr>
+</table>
+
+<div class="box"><span class="bt">练法</span>每步先写 <b>numpy 镜像</b>再写 kernel：镜像是无 GPU 机器上唯一能跑的「数值验收」。有 GPU 后，把同一份输入喂给 kernel 与镜像对照，再用 Nsight Compute 的 Speed Of Light 页对照手算的 roofline 账——<b>对不上时先怀疑自己的账，再怀疑硬件</b>（第 24 章）。</div>
+
+<h2 id="boundary">7. 本系列的边界与诚实声明</h2>
+
+<p>以下是本系列的硬边界——防止前面 25 章的「账」被误读成「实测能力」：</p>
+
+<ol>
+  <li><b>未与原书正文核对。</b>本系列是沿《Programming Massively Parallel Processors》第 5 版<b>章节骨架</b>组织的原创中文教学，章号与章标题取自出版方公开目录；原书正文未获取，不存在翻译、摘要或复刻关系。所有小节划分、例题、图、demo、习题均为本系列自拟。</li>
+  <li><b>四个新增章只有标题可依。</b>第 14（Filtering）、16（Wavefront）、19（Multi-GPU API）、23（Advanced matmul）章是第 5 版新增，本系列只有出版社目录标题可参照，内容完全按概念自拟，与原书实际讲法可能不同。</li>
+  <li><b>所有 kernel 未编译未运行。</b>本机是 darwin/arm64，无 nvcc、无 NVIDIA GPU。全部 CUDA/Triton 代码是教学简化示意，数值行为由 python3/numpy 镜像验证，<b>编译正确性没有被验证过</b>。</li>
+  <li><b>所有性能数字是规格推导，不是实测。</b>roofline 下界、通信时间、occupancy 全部由表 0-1/0-2 的官方规格推出（输入已展示）；推断与经验值逐条挂 <code>.infer</code> 标注。本系列没有任何「实测加速比」。</li>
+  <li><b>要获得真正的实测能力，你必须自己有 GPU 与工具链。</b>最低配置：任何 sm_80 及以上的 NVIDIA 卡 + CUDA Toolkit + Nsight Compute。再按 §6.4 六步清单把「数值验收」升级为「数值 + 性能双验收」，用 profiler 读数校准每一笔账。</li>
+</ol>
+
+<div class="keypoint"><b>本系列给你的不是经验，是账本。</b>账本的价值在于：当你第一次在真实 GPU 上跑出数字时，你知道该拿它和什么比、对不上时该怀疑哪一步。这比背下任何「实测结论」都更耐用——硬件会换代，账的算法不会。</div>
+
+<h2 id="demo">8. 交互 demo：全系列能力自查评分卡</h2>
+
+<p>给 12 项技能各选等级（0 不会 / 1 知道概念 / 2 能算 / 3 能写 kernel），评分卡按 §3 的权重与公式实时给出总分、五条主线得分率、最薄弱三项（带章节链接）与下一步推荐；评分逻辑与 §3.1 的 python3 模型经 node 双实现对照 10 组配置一致。「生成推荐路线」按未达标技能生成章号升序去重的阅读顺序。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="zero">零基础</button>
+    <button type="button" data-p="base">读完基础篇（1–6）</button>
+    <button type="button" data-p="patterns">读完模式篇（7–17）</button>
+    <button type="button" data-p="gemm">能写 GEMM 但不懂多卡</button>
+    <button type="button" data-p="all">全部达标</button>
+    <button type="button" id="c25p-route">生成推荐路线</button>
+  </div>
+  <fieldset>
+    <legend>12 项技能等级（括号内为权重 w 与达标级）</legend>
+    <div class="calc-row">
+      <span class="field"><label for="c25s-q1">S1 roofline 判 bound（10，≥2）</label>
+        <select id="c25s-q1"><option value="0">0 不会</option><option value="1">1 知道概念</option><option value="2" selected>2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q2">S2 occupancy 账（8，≥2）</label>
+        <select id="c25s-q2"><option value="0">0 不会</option><option value="1">1 知道概念</option><option value="2" selected>2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q3">S3 无分歧归约（8，≥3）</label>
+        <select id="c25s-q3"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q4">S4 scan 权衡（8，≥2）</label>
+        <select id="c25s-q4"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q5">S5 co-rank 归并（6，≥3）</label>
+        <select id="c25s-q5"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q6">S6 compaction（7，≥3）</label>
+        <select id="c25s-q6"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+    </div>
+    <div class="calc-row">
+      <span class="field"><label for="c25s-q7">S7 稀疏分解（7，≥2）</label>
+        <select id="c25s-q7"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q8">S8 三级 tile 账（10，≥2）</label>
+        <select id="c25s-q8"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q9">S9 AllReduce 账（8，≥2）</label>
+        <select id="c25s-q9"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q10">S10 stream 重叠（7，≥2）</label>
+        <select id="c25s-q10"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q11">S11 分解决策树（9，≥2）</label>
+        <select id="c25s-q11"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+      <span class="field"><label for="c25s-q12">S12 慢 kernel 排查（12，≥2）</label>
+        <select id="c25s-q12"><option value="0" selected>0 不会</option><option value="1">1 知道概念</option><option value="2">2 能算</option><option value="3">3 能写 kernel</option></select></span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="c25dm-out"></div>
+  <p class="dnote" id="c25dm-note">选择等级后此处给出解读。</p>
+  <div class="box" id="c25dm-route"><span class="bt">推荐路线</span>点击「生成推荐路线」，按当前未达标技能生成阅读顺序。</div>
+</div>
+
+<div class="fig">
+<svg id="c25dm-svg" viewBox="0 0 900 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="12 项能力实时条形图：条长为等级除以 3，低于达标级的条标红">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">12 项能力实时得分（红 = 低于达标级）</text>
+  <g stroke="#e3e7ee" stroke-dasharray="3 4">
+    <line x1="180" y1="44" x2="180" y2="392"/><line x1="360" y1="44" x2="360" y2="392"/><line x1="540" y1="44" x2="540" y2="392"/><line x1="720" y1="44" x2="720" y2="392"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="180" y="410">0 不会</text><text x="360" y="410">1 知道概念</text><text x="540" y="410">2 能算</text><text x="720" y="410">3 能写 kernel</text>
+  </g>
+  <rect id="c25dm-bar1" x="180" y="52" width="360" height="18" rx="3" fill="#2456c4"/><text id="c25dm-val1" x="548" y="66" font-size="11" fill="#5a6272">2/3 · w10</text>
+  <rect id="c25dm-bar2" x="180" y="80" width="360" height="18" rx="3" fill="#2456c4"/><text id="c25dm-val2" x="548" y="94" font-size="11" fill="#5a6272">2/3 · w8</text>
+  <rect id="c25dm-bar3" x="180" y="108" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val3" x="188" y="122" font-size="11" fill="#b3261e">0/3 · w8</text>
+  <rect id="c25dm-bar4" x="180" y="136" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val4" x="188" y="150" font-size="11" fill="#b3261e">0/3 · w8</text>
+  <rect id="c25dm-bar5" x="180" y="164" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val5" x="188" y="178" font-size="11" fill="#b3261e">0/3 · w6</text>
+  <rect id="c25dm-bar6" x="180" y="192" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val6" x="188" y="206" font-size="11" fill="#b3261e">0/3 · w7</text>
+  <rect id="c25dm-bar7" x="180" y="220" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val7" x="188" y="234" font-size="11" fill="#b3261e">0/3 · w7</text>
+  <rect id="c25dm-bar8" x="180" y="248" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val8" x="188" y="262" font-size="11" fill="#b3261e">0/3 · w10</text>
+  <rect id="c25dm-bar9" x="180" y="276" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val9" x="188" y="290" font-size="11" fill="#b3261e">0/3 · w8</text>
+  <rect id="c25dm-bar10" x="180" y="304" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val10" x="188" y="318" font-size="11" fill="#b3261e">0/3 · w7</text>
+  <rect id="c25dm-bar11" x="180" y="332" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val11" x="188" y="346" font-size="11" fill="#b3261e">0/3 · w9</text>
+  <rect id="c25dm-bar12" x="180" y="360" width="2" height="18" rx="1" fill="#b3261e"/><text id="c25dm-val12" x="188" y="374" font-size="11" fill="#b3261e">0/3 · w12</text>
+  <g font-size="12" fill="#1a1f2e" text-anchor="end">
+    <text x="172" y="66">S1 roofline 判 bound</text><text x="172" y="94">S2 occupancy 账</text><text x="172" y="122">S3 无分歧归约</text><text x="172" y="150">S4 scan 权衡</text><text x="172" y="178">S5 co-rank 归并</text><text x="172" y="206">S6 compaction 三段式</text><text x="172" y="234">S7 稀疏分解</text><text x="172" y="262">S8 三级 tile 账</text><text x="172" y="290">S9 AllReduce 账</text><text x="172" y="318">S10 stream 重叠</text><text x="172" y="346">S11 分解决策树</text><text x="172" y="374">S12 慢 kernel 排查</text>
+  </g>
+  <text x="450" y="430" font-size="11" fill="#5a6272" text-anchor="middle">条长 = 等级/3 × 540px；红条 = 低于该技能达标级；w 为权重（合计 100）</text>
+</svg>
+</div>
+<p class="cap"><b>图 25-4</b>｜动态能力条形图，随上方选择实时更新。默认画像为「读完基础篇（1–6）」：S1/S2 能算（蓝），其余未达标（红）。预置「能写 GEMM 但不懂多卡」复现 §3.1 的手算例题：总分 71.0、主线③得分率 44.9%、推荐路线 12→14→19→22。全部达标时红条消失，推荐路线变为「去实测与读源码（§6）」。</p>
+
+<h2 id="eng">9. 工程侧栏：从本系列到真实工程</h2>
+
+<div class="eng">
+
+<h3>9.1 本系列与真实工程的距离：差距清单</h3>
+
+<p>本系列给的是<b>概念与账</b>；真实工程还差四块，只能在你自己的机器上补：</p>
+
+<table>
+<tr><th>差距</th><th>本系列给到哪</th><th>真实工程还需要</th></tr>
+<tr><td>profiler 实操</td><td>roofline 账与排查顺序（第 6/24 章）</td><td>Nsight Compute 的 Speed Of Light / Memory Workload / Source Counters 读数与账对照；Nsight Systems 看 kernel 间隙与 stream 重叠</td></tr>
+<tr><td>数值调试</td><td>numpy 镜像验证数学等价</td><td>fp16 溢出/下溢定位、atomicAdd 浮点非确定性、compute-sanitizer 的 racecheck/memcheck、逐层误差归因</td></tr>
+<tr><td>多架构适配</td><td>表 0-1 三代常数与 sm_80/89/90 差异</td><td>同一 kernel 在 Ampere/Ada/Hopper 上的 mma vs wgmma 分派、smem carveout 差异、编译矩阵与 fatbin</td></tr>
+<tr><td>CI 与回归</td><td>每章习题的验收标准</td><td>数值容差回归 + 性能回归守卫（防止一次「优化」把 sector 利用率改坏）；多卡拓扑矩阵测试</td></tr>
+</table>
+
+<h3>9.2 工业界读源码的正确顺序</h3>
+
+<p><b>先 tutorial/example，再 kernel 主体，最后 template/layout 元编程。</b>example 给出问题与接口，kernel 主体展示账怎么落地，元编程层是把前两者泛化的 machinery；没有前两步的问题意识，直接啃 CuTe 只会看到一堆不知为何存在的抽象。具体文件见 §6.2。</p>
+
+<h3>9.3 本仓库其他系列如何接续</h3>
+
+<p><a href="../hub/inference.html">推理主题</a>：第 18 章的 decode 带宽账 → 系统层（batching、KV cache、投机解码）。<a href="../hub/training.html">训练主题</a>：第 19/22 章的通信与流水 → 训练循环（并行策略、梯度累积、overlap）。<a href="../hub/hardware.html">硬件主题</a>：表 0-1/0-2 常数 → 架构与 RTL 层。单篇报告对照见 §6.3。</p>
+
+<h3>9.4 持续跟进的信息源</h3>
+
+<ul>
+  <li><b>NVIDIA GTC 技术演讲</b>（<a href="https://www.nvidia.com/gtc/">nvidia.com/gtc</a>）：新架构特性（TMA、wgmma、FP8/FP4）的第一手讲解，通常早于文档完善。</li>
+  <li><b>CUTLASS / Triton 的 release notes</b>（GitHub Releases 页）：每版的新 example 与新后端支持，是「下一步读什么」的持续更新源。</li>
+  <li><b>arXiv 的 kernel 论文</b>（cs.DC / cs.LG）：FlashAttention 系列、ThunderKittens、各类 fused kernel——读法：先看 F/B 账（主线①），再看实现。</li>
+</ul>
+
+<h3>9.5 全系列 26 篇直达</h3>
+
+<p><b>开篇</b>：<a href="pmpp-t0-overview.html">0 全景图</a>。<br>
+<b>A 基础与架构</b>：<a href="pmpp-c01-introduction.html">1 引言</a> · <a href="pmpp-c02-heterogeneous.html">2 异构并行</a> · <a href="pmpp-c03-grids-data.html">3 网格与数据</a> · <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a> · <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a> · <a href="pmpp-c06-performance.html">6 性能</a>。<br>
+<b>B 并行模式</b>：<a href="pmpp-c07-convolution.html">7 卷积</a> · <a href="pmpp-c08-stencil.html">8 模板</a> · <a href="pmpp-c09-histogram.html">9 直方图</a> · <a href="pmpp-c10-reduction.html">10 归约</a> · <a href="pmpp-c11-scan.html">11 前缀和</a> · <a href="pmpp-c12-merge.html">12 归并</a> · <a href="pmpp-c13-sorting.html">13 排序</a> · <a href="pmpp-c14-filtering.html">14 过滤</a> · <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a> · <a href="pmpp-c16-wavefront.html">16 波前</a> · <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>。<br>
+<b>C 应用与系统</b>：<a href="pmpp-c18-deep-learning.html">18 深度学习</a> · <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a> · <a href="pmpp-c20-electrostatic.html">20 静电势</a> · <a href="pmpp-c21-thinking.html">21 计算思维</a> · <a href="pmpp-c22-cluster.html">22 异构集群</a>。<br>
+<b>D 进阶与收尾</b>：<a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a> · <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a> · 25 结语（本篇）。</p>
+
+</div>
+
+<h2 id="check">10. 自查清单</h2>
+
+<ul class="checklist">
+  <li>五条主线分别是什么？拿到新问题按什么顺序过？<span class="ans">→ ① roofline 判 bound → ② 找结合律/独立性 → ③ 定工作集压到哪一层 → ④ 检查访存规整性 → ⑤ 用硬件常数定 tile 与映射（§1，图 25-1）。</span></li>
+  <li>N=1024 的 scan，HS 与 Blelloch 的 work 各是多少？差几倍？什么时候选 HS？<span class="ans">→ 9217 vs 2046，差 4.50 倍；线程稀缺、关键路径长度主导时选 HS 的 10 步，线程充裕选 Blelloch 的低 work（§1.2）。</span></li>
+  <li>为什么 ELL 在行倾斜 [3,1,4,2,8,1,2,3] 下可能更慢？<span class="ans">→ 按最长行 8 对齐，64 槽位只装 24 个非零，利用率 37.5%，搬运放大 2.67 倍；带宽瓶颈负载稀疏化后反而更慢（§1.4，陷阱③）。</span></li>
+  <li>capstone 的 roofline 下界是多少？输入是什么？<span class="ans">→ H100 上 78.25 µs = 262.144 MB（32000×4096×2 B）÷ 3350 GB/s；AI≈1.0 ≪ 脊点 295.2，带宽瓶颈（§4.1）。</span></li>
+  <li>capstone 的四资源 min 占用率 75%，为什么实际只有 23.67%？怎么修？<span class="ans">→ grid 只有 250 block，H100 132 SM 摊不满，2000/8448 warp=23.67%；split-K=4 → 1000 block → 回到寄存器限制的 75%，代价是跨 block 归约（§4.3）。</span></li>
+  <li>这个 capstone 里融合省了什么、没省什么？<span class="ans">→ 省约 0.27 MB 中间结果流量（0.1%）与 1 次 kernel 启动（推断 2–5 µs，占 2.6–6.4%）；没省权重 262.144 MB——那才是下界主体。x 重读靠 L2 兜底，最坏情形融合字节账反而更差（§4.4）。</span></li>
+  <li>「最薄弱三项」和「未达标技能」是一回事吗？<span class="ans">→ 不是。薄弱三项按（等级升序，权重降序）排序，可含已达标项（如 §3.1 的 S12）；推荐路线只收未达标（等级&lt;达标级）技能的章节（§3.1，§8）。</span></li>
+  <li>本系列的性能数字哪些能信、哪些不能当实测？<span class="ans">→ 官方规格（表 0-1/0-2）与由其推导的 roofline 下界可复算；.infer 标注的推导/经验值只作量级参考；全部 kernel 未编译未运行，没有任何实测加速比（§7）。</span></li>
+</ul>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>模式映射。</b>对下面三个问题各指出：代数结构（独立性/结合律/其他）、对应模式与章节、以及一句话理由。(a) 对 4096 个 token 的专家路由计数做前缀和以定输出段；(b) CSR 格式 SpMV 的行求和，行长从 1 到 10000 不等；(c) 2D 热扩散显式格式，每点依赖上一时刻的四邻居。</li>
+  <li><b>评分手算。</b>等级向量 \(\ell=[1,2,3,0,1,2,3,0,1,2,3,0]\)（S1–S12，权重见 §3 表）。求：(a) 总分；(b) 主线②的得分与得分率；(c) 最薄弱三项（按等级升序、权重降序、序号升序）；(d) 未达标技能对应的推荐路线（章号升序去重）。用 §8 评分卡核对。</li>
+  <li><b>capstone 变体。</b>把词表扩到 \(V=128000\)、隐藏维 \(d=8192\)（BF16），BV 仍 128。求：(a) 权重字节与 H100 roofline 下界；(b) grid block 数与每 SM 摊到的 block 数；(c) 此时占用率受什么限制、是多少（沿用每线程 40 寄存器假设）；(d) 与 §4 原场景相比，「grid 太小」还是不是主要矛盾？</li>
+  <li><b>诚实性分类。</b>把本页五个数字按口径分类：295.2（H100 BF16 脊点）、19.49 TB/s（A100 smem 聚合）、78.25 µs（capstone 下界）、2–5 µs（kernel 启动开销）、71.0（评分例题总分）。哪些是官方规格直接引用？哪些是规格推导？哪些是推断/教学构造？各需要什么才能升级成实测？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) <b>结合律</b>（+ 与计数都满足）；直方图（<a href="pmpp-c09-histogram.html">9</a>）+ scan（<a href="pmpp-c11-scan.html">11</a>）+ compaction（<a href="pmpp-c14-filtering.html">14</a>）；计数独立可并行，段起点由 exclusive scan 确定，正是 §1.6(b) 的放大版。(b) <b>行内 + 结合律，行间独立但负载严重不均</b>；稀疏矩阵（<a href="pmpp-c15-sparse.html">15</a>）+ 图遍历的负载均衡思想（<a href="pmpp-c17-graph-traversal.html">17</a>）；行长差 4 个数量级，按行分 thread 会让长行拖死 warp，应按非零数分桶或 warp-per-row 动态分配。(c) <b>时间步间串行依赖，时间步内点独立</b>；模板（<a href="pmpp-c08-stencil.html">8</a>）；不是波前——显式格式的依赖在<b>上一时刻</b>，同一时刻内无空间依赖，直接数据并行 + halo tiling 即可。波前（<a href="pmpp-c16-wavefront.html">16</a>）只适用于隐式/原地更新的空间依赖。</li>
+  <li>(a) \(\sum w_i\ell_i = 10+16+24+0+6+14+21+0+8+14+27+0 = 140\)，总分 \(140/3 = \mathbf{46.67}\)。(b) 主线②含 S3/S4/S5/S6/S11（权重 8+8+6+7+9=38）：\((24+0+6+14+27)/3 = 71/3 = 23.67\)，得分率 \(23.67/38 = \mathbf{62.28\%}\)。(c) 等级 0 的有 S4(w8)、S8(w10)、S12(w12)，按权重降序：<b>S12、S8、S4</b>。(d) 未达标（等级&lt;达标级）：S1(1&lt;2)→{0,6,18}，S4(0&lt;2)→{11}，S5(1&lt;3)→{12}，S6(2&lt;3)→{14}，S8(0&lt;2)→{23,5}，S9(1&lt;2)→{19}，S12(0&lt;2)→{24,6}；并集升序去重 = <b>0, 5, 6, 11, 12, 14, 18, 19, 23, 24</b>。与评分卡输出一致（该配置在 node/python 双实现对照集中）。</li>
+  <li>(a) \(B_W = 128000\times8192\times2 = 2\,097\,152\,000\,\text{B} \approx \mathbf{2.097\,GB}\)；\(t_{\min} = 2.097\text{e}9/3350\text{e}9 = \mathbf{626.0\,\mu s}\)。(b) grid \(=128000/128=\mathbf{1000}\) block；每 SM \(1000/132=\mathbf{7.58}\) 个。(c) 7.58 &gt; 寄存器限制的 6 → 驻留 6 block/SM，占用率 \(6\times8/64=\mathbf{75\%}\)，限制项仍是<b>寄存器</b>（smem 限制 13、线程限制 8 都更宽）。(d) 不是了：grid 供给（94.7% 的机器 warp 容量）已超过资源天花板，主要矛盾回到「带宽下界 626 µs 本身」——优化方向变成量化砍字节，而不是 split-K 补 grid。这说明<b>同一个 kernel 的主要矛盾随问题规模移动</b>，账要重算，不能背结论。</li>
+  <li><b>295.2</b>：官方规格推导（989 TFLOPS ÷ 3350 GB/s，两个输入都是表 0-1/0-2 的官方值）——可复算，不需要 infer。<b>19.49 TB/s</b>：规格推导但含理想化假设（每 SM 每时钟无 conflict 满访问、时钟取 1.41 GHz），属推断口径，已挂 .infer；升级需微基准实测。<b>78.25 µs</b>：roofline 下界（规格推导），不是实测时间——真实 kernel 只会更慢；升级需在 H100 上跑并用 Nsight Compute 对照。<b>2–5 µs</b>：经验推断，无官方常数，已挂 .infer；升级需目标机器上实测启动开销（CUDA Graphs 前后对照）。<b>71.0</b>：教学构造（权重与等级都是本系列自拟的评分模型），无所谓实测，其「正确性」由 node/python 双实现一致性保证。分类纪律：<b>官方公布值、规格推导值、推断/经验值、教学构造值</b>四类待遇不同，这是第 0 篇 §6 定下、全系列执行的口径。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 25 章 Conclusion</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i>. <a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a> — Compute Capabilities、Shared Memory、Warp Shuffle、Cooperative Groups。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i>. <a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a> — Memory Optimizations 与占用率方法论。</li>
+  <li>NVIDIA. <i>PTX ISA</i>. <a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">docs.nvidia.com/cuda/parallel-thread-execution</a> — mma/wgmma、cp.async、向量载入。</li>
+  <li>NVIDIA. <i>CUDA Runtime API</i>. <a href="https://docs.nvidia.com/cuda/cuda-runtime-api/">docs.nvidia.com/cuda/cuda-runtime-api</a> — stream/event、cudaFuncSetAttribute、CUDA Graphs。</li>
+  <li>NVIDIA. <i>Nsight Compute</i> 文档. <a href="https://docs.nvidia.com/nsight-compute/">docs.nvidia.com/nsight-compute</a> — Speed Of Light 与 Memory Workload Analysis。</li>
+  <li>NVIDIA. <i>CUTLASS</i>. <a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a> — examples/ 与 include/cute/。</li>
+  <li>Triton 项目. <a href="https://github.com/triton-lang/triton">github.com/triton-lang/triton</a> — python/tutorials/。</li>
+  <li>Dao-AILab. <i>FlashAttention</i>. <a href="https://github.com/Dao-AILab/flash-attention">github.com/Dao-AILab/flash-attention</a> — csrc/flash_attn/ 与 hopper/。</li>
+  <li>NVIDIA. <i>CCCL（含 CUB）</i>. <a href="https://github.com/NVIDIA/cccl">github.com/NVIDIA/cccl</a> — cub/block/ 与 cub/device/。</li>
+  <li>Volkov, V. <i>Better Performance at Lower Occupancy</i>. GTC 2010. <a href="https://www.nvidia.com/content/GTC-2010/pdfs/2238_GTC2010.pdf">nvidia.com/content/GTC-2010/pdfs/2238_GTC2010.pdf</a> — 陷阱①的经典出处。</li>
+  <li>NVIDIA. <i>InfiniBand NDR（Quantum-2）</i>产品规格. <a href="https://www.nvidia.com/en-us/networking/infiniband/">nvidia.com/en-us/networking/infiniband</a> — 400 Gb/s = 50 GB/s/端口的出处（§2）。</li>
+  <li>本系列 <a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1/0-2</a> — 本页全部硬件常数的单一事实来源（A100/H100/4090 官方 datasheet 与白皮书转引）。</li>
+  <li>本仓库延伸报告：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>、<a href="../misc/triton-cutlass-cute-dsl.html">Triton/CUTLASS/CuTe DSL</a>、<a href="../misc/collective-communication.html">集合通信指南</a>、<a href="../misc/flash-dwc-tensor-core.html">Flash-DWC</a>、<a href="../misc/attention-ai-calculator.html">Attention AI 计算器</a>、<a href="../misc/multi-gpu-attention-moe.html">多卡 Attention 与 MoE</a>、<a href="../misc/mla-training-inference.html">MLA 训练与推理</a>、<a href="../misc/deepinfer.html">DeepInfer</a>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">回到起点</span>这是本系列的最后一篇。回到 <a href="pmpp-t0-overview.html">第 0 篇全景图</a>重读一遍 §4 硬件常数表与 §8 优化 checklist——现在你应该能看出每一行背后是哪一章的哪笔账。然后去 <a href="../hub/gpu.html">GPU 主题</a>挑一个系统级报告继续，或者按 §6.4 的清单开始写第一个 kernel。系列没有「下一章」，下一步在你自己的机器上。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 25 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  /*SCORE-BEGIN*/
+  var SKILLS = [
+    { n: 'S1 roofline 判 bound', w: 10, g: 1, ch: [0, 6, 18], pass: 2 },
+    { n: 'S2 occupancy 账',      w: 8,  g: 3, ch: [4, 24],    pass: 2 },
+    { n: 'S3 无分歧归约',        w: 8,  g: 2, ch: [10],       pass: 3 },
+    { n: 'S4 scan 权衡',         w: 8,  g: 2, ch: [11],       pass: 2 },
+    { n: 'S5 co-rank 归并',      w: 6,  g: 2, ch: [12],       pass: 3 },
+    { n: 'S6 compaction',        w: 7,  g: 2, ch: [14],       pass: 3 },
+    { n: 'S7 稀疏分解',          w: 7,  g: 4, ch: [15, 17],   pass: 2 },
+    { n: 'S8 三级 tile 账',      w: 10, g: 5, ch: [23, 5],    pass: 2 },
+    { n: 'S9 AllReduce 账',      w: 8,  g: 3, ch: [19],       pass: 2 },
+    { n: 'S10 stream 重叠',      w: 7,  g: 3, ch: [22],       pass: 2 },
+    { n: 'S11 分解决策树',       w: 9,  g: 2, ch: [21],       pass: 2 },
+    { n: 'S12 慢 kernel 排查',   w: 12, g: 1, ch: [24, 6],    pass: 2 }
+  ];
+  function scoreAll(levels) {
+    var total = 0, i, j;
+    for (i = 0; i < 12; i++) total += SKILLS[i].w * levels[i];
+    total /= 3;
+    var groups = [];
+    for (var g = 1; g <= 5; g++) {
+      var gw = 0, gs = 0;
+      for (i = 0; i < 12; i++) if (SKILLS[i].g === g) { gw += SKILLS[i].w; gs += SKILLS[i].w * levels[i]; }
+      gs /= 3;
+      groups.push({ g: g, w: gw, s: gs, pct: gw ? gs / gw * 100 : 0 });
+    }
+    var order = [];
+    for (i = 0; i < 12; i++) order.push(i);
+    order.sort(function (a, b) {
+      if (levels[a] !== levels[b]) return levels[a] - levels[b];
+      if (SKILLS[a].w !== SKILLS[b].w) return SKILLS[b].w - SKILLS[a].w;
+      return a - b;
+    });
+    var weak = order.slice(0, 3);
+    var seen = {}, route = [];
+    for (i = 0; i < 12; i++) if (levels[i] < SKILLS[i].pass) {
+      for (j = 0; j < SKILLS[i].ch.length; j++) {
+        var c = SKILLS[i].ch[j];
+        if (!seen[c]) { seen[c] = 1; route.push(c); }
+      }
+    }
+    route.sort(function (a, b) { return a - b; });
+    var npass = 0;
+    for (i = 0; i < 12; i++) if (levels[i] >= SKILLS[i].pass) npass++;
+    return { total: total, groups: groups, weak: weak, route: route, npass: npass };
+  }
+  /*SCORE-END*/
+
+  var CHFILE = {
+    0: 'pmpp-t0-overview.html', 4: 'pmpp-c04-arch-scheduling.html', 5: 'pmpp-c05-memory-locality.html',
+    6: 'pmpp-c06-performance.html', 10: 'pmpp-c10-reduction.html', 11: 'pmpp-c11-scan.html',
+    12: 'pmpp-c12-merge.html', 14: 'pmpp-c14-filtering.html', 15: 'pmpp-c15-sparse.html',
+    17: 'pmpp-c17-graph-traversal.html', 18: 'pmpp-c18-deep-learning.html', 19: 'pmpp-c19-multi-gpu.html',
+    21: 'pmpp-c21-thinking.html', 22: 'pmpp-c22-cluster.html', 23: 'pmpp-c23-advanced-matmul.html',
+    24: 'pmpp-c24-advanced-practices.html'
+  };
+  var CHNAME = {
+    0: '0 全景图', 4: '4 架构与调度', 5: '5 内存·tiling', 6: '6 性能', 10: '10 归约',
+    11: '11 前缀和', 12: '12 归并', 14: '14 过滤', 15: '15 稀疏矩阵', 17: '17 图遍历',
+    18: '18 深度学习', 19: '19 多GPU API', 21: '21 计算思维', 22: '22 异构集群',
+    23: '23 高级GEMM', 24: '24 进阶实践'
+  };
+  var GNAME = ['', '① roofline 账本', '② 并行分解', '③ 访存层级', '④ 规整性', '⑤ 硬件约束'];
+  var LEVELC = ['#c9d2e0', '#e8862a', '#2456c4', '#2f9e63'];
+  var PRE = {
+    zero:     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    base:     [2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    patterns: [2, 2, 3, 2, 2, 2, 2, 0, 0, 0, 1, 0],
+    gemm:     [3, 3, 3, 2, 2, 2, 2, 3, 0, 1, 2, 2],
+    all:      [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+  };
+  var routeOn = false;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+  function levels() {
+    var a = [];
+    for (var i = 1; i <= 12; i++) a.push(parseInt(g('c25s-q' + i).value, 10));
+    return a;
+  }
+  function chlink(c) { return '<a href="' + CHFILE[c] + '">' + CHNAME[c] + '</a>'; }
+
+  function renderRoute(r) {
+    var el = g('c25dm-route');
+    if (!r.route.length) {
+      el.innerHTML = '<span class="bt">推荐路线</span>12 项全部达标。下一步不是再读一章，而是 §6：官方文档 + 源码路线 + 在你自己的 GPU 上实测。';
+      return;
+    }
+    var parts = [];
+    for (var i = 0; i < r.route.length; i++) parts.push(chlink(r.route[i]));
+    el.innerHTML = '<span class="bt">推荐路线</span>按章号升序：<b>' + parts.join(' → ') + '</b>。只含未达标技能对应的章；读完后重选等级，路线会收缩。';
+  }
+
+  function render() {
+    var lv = levels(), r = scoreAll(lv), i;
+    var html = '';
+    html += card('总分', r.total.toFixed(1) + ' / 100', 'Σ w·等级/3，权重合计 100', r.total >= 85 ? 'okv' : (r.total < 40 ? 'warnv' : ''));
+    html += card('达标技能', r.npass + ' / 12', '等级 ≥ 该技能达标级（S3/S5/S6 为 3，其余 2）', r.npass === 12 ? 'okv' : '');
+    var next = r.route.length ? chlink(r.route[0]) : '无——去实测（§6）';
+    html += card('下一步先读', next, r.route.length ? '推荐路线的第一章（共 ' + r.route.length + ' 章）' : '全部达标');
+    for (i = 0; i < 5; i++) {
+      var gr = r.groups[i];
+      html += card(GNAME[gr.g], gr.s.toFixed(1) + ' / ' + gr.w, '得分率 ' + gr.pct.toFixed(1) + '%', gr.pct < 50 ? 'warnv' : (gr.pct >= 99.9 ? 'okv' : ''));
+    }
+    var wk = [];
+    for (i = 0; i < 3; i++) {
+      var s = SKILLS[r.weak[i]];
+      wk.push(s.n + '（' + lv[r.weak[i]] + '/3）→ ' + chlink(s.ch[0]));
+    }
+    html += card('最薄弱 3 项', wk.join('<br>'), '按等级升序、权重降序；可含已达标项');
+    g('c25dm-out').innerHTML = html;
+
+    for (i = 0; i < 12; i++) {
+      var weak = lv[i] < SKILLS[i].pass;
+      var w = Math.max(2, lv[i] * 180);
+      set('c25dm-bar' + (i + 1), 'width', w);
+      set('c25dm-bar' + (i + 1), 'fill', weak ? '#b3261e' : LEVELC[lv[i]]);
+      set('c25dm-val' + (i + 1), 'x', 180 + w + 8);
+      set('c25dm-val' + (i + 1), 'fill', weak ? '#b3261e' : '#5a6272');
+      txt('c25dm-val' + (i + 1), lv[i] + '/3 · w' + SKILLS[i].w);
+    }
+
+    var note;
+    if (r.total < 15) note = '零基础画像：先走 0 → 1 → 2 → 3 → 4 → 5 → 6 的地基路线（第 0 篇 §5「怎么读」），不要跳进模式篇。';
+    else if (r.total < 45) note = '地基或模式篇进行中：优先补红色条里权重最大的项（S12 排查 w12、S1 roofline w10、S8 tile 账 w10）——它们是所有后续章节的公共前置。';
+    else if (r.total < 80) note = '模式篇大体完成：看五条主线得分率哪条最低就补哪条。典型缺口是主线③的多卡部分（S9/S10，第 19/22 章）——单卡写得好不等于系统账算得对。';
+    else if (r.npass < 12) note = '接近全达标：剩余红条按推荐路线收尾；同时开始 §6.4 的练习清单，把「能算」升级成「能写」。';
+    else note = '12 项全达标：本系列的概念账已经走完。下一步是 §6 的官方文档与源码路线，以及在你自己的 GPU 上把每一笔账变成 profiler 读数——本系列没有实测，实测只能你来。';
+    txt('c25dm-note', note);
+    if (routeOn) renderRoute(r);
+  }
+
+  for (var i = 1; i <= 12; i++) {
+    g('c25s-q' + i).addEventListener('change', render);
+  }
+  var btns = document.querySelectorAll('.presetbar button[data-p]');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      for (var j = 0; j < 12; j++) g('c25s-q' + (j + 1)).value = String(v[j]);
+      render();
+    });
+  }
+  g('c25p-route').addEventListener('click', function () { routeOn = true; render(); });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 0 篇：全景图——记号约定、硬件常数表与 roofline 账本</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 0 篇：全景图——记号约定、硬件常数表与 roofline 账本</h1>
+
+<div class="series-nav">
+  <a class="here">0 全景图</a>
+  <a href="pmpp-c01-introduction.html">1 引言 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+  <a href="../index.html">全部主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a class="here">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 0 篇全景图，不对应原书任何一章）</p>
+  <p style="margin:4px 0"><b>骨架来源：</b>Hwu、Kirk、El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版（Morgan Kaufmann，2026，ISBN 9780443439001，680 页，25 章）。<b>仅目录级对应</b>：章号与章标题取自出版方公开目录，<b>原书正文未获取</b>。</p>
+  <p style="margin:4px 0"><b>来源边界：</b>本系列是<b>原创中文教学材料</b>，沿该书章节骨架组织，覆盖同样的概念，<b>不是原书的翻译、摘要或复刻</b>。每篇内部的小节划分、例题、图、demo、习题全部为本系列自拟，与原书小节无对应关系。引用只到章级——不标页码、不摘逐字引文、不编小节号。</p>
+  <p style="margin:4px 0"><b>前置：</b>会写 C（指针、数组、struct），知道什么是缓存。不需要 CUDA 经验，不需要 GPU。第 1–3 章从零起步。</p>
+  <p style="margin:4px 0"><b>本篇地位：</b>全系列的<b>契约页</b>。记号约定（§3）、硬件常数表（§4）、四形态标准（§6）、优化 checklist（§8）都在这里定稿，后面 25 章一律引用本篇，不再重复声明。</p>
+</div>
+
+<div class="tldr">
+<p><b>本篇目标：</b>① 说清这个系列<b>是什么、不是什么</b>，以及为什么「没有原书正文」反而决定了它的写法；② 用一张图立起 GPU 的全部设计哲学——<b>把晶体管花在算术单元而不是缓存和控制上，用海量线程掩盖延迟</b>；③ 定下全系列共用的记号与<b>硬件常数表</b>，后面每一笔 occupancy、访存量、通信量、roofline 账都从这张表取数；④ 交付一个可拖的 <b>roofline 计算器</b>，它是贯穿 25 章的通用账本工具——输入 FLOPs 与字节数，立刻知道你的 kernel 卡在算力还是带宽。</p>
+</div>
+
+<div class="toc">
+<b>本篇目录</b>
+<ol>
+  <li><a href="#what">这个系列是什么、不是什么</a></li>
+  <li><a href="#philosophy">GPU 的设计哲学：一张图讲完</a></li>
+  <li><a href="#notation">记号与约定（全系列通用）</a></li>
+  <li><a href="#hw">硬件常数表：单一事实来源</a></li>
+  <li><a href="#map">25 章地图：每章解决什么问题</a></li>
+  <li><a href="#forms">四形态标准与三种 demo 原型</a></li>
+  <li><a href="#roofline">交互 demo：roofline 账本计算器</a></li>
+  <li><a href="#checklist">优化 checklist 总览</a></li>
+  <li><a href="#cross">与仓库已有报告的对照索引</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="what">1. 这个系列是什么、不是什么</h2>
+
+<p>先把边界划清楚，因为这决定了你该怎么用它。</p>
+
+<p><b>它是什么。</b>一套 26 篇的原创中文教学材料，覆盖 GPU 并行编程从「第一次启动 kernel」到「手写 Hopper GEMM」的完整知识链。它的<b>章节骨架</b>——25 个章号、25 个章标题、以及它们的先后顺序——取自 PMPP 第 5 版的公开目录。这个骨架本身很有价值：它把「并行模式」拆成一章一个模式（卷积、模板、直方图、归约、前缀和、归并、排序、过滤、稀疏、波前、图遍历），每个模式都能独立学会、独立复用。本系列沿用这个拆法。</p>
+
+<p><b>它不是什么。</b>它不是那本书的中文版。我们<b>没有原书正文</b>，只有出版方公开的目录与章节简介。所以：</p>
+
+<ul>
+  <li>每篇内部的<b>小节划分是本系列自拟的</b>。你会看到「5.3 bank conflict 的三种成因」这样的编号——那是<b>本篇</b>的第 5 节第 3 小节，<b>不是原书的 §5.3</b>。全系列不会出现任何伪装成原书小节号的编号。</li>
+  <li>所有<b>例题、图、交互 demo、习题</b>都是为这套材料新造的，用小整数手算，方便你在纸上跟着走。</li>
+  <li>凡属推断、经验法则、或无法追溯到官方规格的数字，一律挂 <span class="infer" style="display:inline;padding:1px 8px;margin:0">这样的标注</span>。</li>
+  <li>不标页码，不摘逐字引文。引用只到「第 N 章」这一级。</li>
+</ul>
+
+<div class="trap">第 5 版有 <b>4 个新增章</b>：第 14 章 Filtering、第 16 章 Wavefront、第 19 章 Multi-GPU API、第 23 章 Advanced Matmul。公开信息只有出版方的章节标题与一句要点说明，<b>连目录级的细节都没有</b>。这四章的内容完全是本系列对这些主题的自有处理，依据是公开文档、开源实现与前版相关章节，每章开头都会再声明一次。读这四章时请把它们当作「关于这个主题的独立教程」，而不是「原书这一章讲了什么」。</div>
+
+<p><b>为什么这样反而更好用。</b>一本 680 页的书要兼顾体系完整与篇幅约束；一套网页可以每章都配一个能拖的 demo、一段能对着硬件参数算的账、一份带答案的习题。本系列把篇幅花在这三件事上，而不是花在复述上。你读完应当能<b>自己算出</b>一个 kernel 的访存量、占用率、算术强度，而不是记住若干结论。</p>
+
+<h2 id="philosophy">2. GPU 的设计哲学：一张图讲完</h2>
+
+<p>CPU 和 GPU 的差别不是「快慢」，而是<b>晶体管预算花在哪里</b>。同样一块硅片，你可以选择：</p>
+
+<ul>
+  <li><b>延迟导向</b>：少量很强的核，配大容量缓存、复杂的分支预测与乱序控制。目标是让<b>单个线程</b>尽快跑完。这是 CPU。</li>
+  <li><b>吞吐导向</b>：大量很弱的核，缓存和控制都压到最小。目标是让<b>单位时间内完成的总工作量</b>最大，单个线程慢一点无所谓。这是 GPU。</li>
+</ul>
+
+<div class="fig">
+<svg viewBox="0 0 900 350" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CPU 与 GPU 的晶体管预算分配对比">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="16" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同一块硅片，两种花法</text>
+  <text x="450" y="50" font-size="12" fill="#5a6272" text-anchor="middle">示意比例，非真实版图面积</text>
+
+  <rect x="40" y="68" width="390" height="234" fill="#fbfcfe" stroke="#c9d2e0" stroke-width="1.2" rx="8"/>
+  <text x="60" y="92" font-size="13" font-weight="bold" fill="#163a86">CPU：延迟导向</text>
+
+  <rect x="60" y="104" width="120" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="5"/>
+  <text x="120" y="128" font-size="12" fill="#1a1f2e" text-anchor="middle">复杂控制</text>
+  <text x="120" y="146" font-size="10" fill="#5a6272" text-anchor="middle">分支预测·乱序</text>
+
+  <rect x="192" y="104" width="218" height="56" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.4" rx="5"/>
+  <text x="301" y="128" font-size="12" fill="#1a1f2e" text-anchor="middle">大容量多级 Cache</text>
+  <text x="301" y="146" font-size="10" fill="#5a6272" text-anchor="middle">L1 / L2 / L3，几十 MB</text>
+
+  <rect x="60" y="176" width="82" height="66" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6" rx="5"/>
+  <text x="101" y="204" font-size="12" fill="#1a1f2e" text-anchor="middle">Core 0</text>
+  <text x="101" y="222" font-size="10" fill="#5a6272" text-anchor="middle">强·宽发射</text>
+  <rect x="152" y="176" width="82" height="66" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6" rx="5"/>
+  <text x="193" y="204" font-size="12" fill="#1a1f2e" text-anchor="middle">Core 1</text>
+  <text x="193" y="222" font-size="10" fill="#5a6272" text-anchor="middle">强·宽发射</text>
+  <rect x="244" y="176" width="82" height="66" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6" rx="5"/>
+  <text x="285" y="204" font-size="12" fill="#1a1f2e" text-anchor="middle">Core 2</text>
+  <text x="285" y="222" font-size="10" fill="#5a6272" text-anchor="middle">强·宽发射</text>
+  <rect x="336" y="176" width="74" height="66" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6" rx="5"/>
+  <text x="373" y="204" font-size="12" fill="#1a1f2e" text-anchor="middle">Core 3</text>
+  <text x="373" y="222" font-size="10" fill="#5a6272" text-anchor="middle">强·宽发射</text>
+
+  <text x="60" y="268" font-size="11" fill="#2a3040">少量强核 + 大缓存 + 复杂控制</text>
+  <text x="60" y="288" font-size="11" font-weight="bold" fill="#163a86">→ 压低单线程延迟</text>
+
+  <rect x="470" y="68" width="390" height="234" fill="#fbfcfe" stroke="#c9d2e0" stroke-width="1.2" rx="8"/>
+  <text x="490" y="92" font-size="13" font-weight="bold" fill="#163a86">GPU：吞吐导向</text>
+
+  <rect x="490" y="104" width="70" height="34" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="4"/>
+  <text x="525" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">控制</text>
+  <rect x="570" y="104" width="70" height="34" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="4"/>
+  <text x="605" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">Cache</text>
+  <text x="656" y="126" font-size="10" fill="#5a6272">两者都被压到很小</text>
+
+  <g fill="#d9f0e2" stroke="#2f9e63" stroke-width="1">
+    <rect x="490" y="150" width="28" height="20" rx="3"/><rect x="522" y="150" width="28" height="20" rx="3"/><rect x="554" y="150" width="28" height="20" rx="3"/><rect x="586" y="150" width="28" height="20" rx="3"/><rect x="618" y="150" width="28" height="20" rx="3"/><rect x="650" y="150" width="28" height="20" rx="3"/><rect x="682" y="150" width="28" height="20" rx="3"/><rect x="714" y="150" width="28" height="20" rx="3"/><rect x="746" y="150" width="28" height="20" rx="3"/><rect x="778" y="150" width="28" height="20" rx="3"/>
+    <rect x="490" y="174" width="28" height="20" rx="3"/><rect x="522" y="174" width="28" height="20" rx="3"/><rect x="554" y="174" width="28" height="20" rx="3"/><rect x="586" y="174" width="28" height="20" rx="3"/><rect x="618" y="174" width="28" height="20" rx="3"/><rect x="650" y="174" width="28" height="20" rx="3"/><rect x="682" y="174" width="28" height="20" rx="3"/><rect x="714" y="174" width="28" height="20" rx="3"/><rect x="746" y="174" width="28" height="20" rx="3"/><rect x="778" y="174" width="28" height="20" rx="3"/>
+    <rect x="490" y="198" width="28" height="20" rx="3"/><rect x="522" y="198" width="28" height="20" rx="3"/><rect x="554" y="198" width="28" height="20" rx="3"/><rect x="586" y="198" width="28" height="20" rx="3"/><rect x="618" y="198" width="28" height="20" rx="3"/><rect x="650" y="198" width="28" height="20" rx="3"/><rect x="682" y="198" width="28" height="20" rx="3"/><rect x="714" y="198" width="28" height="20" rx="3"/><rect x="746" y="198" width="28" height="20" rx="3"/><rect x="778" y="198" width="28" height="20" rx="3"/>
+    <rect x="490" y="222" width="28" height="20" rx="3"/><rect x="522" y="222" width="28" height="20" rx="3"/><rect x="554" y="222" width="28" height="20" rx="3"/><rect x="586" y="222" width="28" height="20" rx="3"/><rect x="618" y="222" width="28" height="20" rx="3"/><rect x="650" y="222" width="28" height="20" rx="3"/><rect x="682" y="222" width="28" height="20" rx="3"/><rect x="714" y="222" width="28" height="20" rx="3"/><rect x="746" y="222" width="28" height="20" rx="3"/><rect x="778" y="222" width="28" height="20" rx="3"/>
+  </g>
+  <text x="818" y="196" font-size="11" fill="#5a6272">…</text>
+  <text x="490" y="268" font-size="11" fill="#2a3040">海量弱核 + 小缓存 + 简单控制</text>
+  <text x="490" y="288" font-size="11" font-weight="bold" fill="#163a86">→ 用并行掩盖延迟，抬高总吞吐</text>
+
+  <text x="450" y="330" font-size="12" fill="#5a6272" text-anchor="middle">关键推论：GPU 上「一个线程慢」不是问题，「同时活着的线程不够多」才是问题</text>
+</svg>
+</div>
+<p class="cap"><b>图 0-1</b>｜CPU 与 GPU 的晶体管预算分配。CPU 把大部分面积给了缓存与控制逻辑，用来缩短<b>单条指令</b>的等待；GPU 把面积给了算术单元，靠<b>同时驻留大量线程</b>来填满等待间隙。这张图是后面第 4 章（占用率与延迟隐藏）和第 5 章（tiling）的全部动机来源。示意比例，非真实版图。</p>
+
+<h3>2.1 延迟隐藏：GPU 唯一的魔法</h3>
+
+<p>一次全局内存访问要等几百个时钟周期。CPU 的办法是<b>猜</b>——分支预测、乱序执行、预取，尽量让这条线程别停下来。GPU 的办法是<b>换人</b>——这条 warp 在等数据，调度器立刻切到另一条已经就绪的 warp 继续算。切换是<b>零开销</b>的，因为每条 warp 的寄存器都物理常驻在 SM 上，不需要保存/恢复现场。</p>
+
+<div class="keypoint"><b>这就是占用率（occupancy）为什么重要。</b>SM 上同时驻留的 warp 越多，调度器手里「就绪可跑」的候选就越多，访存延迟被掩盖得越彻底。第 4 章会把这件事算成具体的数字：给定每线程寄存器数、每 block 共享内存、block 大小，你能驻留多少 warp。</div>
+
+<p>但零开销切换有个前提：<b>寄存器必须够分</b>。SM 的寄存器文件是固定大小的（A100/H100 都是每 SM 65536 个 32-bit 寄存器）。如果你的 kernel 每线程用 128 个寄存器，那么一个 SM 最多只能驻留 \(65536/128 = 512\) 个线程 = 16 条 warp，而不是硬件上限的 64 条。占用率直接被砍到 25%。这是第 4 章的核心账，也是第 23 章 GEMM 优化里「寄存器压力」一词的来源。</p>
+
+<h3>2.2 异构执行：谁干什么</h3>
+
+<p>一个 CUDA 程序永远是<b>两段式</b>的：CPU（host）负责串行逻辑、控制流、I/O；GPU（device）负责数据并行的重活。两者之间靠显式的数据搬运连接。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="异构程序的执行流程与数据搬运">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="t0f2a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+    <marker id="t0f2b" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#e8862a"/>
+    </marker>
+  </defs>
+  <text x="450" y="28" font-size="16" font-weight="bold" fill="#1a1f2e" text-anchor="middle">异构程序的一次完整往返</text>
+
+  <text x="40" y="76" font-size="12" font-weight="bold" fill="#163a86">Host（CPU）</text>
+  <text x="40" y="196" font-size="12" font-weight="bold" fill="#163a86">Device（GPU）</text>
+
+  <line x1="40" y1="100" x2="860" y2="100" stroke="#c9d2e0" stroke-width="1.2"/>
+  <line x1="40" y1="220" x2="860" y2="220" stroke="#c9d2e0" stroke-width="1.2"/>
+
+  <rect x="60" y="82" width="150" height="36" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.4" rx="5"/>
+  <text x="135" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">串行准备·分配显存</text>
+
+  <rect x="230" y="82" width="110" height="36" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="5"/>
+  <text x="285" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">H2D 拷贝</text>
+
+  <rect x="360" y="82" width="180" height="36" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.4" rx="5"/>
+  <text x="450" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">启动 kernel（异步返回）</text>
+
+  <rect x="640" y="82" width="110" height="36" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="5"/>
+  <text x="695" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">D2H 拷贝</text>
+
+  <rect x="770" y="82" width="80" height="36" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.4" rx="5"/>
+  <text x="810" y="105" font-size="12" fill="#1a1f2e" text-anchor="middle">串行收尾</text>
+
+  <rect x="360" y="202" width="260" height="36" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.6" rx="5"/>
+  <text x="490" y="225" font-size="12" fill="#1a1f2e" text-anchor="middle">grid 内成千上万线程并行执行</text>
+
+  <line x1="285" y1="118" x2="285" y2="200" stroke="#e8862a" stroke-width="1.6" marker-end="url(#t0f2b)"/>
+  <text x="294" y="164" font-size="10" fill="#5a6272">输入数据下行</text>
+
+  <line x1="450" y1="118" x2="450" y2="200" stroke="#5a6272" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#t0f2a)"/>
+  <text x="459" y="164" font-size="10" fill="#5a6272">launch</text>
+
+  <line x1="580" y1="202" x2="660" y2="120" stroke="#e8862a" stroke-width="1.6" marker-end="url(#t0f2b)"/>
+  <text x="596" y="176" font-size="10" fill="#5a6272">结果上行</text>
+
+  <text x="450" y="272" font-size="12" fill="#5a6272" text-anchor="middle">两段橙色搬运是纯开销：PCIe 带宽比显存带宽低一到两个数量级（见 §4 表 0-2）</text>
+</svg>
+</div>
+<p class="cap"><b>图 0-2</b>｜一次 kernel 调用的完整往返。注意「启动 kernel」是<b>异步</b>的——host 把命令塞进流就返回了，不等 GPU 算完。这个异步性是第 22 章流水线重叠的基础。两段橙色搬运（H2D / D2H）走 PCIe 或 NVLink，是纯开销，第 2 章会算它到底占多少。</p>
+
+<h2 id="notation">3. 记号与约定（全系列通用）</h2>
+
+<p>后面 25 章一律使用下表记号。看到不认识的符号回来查这里。</p>
+
+<table>
+<tr><th>记号</th><th>含义</th><th>典型量级 / 备注</th></tr>
+<tr><td>\(N, M, K\)</td><td>问题规模。GEMM 里 \(C_{M\times N} = A_{M\times K} B_{K\times N}\)</td><td>LLM 里 \(M\) 常是 token 数，\(K,N\) 是隐藏维</td></tr>
+<tr><td><code>gridDim</code> / <code>blockDim</code></td><td>grid 里 block 的个数 / block 里 thread 的个数</td><td>都可以是 1D/2D/3D，<code>.x .y .z</code></td></tr>
+<tr><td><code>blockIdx</code> / <code>threadIdx</code></td><td>当前 block 在 grid 中的坐标 / 当前 thread 在 block 中的坐标</td><td>全局索引 = <code>blockIdx.x * blockDim.x + threadIdx.x</code></td></tr>
+<tr><td><code>warpSize</code></td><td>一条 warp 的线程数</td><td><b>32</b>，所有现代 NVIDIA GPU 都是 32</td></tr>
+<tr><td><code>laneId</code></td><td>线程在 warp 内的编号</td><td><code>threadIdx.x % 32</code>，范围 0–31</td></tr>
+<tr><td>\(T_b\)</td><td>每 block 线程数</td><td>常见 128 / 256 / 512，上限 1024</td></tr>
+<tr><td>\(T_{sm}\)</td><td>每 SM 最大驻留线程数</td><td>A100/H100 = 2048，RTX 4090 = 1536</td></tr>
+<tr><td>\(W_{sm}\)</td><td>每 SM 最大驻留 warp 数</td><td>\(T_{sm}/32\)：64 / 64 / 48</td></tr>
+<tr><td>\(R_{sm}\)</td><td>每 SM 寄存器总数（32-bit）</td><td>65536（= 256 KB），三代都一样</td></tr>
+<tr><td>\(R_t\)</td><td>每线程寄存器用量</td><td>由编译器决定，<code>-Xptxas -v</code> 可查</td></tr>
+<tr><td>\(S_{sm}\)</td><td>每 SM 可用共享内存</td><td>A100 = 164 KB，H100 = 228 KB，4090 = 100 KB</td></tr>
+<tr><td>\(S_b\)</td><td>每 block 申请的共享内存</td><td>静态 <code>__shared__</code> + 动态 <code>extern</code></td></tr>
+<tr><td>\(B_{sm}\)</td><td>每 SM 最大驻留 block 数</td><td>A100/H100 = 32，4090 = 24</td></tr>
+<tr><td><code>occupancy</code></td><td>实际驻留 warp 数 / \(W_{sm}\)</td><td>第 4 章给出完整公式</td></tr>
+<tr><td>\(\mathrm{AI}\)</td><td>算术强度 = FLOPs / 搬运字节数</td><td>单位 FLOP/Byte，roofline 的横轴</td></tr>
+<tr><td>\(\mathrm{AI}_{\text{ridge}}\)</td><td>脊点 = 峰值算力 / 峰值带宽</td><td>AI 低于它是带宽瓶颈，高于它是算力瓶颈</td></tr>
+<tr><td><code>halo</code> / <code>ghost</code></td><td>tile 边缘为了计算而多载入的邻居数据</td><td>第 7、8 章的主角</td></tr>
+<tr><td><code>co-rank</code></td><td>归并路径上「前 i 个 A + 前 j 个 B」的秩</td><td>第 12 章的二分目标</td></tr>
+</table>
+
+<div class="box"><span class="bt">单位约定</span>带宽一律用 <b>GB/s = 10⁹ B/s</b>（厂商口径，不是 GiB/s）；算力用 <b>TFLOPS = 10¹² FLOP/s</b>；一次 FMA（融合乘加）记 <b>2 FLOPs</b>。共享内存与寄存器容量用 <b>KB = 1024 B</b>（硬件口径）。这两套口径混用是常见错误来源，本系列在每处换算都写明。</div>
+
+<h2 id="hw">4. 硬件常数表：单一事实来源</h2>
+
+<p>后面每一章的 <code>.eng</code> 工程侧栏都从这张表取数，<b>不再各自重复声明</b>，以免 25 章之间数字漂移。表 0-1 是计算资源，表 0-2 是带宽与互连。</p>
+
+<h3>4.1 表 0-1：计算与片上资源</h3>
+
+<table>
+<tr><th>参数</th><th>A100 SXM4 80GB</th><th>H100 SXM5 80GB</th><th>RTX 4090</th><th>出处</th></tr>
+<tr><td>架构 / 计算能力</td><td>Ampere / sm_80</td><td>Hopper / sm_90</td><td>Ada / sm_89</td><td>CUDA C++ Programming Guide, Compute Capabilities 表</td></tr>
+<tr><td>SM 数</td><td>108</td><td>132</td><td>128</td><td>各架构白皮书</td></tr>
+<tr><td>FP32 CUDA core 数</td><td>6912（108×64）</td><td>16896（132×128）</td><td>16384（128×128）</td><td>白皮书 / 产品规格</td></tr>
+<tr><td>FP32 峰值</td><td>19.5 TFLOPS</td><td>67 TFLOPS</td><td>82.6 TFLOPS</td><td>官方 datasheet</td></tr>
+<tr><td>TF32 Tensor 峰值（稠密）</td><td>156 TFLOPS</td><td>494 TFLOPS</td><td>82.6 TFLOPS</td><td>官方 datasheet</td></tr>
+<tr><td>BF16/FP16 Tensor 峰值（稠密）</td><td>312 TFLOPS</td><td>989 TFLOPS</td><td>165.2 TFLOPS</td><td>官方 datasheet</td></tr>
+<tr><td>FP8 Tensor 峰值（稠密）</td><td>不支持</td><td>1979 TFLOPS</td><td>330.3 TFLOPS</td><td>官方 datasheet</td></tr>
+<tr><td>\(R_{sm}\)：寄存器 / SM</td><td>65536 × 32-bit</td><td>65536 × 32-bit</td><td>65536 × 32-bit</td><td>Programming Guide, Compute Capabilities</td></tr>
+<tr><td>\(S_{sm}\)：可用共享内存 / SM</td><td>164 KB</td><td>228 KB</td><td>100 KB</td><td>Programming Guide（L1/smem 合并池中可划给 smem 的上限）</td></tr>
+<tr><td>L1 + smem 合并池 / SM</td><td>192 KB</td><td>256 KB</td><td>128 KB</td><td>各架构白皮书</td></tr>
+<tr><td>\(T_{sm}\)：最大线程 / SM</td><td>2048</td><td>2048</td><td>1536</td><td>Programming Guide</td></tr>
+<tr><td>\(W_{sm}\)：最大 warp / SM</td><td>64</td><td>64</td><td>48</td><td>= \(T_{sm}/32\)</td></tr>
+<tr><td>\(B_{sm}\)：最大 block / SM</td><td>32</td><td>32</td><td>24</td><td>Programming Guide</td></tr>
+<tr><td>最大线程 / block</td><td>1024</td><td>1024</td><td>1024</td><td>Programming Guide</td></tr>
+<tr><td>warp 调度器 / SM</td><td>4</td><td>4</td><td>4</td><td>各架构白皮书</td></tr>
+<tr><td>L2 缓存</td><td>40 MB</td><td>50 MB</td><td>72 MB</td><td>各架构白皮书</td></tr>
+</table>
+
+<div class="infer">Tensor 峰值一律取<b>稠密（dense）</b>值。厂商宣传常给「带 2:4 结构化稀疏」的翻倍数字（A100 BF16 624、H100 BF16 1979），那要求权重满足每 4 个元素里恰好 2 个非零的硬件约束，普通稠密 GEMM 拿不到。本系列所有 roofline 账都用稠密值；用到稀疏时会显式说明。</div>
+
+<h3>4.2 表 0-2：带宽与互连</h3>
+
+<table>
+<tr><th>通路</th><th>A100 SXM4</th><th>H100 SXM5</th><th>RTX 4090</th><th>备注</th></tr>
+<tr><td>显存带宽（HBM/GDDR）</td><td>2039 GB/s（HBM2e）</td><td>3350 GB/s（HBM3）</td><td>1008 GB/s（GDDR6X）</td><td>官方 datasheet；roofline 的带宽 ceiling</td></tr>
+<tr><td>NVLink 双向总带宽 / GPU</td><td>600 GB/s（3rd gen）</td><td>900 GB/s（4th gen）</td><td>无</td><td>第 19 章多卡通信的上限</td></tr>
+<tr><td>PCIe 主机链路</td><td>Gen4 ×16 ≈ 32 GB/s 单向</td><td>Gen5 ×16 ≈ 64 GB/s 单向</td><td>Gen4 ×16 ≈ 32 GB/s 单向</td><td>理论值；实测通常打七到八折</td></tr>
+</table>
+
+<div class="trap">PCIe 的「32 GB/s」是<b>单向理论峰值</b>（Gen4 每 lane 16 GT/s × 16 lane × 128/130 编码 ≈ 31.5 GB/s）。它比 A100 的显存带宽低 <b>64 倍</b>，比 H100 低 <b>105 倍</b>。所以「把数据搬上 GPU 算一下再搬回来」这件事，只有当计算量足够大时才划算——第 2 章会把这笔账算给你看。</div>
+
+<h3>4.3 从规格推算：两个干净的例子</h3>
+
+<p>官方峰值不是天上掉下来的，它等于 <b>SM 数 × 每 SM 每时钟 FLOPs × 时钟</b>。有两个案例可以干净地反推出来，用来校验你对硬件的理解：</p>
+
+<div class="formula">
+\[ \text{FP32 峰值} = N_{SM} \times \text{FP32 lane}_{SM} \times 2 \times f_{\text{boost}} \]
+</div>
+
+<p><b>A100</b>：\(108 \times 64 \times 2 \times 1.410\,\text{GHz} = 19.49\,\text{TFLOPS}\)，与官方 19.5 吻合。</p>
+
+<p><b>RTX 4090</b>：\(128 \times 128 \times 2 \times 2.520\,\text{GHz} = 82.58\,\text{TFLOPS}\)，与官方 82.6 吻合。</p>
+
+<p>Tensor Core 同理，只是每 SM 每时钟的 FLOPs 大得多。Ampere 每 SM 每时钟做 <b>2048</b> 个稠密 BF16 FLOP：\(108 \times 2048 \times 1.410\,\text{GHz} = 311.9\,\text{TFLOPS}\)，对上官方 312。Hopper 翻倍到 <b>4096</b>：\(132 \times 4096 \times f = 989\,\text{TFLOPS}\) 反推 \(f \approx 1.83\,\text{GHz}\)。</p>
+
+<div class="infer">H100 的 FP32 峰值 67 TFLOPS 反推等效时钟约 1.98 GHz，而 BF16 Tensor 峰值 989 TFLOPS 反推约 1.83 GHz——<b>两者不一致</b>。这说明官方不同指标采用了不同的时钟假设（或不同的功耗/频率档位）。本系列的处理是：<b>一律直接采用官方公布的峰值数字做 roofline，不做时钟反推</b>；上面两个反推仅用于说明「每 SM 每时钟 FLOPs」这个结构性常数（Ampere 2048、Hopper 4096），它是真实且可查的。</div>
+
+<h3>4.4 脊点：一张表看懂三代硬件的「口味」</h3>
+
+<p>脊点 \(\mathrm{AI}_{\text{ridge}} = \text{峰值算力} / \text{峰值带宽}\)，单位 FLOP/Byte。它的含义是：<b>你的 kernel 每从显存搬 1 字节，至少要做多少次浮点运算，才配得上这台机器的算力</b>。低于这个数，带宽先耗尽，算力闲置。</p>
+
+<table>
+<tr><th>精度 / 机器</th><th>峰值算力</th><th>带宽</th><th>脊点 (FLOP/B)</th><th>直观含义</th></tr>
+<tr><td>FP32 · A100</td><td>19.5 TFLOPS</td><td>2039 GB/s</td><td><b>9.56</b></td><td>每搬 1 B 要做约 10 次 FP32 运算</td></tr>
+<tr><td>FP32 · H100</td><td>67 TFLOPS</td><td>3350 GB/s</td><td><b>20.0</b></td><td>门槛翻倍</td></tr>
+<tr><td>FP32 · RTX 4090</td><td>82.6 TFLOPS</td><td>1008 GB/s</td><td><b>81.9</b></td><td>消费卡带宽弱，门槛极高</td></tr>
+<tr><td>BF16 Tensor · A100</td><td>312 TFLOPS</td><td>2039 GB/s</td><td><b>153</b></td><td>Tensor Core 一开，门槛跳 16 倍</td></tr>
+<tr><td>BF16 Tensor · H100</td><td>989 TFLOPS</td><td>3350 GB/s</td><td><b>295</b></td><td>这就是为什么 Hopper GEMM 必须三级 tiling</td></tr>
+</table>
+
+<div class="keypoint"><b>全系列最重要的一句话：</b>硬件越新，脊点越高，<b>越多的 kernel 落在带宽瓶颈区</b>。所以现代 GPU 优化的主战场不是「算得更快」，而是「搬得更少」——tiling、复用、融合、量化，全都是在降低分母。第 5 章讲 tiling，第 23 章讲 GEMM 三级 tiling，本质都是这一件事。</div>
+
+<h2 id="map">5. 25 章地图：每章解决什么问题</h2>
+
+<p>下表是本系列的路线图。「核心问题」一栏是你读完该章应当能回答的问题；「demo」一栏是该章的可交互组件；「工程落点」是 <code>.eng</code> 侧栏对接的真实实现。</p>
+
+<table>
+<tr><th>章</th><th>标题</th><th>核心问题</th><th>交互 demo</th><th>工程落点</th></tr>
+<tr><td>0</td><td>全景图（非书章）</td><td>记号、硬件常数、roofline 怎么算</td><td>roofline 账本计算器</td><td>全站对照索引</td></tr>
+<tr><td><a href="pmpp-c01-introduction.html">1</a></td><td>Introduction</td><td>为什么需要异构？吞吐与延迟的取舍</td><td>串行/并行执行时间线步进器</td><td>CPU/GPU 峰值算力与带宽账</td></tr>
+<tr><td><a href="pmpp-c02-heterogeneous.html">2</a></td><td>Heterogeneous data parallel computing</td><td>一个 CUDA 程序怎么写、怎么跑</td><td>N 与 blockDim → grid 划分与边界</td><td>PCIe 拷贝开销 vs kernel 时间</td></tr>
+<tr><td><a href="pmpp-c03-grids-data.html">3</a></td><td>Multidimensional grids and data</td><td>多维索引怎么映射到数据</td><td>拖 M/N/tile 看 (row,col) 映射</td><td>row-major 跨步与图像 layout</td></tr>
+<tr><td><a href="pmpp-c04-arch-scheduling.html">4</a></td><td>Compute architecture and scheduling</td><td>占用率怎么算？延迟怎么被掩盖</td><td>registers/shared/threads → occupancy</td><td>Ampere/Hopper SM 与 warp 调度器</td></tr>
+<tr><td><a href="pmpp-c05-memory-locality.html">5</a></td><td>Memory architecture and data locality</td><td>tiling 为什么能减少访存？bank conflict 怎么来</td><td>tile 尺寸 → 访存量与 bank conflict</td><td>CUTLASS 三级 tile 与 smem swizzle</td></tr>
+<tr><td><a href="pmpp-c06-performance.html">6</a></td><td>Performance considerations</td><td>合并访存与控制分歧的代价</td><td>stride → 32B sector 利用率</td><td>32B sector / 128B cache line 口径</td></tr>
+<tr><td><a href="pmpp-c07-convolution.html">7</a></td><td>Convolution</td><td>halo 与 constant memory 怎么用</td><td>滑窗卷积步进 + kernel 尺寸</td><td>cuDNN implicit GEMM vs im2col</td></tr>
+<tr><td><a href="pmpp-c08-stencil.html">8</a></td><td>Stencil</td><td>邻域计算的 tiling 收益与 halo 开销比</td><td>3D 7-point tile 尺寸 → halo 比</td><td>差分算子与 Flash-DWC 的 Toeplitz 视角</td></tr>
+<tr><td><a href="pmpp-c09-histogram.html">9</a></td><td>Parallel histogram</td><td>原子操作冲突怎么消解</td><td>atomic 冲突 vs 私有副本步进器</td><td>atomic 吞吐与 bin 数的关系</td></tr>
+<tr><td><a href="pmpp-c10-reduction.html">10</a></td><td>Reduction</td><td>树形归约怎样做到无分歧</td><td>divergent vs non-divergent 归约对照</td><td>warp shuffle / cooperative groups</td></tr>
+<tr><td><a href="pmpp-c11-scan.html">11</a></td><td>Prefix sum (scan)</td><td>Hillis-Steele 与 Blelloch 的 work/step 权衡</td><td>两种 scan 步进对照</td><td>Mamba/SSD chunkwise 递推与 scan 幺半群</td></tr>
+<tr><td><a href="pmpp-c12-merge.html">12</a></td><td>Merge</td><td>co-rank 二分怎么找划分点</td><td>co-rank 找划分点步进器</td><td>merge path 在 split-K GEMM 的应用</td></tr>
+<tr><td><a href="pmpp-c13-sorting.html">13</a></td><td>Sorting</td><td>radix sort 为什么适合 GPU</td><td>radix 位宽 → pass 数步进器</td><td>CUB DeviceRadixSort 与 top-k 路由</td></tr>
+<tr><td><a href="pmpp-c14-filtering.html">14</a></td><td>Filtering <span class="pill">第5版新增</span></td><td>predicate → scan → scatter 三段式</td><td>选择率 → 紧凑化收益</td><td>MoE token 丢弃与专家路由 compaction</td></tr>
+<tr><td><a href="pmpp-c15-sparse.html">15</a></td><td>Sparse matrix computation</td><td>CSR/ELL/COO 的取舍与负载均衡</td><td>格式切换 → SpMV 访存与负载</td><td>稀疏注意力与 2:4 结构化稀疏</td></tr>
+<tr><td><a href="pmpp-c16-wavefront.html">16</a></td><td>Wavefront <span class="pill">第5版新增</span></td><td>对角线依赖怎么变成波前并行</td><td>波前推进步进 + 并行度曲线</td><td>Smith-Waterman / 动态规划的 GPU 映射</td></tr>
+<tr><td><a href="pmpp-c17-graph-traversal.html">17</a></td><td>Graph traversal</td><td>BFS 前沿的负载不均怎么处理</td><td>前沿扩张步进 + 图结构切换</td><td>图采样与 GNN 聚合</td></tr>
+<tr><td><a href="pmpp-c18-deep-learning.html">18</a></td><td>Deep learning</td><td>CNN 与 LLM 负载的 kernel 结构</td><td>im2col 展开 + FLOPs/访存账</td><td>attention kernel 与 KV cache 访存</td></tr>
+<tr><td><a href="pmpp-c19-multi-gpu.html">19</a></td><td>Multi-GPU API <span class="pill">第5版新增</span></td><td>NCCL/NVSHMEM 原语的通信量</td><td>原语通信量计算器（ring vs tree）</td><td>对接仓库集合通信指南</td></tr>
+<tr><td><a href="pmpp-c20-electrostatic.html">20</a></td><td>Electrostatic potential map</td><td>O(N·M) 负载怎么 tiling</td><td>网格/原子数 → 计算量与收益</td><td>长程力与 Ewald 求和的 kernel 结构</td></tr>
+<tr><td><a href="pmpp-c21-thinking.html">21</a></td><td>Computational thinking</td><td>问题分解策略与 Amdahl 上限</td><td>分解策略选择 → 加速比</td><td>任务/数据/流水线并行的取舍</td></tr>
+<tr><td><a href="pmpp-c22-cluster.html">22</a></td><td>Heterogeneous cluster</td><td>streams 与 MPI 怎么做异步重叠</td><td>H2D/kernel/D2H 流水步进器</td><td>多卡流水与 overlap 口径</td></tr>
+<tr><td><a href="pmpp-c23-advanced-matmul.html">23</a></td><td>Advanced matmul <span class="pill">第5版新增</span></td><td>三级 tile 与 Tensor Core 编程</td><td>CTA/warp/instruction tile 分解器</td><td>CUTLASS Shape 三元组；wgmma vs mma</td></tr>
+<tr><td><a href="pmpp-c24-advanced-practices.html">24</a></td><td>Advanced practices</td><td>进阶实践与架构演进</td><td>优化 checklist 交互排查表</td><td>Hopper TMA / cluster / distributed smem</td></tr>
+<tr><td><a href="pmpp-c25-conclusion.html">25</a></td><td>Conclusion</td><td>回顾与下一步读什么</td><td>全系列能力自查图</td><td>官方文档 / CUTLASS 源码路线</td></tr>
+</table>
+
+<div class="box"><span class="bt">怎么读</span>三条路线。<b>零基础顺读</b>：0 → 1 → 2 → 3 → 4 → 5 → 6，这七篇是地基，之后任意跳。<b>写 kernel 急用</b>：0 → 4 → 5 → 6 → 23，直接进 occupancy、tiling、合并访存、GEMM。<b>做 LLM 推理</b>：0 → 5 → 10 → 11 → 18 → 19 → 23，归约/scan 是 softmax 与 SSD 的骨架，19 是多卡部署的编程地基。分组 A/B/C/D 是<b>本系列自拟</b>的阅读分组，原书分四部分，边界以原书目录为准。</div>
+
+<h2 id="forms">6. 四形态标准与三种 demo 原型</h2>
+
+<p>每一章（含本篇）都保证四种形态齐上，这是本系列的质量契约：</p>
+
+<ol>
+  <li><b>内联 SVG 图 + 图注</b>：每章 2–4 张，全部内联、无外部图片依赖，<code>file://</code> 双击即可看。图注写明「这张图在说什么」以及口径限制。</li>
+  <li><b>小整数手算例题 + 数值验证</b>：所有例题用能在纸上算完的小整数（\(N=8\)、tile=4、3×3 卷积核）。关键算术另附 python3/numpy 镜像片段，输出贴在片段下方。</li>
+  <li><b>一个可拖的交互 demo</b>：滑块 / 步进器 / 预置按钮，纯 JS + SVG，无网络请求。</li>
+  <li><b>真实 kernel 代码 + 工程侧栏</b>：CUDA C++ 或 Triton，配 <code>.eng</code> 侧栏对接 CUTLASS / Triton / FlashAttention 实现与硬件参数账。</li>
+</ol>
+
+<p>外加<b>自查清单</b>（内联答案）与<b>习题 + 参考答案 box</b>。</p>
+
+<div class="trap">本机是 darwin/arm64，<b>没有 nvcc，没有 NVIDIA GPU</b>。所以本系列所有 CUDA / Triton 代码都是<b>教学简化示意，未在本地编译或运行</b>，绝不声称实测加速比。代码的<b>数值行为</b>由 python3/numpy 镜像片段独立验证；性能数字一律来自官方规格推算（标明输入）或归给论文/开源项目（标明出处）。看到「实测」二字而附近没有出处链接的，那是错误，请反馈。</div>
+
+<h3>6.1 三种 demo 原型</h3>
+
+<p>26 个 demo 不是 26 种交互设计，而是三种原型的复用，降低你的学习成本：</p>
+
+<table>
+<tr><th>原型</th><th>控件</th><th>用在哪些章</th><th>你在操作什么</th></tr>
+<tr><td><b>滑块 → SVG 变换</b></td><td><code>.ctl</code> range 滑块 + 预置按钮</td><td>3, 4, 5, 6, 8, 15, 20, 23</td><td>拖参数，图上的几何/数字实时重算</td></tr>
+<tr><td><b>步进器 → 状态机</b></td><td><code>.simctl</code> 上一步/下一步/播放/重置，支持 ←/→ 键</td><td>1, 2, 7, 9, 10, 11, 12, 13, 16, 17, 22</td><td>一帧一帧看算法推进，每帧标注当前不变量</td></tr>
+<tr><td><b>计算器 → 输出卡片</b></td><td><code>.calc</code> 输入 + <code>.out-grid</code> 卡片 + <code>.presetbar</code></td><td>0, 14, 18, 19, 21, 24, 25</td><td>填问题规模，立刻得到访存量/通信量/加速比</td></tr>
+</table>
+
+<h2 id="roofline">7. 交互 demo：roofline 账本计算器</h2>
+
+<p>这是贯穿全系列的通用工具。给它你的 kernel 的<b>总 FLOPs</b> 和<b>总显存搬运字节数</b>，它算出算术强度、判断瓶颈类型、给出可达算力与理论最短时间。第 5、6、18、23 章都会回到这个工具。</p>
+
+<div class="formula">
+\[ \mathrm{AI} = \frac{F}{B},\qquad \mathrm{AI}_{\text{ridge}} = \frac{P_{\text{peak}}}{\beta},\qquad P_{\text{attain}} = \min\!\big(P_{\text{peak}},\ \mathrm{AI}\cdot\beta\big),\qquad t_{\min} = \frac{F}{P_{\text{attain}}} \]
+</div>
+
+<p>其中 \(F\) 是总 FLOPs，\(B\) 是从<b>显存</b>搬运的总字节数（不是 L2 或 smem 的流量——那两级不消耗显存带宽），\(P_{\text{peak}}\) 是该精度的峰值算力，\(\beta\) 是显存带宽。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="vecadd">向量加法</button>
+    <button type="button" data-p="gemm4096">GEMM 4096³ BF16</button>
+    <button type="button" data-p="gemv">GEMV（decode）</button>
+    <button type="button" data-p="attn">Attention 长上下文</button>
+    <button type="button" data-p="stencil">3D 7-point stencil</button>
+  </div>
+  <fieldset>
+    <legend>问题规模</legend>
+    <div class="calc-row">
+      <span class="field"><label for="t0s-flops">总 FLOPs（GFLOP）</label><input id="t0s-flops" type="number" value="137.44" step="any" min="0"></span>
+      <span class="field"><label for="t0s-bytes">显存搬运（MB）</label><input id="t0s-bytes" type="number" value="134.22" step="any" min="0"></span>
+      <span class="field"><label for="t0s-gpu">GPU</label>
+        <select id="t0s-gpu">
+          <option value="a100">A100 SXM4 80GB</option>
+          <option value="h100" selected>H100 SXM5 80GB</option>
+          <option value="4090">RTX 4090</option>
+        </select>
+      </span>
+      <span class="field"><label for="t0s-prec">精度</label>
+        <select id="t0s-prec">
+          <option value="fp32">FP32 CUDA core</option>
+          <option value="bf16" selected>BF16/FP16 Tensor（稠密）</option>
+        </select>
+      </span>
+    </div>
+  </fieldset>
+  <div class="out-grid" id="t0dm-out"></div>
+  <p class="dnote" id="t0dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="t0dm-svg" viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="roofline 图：算力上限与带宽斜线，标出当前 kernel 的位置">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="t0f3a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">Roofline：你的 kernel 落在哪一侧</text>
+
+  <line x1="90" y1="310" x2="850" y2="310" stroke="#5a6272" stroke-width="1.3" marker-end="url(#t0f3a)"/>
+  <line x1="90" y1="310" x2="90" y2="55" stroke="#5a6272" stroke-width="1.3" marker-end="url(#t0f3a)"/>
+  <text x="850" y="348" font-size="11" fill="#5a6272" text-anchor="end">算术强度 AI (FLOP/Byte，对数轴)</text>
+  <text x="94" y="50" font-size="11" fill="#5a6272">可达算力 (TFLOPS，对数轴)</text>
+
+  <g id="t0dm-grid"></g>
+  <polyline id="t0dm-roof" fill="none" stroke="#2456c4" stroke-width="2.6" points=""/>
+  <line id="t0dm-ridge" x1="0" y1="0" x2="0" y2="0" stroke="#e8862a" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text id="t0dm-ridgetxt" x="500" y="100" font-size="11" fill="#e8862a" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">脊点</text>
+  <circle id="t0dm-dot" cx="600" cy="120" r="7" fill="#b3261e" stroke="#fff" stroke-width="2"/>
+  <text id="t0dm-dottxt" x="612" y="108" font-size="11" font-weight="bold" fill="#b3261e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">你的 kernel</text>
+  <text id="t0dm-bandlabel" x="104" y="290" font-size="11" fill="#2456c4" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">斜率 = 显存带宽</text>
+  <text id="t0dm-peaklabel" x="700" y="80" font-size="11" fill="#2456c4" stroke="#ffffff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round">峰值算力</text>
+  <text x="450" y="370" font-size="11" fill="#5a6272" text-anchor="middle">斜线段 = 带宽瓶颈（斜率 = 显存带宽）；水平段 = 算力瓶颈（高度 = 峰值算力）</text>
+</svg>
+</div>
+<p class="cap"><b>图 0-3</b>｜动态 roofline。红点是你当前输入的 kernel。它落在斜线段上说明带宽先耗尽——此时优化算力（换 Tensor Core、提高占用率）<b>没用</b>，必须减少搬运字节数；落在水平段上说明算力先耗尽——此时减少访存没用，必须提高计算效率。橙虚线是脊点。坐标轴为对数刻度，网格线随所选 GPU/精度重算。</p>
+
+<h3>7.1 五个预置的账，手算一遍</h3>
+
+<p>预置按钮不是随便填的数，每一个都对应后面某一章的核心例题。这里先把它们的账摊开，你可以用计算器逐个核对。</p>
+
+<h4>① 向量加法 \(c_i = a_i + b_i\)，\(N = 2^{25}\)（3355 万元素），FP32</h4>
+
+<p>FLOPs：每元素 1 次加法 → \(F = 2^{25} = 33.55\,\text{M}\) = 0.0336 GFLOP。<br>
+字节：读 a、读 b、写 c，各 4 B → \(B = 3 \times 4 \times 2^{25} = 402.7\,\text{MB}\)。<br>
+\(\mathrm{AI} = 1/12 = 0.0833\) FLOP/B。</p>
+
+<p>对照 H100 FP32 脊点 20.0：低了 <b>240 倍</b>。这是<b>极端带宽瓶颈</b>。可达算力 \(= 0.0833 \times 3350 = 279\,\text{GFLOPS} = 0.279\,\text{TFLOPS}\)，只有峰值 67 TFLOPS 的 <b>0.42%</b>。理论最短时间 \(t = B/\beta = 402.7\text{e}6 / 3350\text{e}9 = 120\,\mu s\)。</p>
+
+<div class="keypoint"><b>结论：向量加法永远不可能「用满 GPU」。</b>它的性能上限完全由带宽决定，唯一有意义的优化是减少搬运（融合进上下游 kernel）或用更窄的数据类型。第 6 章会讲怎么让它至少<b>吃满带宽</b>——合并访存。</div>
+
+<h4>② GEMM \(M=N=K=4096\)，BF16 输入 / FP32 累加</h4>
+
+<p>FLOPs：\(2MNK = 2 \times 4096^3 = 137.4\,\text{GFLOP}\)。<br>
+字节（<b>理想 tiling，每个元素只读一次</b>）：A 与 B 各 \(4096^2 \times 2\,\text{B} = 33.55\,\text{MB}\)，C 写出 \(4096^2 \times 4\,\text{B} = 67.1\,\text{MB}\) → \(B = 134.2\,\text{MB}\)。<br>
+\(\mathrm{AI} = 137.4\text{e}9 / 134.2\text{e}6 = 1024\) FLOP/B。</p>
+
+<p>对照 H100 BF16 脊点 295：高了 3.5 倍 → <b>算力瓶颈</b>，这正是我们想要的。可达 989 TFLOPS，\(t_{\min} = 137.4\text{e}9/989\text{e}12 = 139\,\mu s\)。</p>
+
+<div class="infer">「每个元素只读一次」是<b>理想下界</b>，要求 tile 足够大到让 A/B 在片上被完全复用。真实 kernel 因为 tile 有限，同一元素会被多个 CTA 重复读取，实际 \(B\) 更大、AI 更低。第 5 章给出 tiled GEMM 的访存量闭式，第 23 章给出三级 tile 如何把这个下界逼近到实际可达。</div>
+
+<h4>③ GEMV（LLM decode 阶段的矩阵乘），\(M=1, K=N=4096\)，BF16 权重</h4>
+
+<p>FLOPs：\(2 \times 1 \times 4096 \times 4096 = 33.55\,\text{MFLOP}\)。<br>
+字节：权重矩阵必须整个读一遍 \(4096^2 \times 2 = 33.55\,\text{MB}\)，激活与输出可忽略 → \(B \approx 33.55\,\text{MB}\)。<br>
+\(\mathrm{AI} = 33.55\text{e}6/33.55\text{e}6 = 1.0\) FLOP/B。</p>
+
+<p>对照 BF16 脊点 295：低 <b>295 倍</b>。<b>decode 阶段是彻底的带宽瓶颈</b>——这就是为什么 LLM 推理的 decode 吞吐几乎正比于显存带宽，也是为什么权重量化（INT8/INT4）能近乎线性地提速：它直接砍分母。第 18 章展开这笔账。</p>
+
+<h4>④ Attention（长上下文 prefill），\(B=1, H=32, S=8192, d=128\)，BF16</h4>
+
+<p>FLOPs：\(QK^{\mathsf T}\) 与 \(\text{softmax}\cdot V\) 各 \(2 B H S^2 d\) → 合计 \(4 \times 1 \times 32 \times 8192^2 \times 128 = 1.10\,\text{TFLOP}\)。<br>
+字节（<b>FlashAttention 式，不物化 \(S\times S\) 矩阵</b>）：Q/K/V 各 \(BHSd \times 2\,\text{B} = 67.1\,\text{MB}\)，输出同 → \(B \approx 268\,\text{MB}\)。<br>
+\(\mathrm{AI} = 1.10\text{e}12/268\text{e}6 = 4096\) FLOP/B → 算力瓶颈。</p>
+
+<p>但若<b>朴素实现</b>把 \(S\times S\) 的注意力矩阵写回显存再读回来：额外 \(2 \times B H S^2 \times 2\,\text{B} = 8.59\,\text{GB}\)，\(B\) 涨到 8.86 GB，AI 掉到 <b>124</b> FLOP/B —— 低于脊点 295，<b>翻转成带宽瓶颈</b>。</p>
+
+<div class="keypoint"><b>这就是 FlashAttention 的全部意义：</b>它没有减少一次浮点运算，它只是<b>不把中间矩阵搬到显存</b>，就把 AI 从 124 抬到 4096（33 倍），让 kernel 从带宽瓶颈翻回算力瓶颈。详见仓库 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a>。</div>
+
+<h4>⑤ 3D 7-point stencil，网格 \(256^3\)，FP32</h4>
+
+<p>FLOPs：每点 6 次乘 + 6 次加 = 12 → \(F = 12 \times 256^3 = 201.3\,\text{MFLOP}\)。<br>
+字节（理想，每点读一次写一次）：\(2 \times 4 \times 256^3 = 134.2\,\text{MB}\) → \(\mathrm{AI} = 1.5\) FLOP/B。</p>
+
+<p>带宽瓶颈。但 stencil 的<b>邻域复用</b>意味着实际读取量远小于「每点读 7 个邻居」的朴素估计——tiling 把 7 点读降到接近 1 点读。第 8 章算 halo 开销比：tile 边长 \(T\)、半径 \(r\) 时，载入量放大 \(((T+2r)/T)^3\)。\(T=32, r=1\) 时是 \((34/32)^3 = 1.199\)，即 <b>20% 的 halo 开销</b>；\(T=8\) 时是 \((10/8)^3 = 1.953\)，<b>95%</b>。tile 太小，halo 吃掉全部收益。</p>
+
+<h3>7.2 数值验证片段</h3>
+
+<p>上面五笔账可以用下面这段 python3 独立复核。它不依赖任何 GPU，只依赖表 0-1、0-2 的官方数字。</p>
+
+<pre><code class="language-python">import numpy as np
+
+HW = {  # (FP32 TFLOPS, BF16 Tensor dense TFLOPS, bandwidth GB/s)
+    "a100": (19.5, 312.0, 2039.0),
+    "h100": (67.0, 989.0, 3350.0),
+    "4090": (82.6, 165.2, 1008.0),
+}
+
+def roofline(F, B, gpu="h100", prec="bf16"):
+    f32, bf16, bw = HW[gpu]
+    peak = f32 if prec == "fp32" else bf16      # TFLOPS
+    ai = F / B                                   # FLOP / Byte
+    ridge = peak * 1e12 / (bw * 1e9)
+    attain = min(peak, ai * bw / 1000)           # TFLOPS
+    return ai, ridge, attain, F / (attain * 1e12) * 1e6   # us
+
+# 1) vecadd N = 2^25, fp32
+N = 2**25
+print(roofline(N, 3 * 4 * N, "h100", "fp32"))
+# 2) GEMM 4096^3, bf16 in / fp32 out
+M = Nn = K = 4096
+print(roofline(2 * M * Nn * K, 2 * M * K * 2 + Nn * K * 4, "h100", "bf16"))
+# 3) GEMV decode
+print(roofline(2 * 4096 * 4096, 4096 * 4096 * 2, "h100", "bf16"))
+# 4) attention, flash vs naive
+B_, H, S, d = 1, 32, 8192, 128
+F = 4 * B_ * H * S * S * d
+qkv = 4 * B_ * H * S * d * 2
+print(roofline(F, qkv, "h100", "bf16"))
+print(roofline(F, qkv + 2 * B_ * H * S * S * 2, "h100", "bf16"))
+# 5) 3D 7-point stencil 256^3
+n = 256**3
+print(roofline(12 * n, 2 * 4 * n, "a100", "fp32"))
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 + numpy 2.0.2，本机实跑）：① AI=0.0833，脊点 20.0，可达 0.279 TFLOPS，120.2 µs；② AI=1024.0，脊点 295.2，可达 989 TFLOPS，139.0 µs；③ AI=1.0，可达 3.35 TFLOPS，10.0 µs；④ flash AI=4096.0 / naive AI=124.1；⑤ AI=1.5，脊点 9.56，可达 3.06 TFLOPS，65.8 µs。完整复算脚本见 <code>scripts/pmpp_checks.py</code>。</p>
+
+<h2 id="checklist">8. 优化 checklist 总览</h2>
+
+<p>这是全系列的优化排查顺序，第 6 章给出完整版，第 24 章做成交互排查表。<b>顺序很重要</b>：先判断瓶颈类型，再谈具体手段，否则会在错误的方向上白费力气。</p>
+
+<ol class="checklist">
+  <li><b>先算 roofline。</b>AI 与脊点比大小，确定是带宽瓶颈还是算力瓶颈。<span class="ans">→ 用 §7 的计算器。带宽瓶颈就别去调 occupancy 了。</span></li>
+  <li><b>带宽瓶颈：查合并访存。</b>warp 内 32 个线程的地址是否落在连续的 128 B 内？stride 是多少？<span class="ans">→ 第 6 章。stride=2 的 FP32 访问浪费一半 sector。</span></li>
+  <li><b>带宽瓶颈：查复用。</b>有没有数据被重复从显存读取？能不能 tiling 进 shared memory？<span class="ans">→ 第 5 章。tiled GEMM 把访存量从 \(O(N^3)\) 降到 \(O(N^3/T)\)。</span></li>
+  <li><b>带宽瓶颈：查融合与精度。</b>能不能把上下游 kernel 融合掉中间结果？能不能用更窄的类型？<span class="ans">→ 第 18 章。FlashAttention 是融合，量化是降精度，两者都砍分母。</span></li>
+  <li><b>算力瓶颈：查占用率。</b>驻留 warp 够不够掩盖延迟？寄存器/smem 是不是限制项？<span class="ans">→ 第 4 章。占用率不是越高越好，但太低一定有问题。</span></li>
+  <li><b>算力瓶颈：查控制分歧。</b>warp 内是否走了不同分支？归约是不是用了 divergent 写法？<span class="ans">→ 第 6、10 章。分歧让 warp 串行执行各分支。</span></li>
+  <li><b>算力瓶颈：查指令与 Tensor Core。</b>有没有用上 mma/wgmma？累加精度对不对？<span class="ans">→ 第 23 章。FP32 CUDA core 与 BF16 Tensor 差 16 倍。</span></li>
+  <li><b>最后查同步与原子。</b><code>__syncthreads()</code> 是否过多？原子操作是否热点冲突？<span class="ans">→ 第 9 章。privatization 把全局原子降级为私有副本 + 一次归并。</span></li>
+</ol>
+
+<h2 id="cross">9. 与仓库已有报告的对照索引</h2>
+
+<p>本系列是<b>编程地基</b>，仓库里已有的报告是<b>具体实现深读</b>。两者互为补充，下表给出对照关系。</p>
+
+<table>
+<tr><th>本系列章</th><th>配套深读报告</th><th>关系</th></tr>
+<tr><td>5 内存·tiling、6 性能</td><td><a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进全解</a></td><td>本系列讲 tiling 与访存账的一般原理，该报告讲它在 attention 上的四代具体演化</td></tr>
+<tr><td>7 卷积、8 模板</td><td><a href="../misc/flash-dwc-tensor-core.html">Flash-DWC：Depthwise 卷积上 Tensor Core</a></td><td>本系列讲 halo 与 stencil tiling，该报告讲怎么把 depthwise 卷积铺进 mma 的 N 轴</td></tr>
+<tr><td>23 高级 GEMM</td><td><a href="../misc/triton-cutlass-cute-dsl.html">Triton / CUTLASS C++ / CuTe DSL 对比</a></td><td>本系列讲三级 tile 的原理与硬件账，该报告讲三条工具链各自的写法与取舍</td></tr>
+<tr><td>19 多 GPU API</td><td><a href="../misc/collective-communication.html">集合通信零基础指南</a></td><td>本系列讲 NCCL/NVSHMEM 的编程接口，该报告讲八个原语的通信量推导与计算器</td></tr>
+<tr><td>18 深度学习、19 多 GPU</td><td><a href="../misc/multi-gpu-attention-moe.html">多卡 Attention / MoE 切分</a></td><td>本系列讲负载的 kernel 结构，该报告讲具体怎么切到多卡</td></tr>
+<tr><td>4 架构、5 内存、6 性能</td><td><a href="../deepseek-v4/v4pro-ridge-point.html">V4-Pro 账本</a></td><td>本系列讲 roofline 方法，该报告是逐算子的完整账本实例</td></tr>
+<tr><td>0 全景图 §4</td><td><a href="../quantization/quant-t0-foundation.html">量化零基础第 0 讲</a></td><td>fp16/bf16 的数值范围与稳定性前置知识在那里，本系列只引用不重复</td></tr>
+</table>
+
+<h2 id="check">10. 自查清单</h2>
+
+<p>读完本篇，下面每一条你都应当能不看上文答出来。答案内联在后方。</p>
+
+<ol class="checklist">
+  <li>GPU 相对 CPU 把晶体管预算主要花在哪里？由此推出的核心设计目标是什么？<span class="ans">→ 花在算术单元而非缓存/控制；目标是总吞吐而非单线程延迟，靠海量驻留线程掩盖访存延迟（§2，图 0-1）。</span></li>
+  <li>为什么 GPU 的 warp 切换是零开销的？它的前提条件是什么？<span class="ans">→ 每条 warp 的寄存器物理常驻 SM，无需保存/恢复现场；前提是寄存器文件够分，否则驻留 warp 数被 \(R_{sm}/R_t\) 卡住（§2.1）。</span></li>
+  <li>写出算术强度与脊点的定义，并说明 AI 低于脊点时该优化什么。<span class="ans">→ \(\mathrm{AI}=F/B\)，\(\mathrm{AI}_{\text{ridge}}=P_{\text{peak}}/\beta\)；低于脊点是带宽瓶颈，应减少搬运字节数，提高算力无效（§4.4、§7）。</span></li>
+  <li>H100 BF16 Tensor 的脊点约是多少？它比 A100 FP32 的脊点高多少倍？<span class="ans">→ 989/3.35 ≈ 295 FLOP/B；A100 FP32 是 19.5/2.039 ≈ 9.56，高约 31 倍（§4.4 表）。</span></li>
+  <li>向量加法的 AI 是多少？为什么它永远用不满 GPU？<span class="ans">→ FP32 下 1/12 ≈ 0.083 FLOP/B；每搬 12 B 只做 1 次运算，远低于任何脊点，上限完全由带宽决定（§7.1 ①）。</span></li>
+  <li>FlashAttention 减少了浮点运算次数吗？它到底改变了什么？<span class="ans">→ 没有；它不把 \(S\times S\) 中间矩阵物化到显存，把 AI 从约 124 抬到 4096，使 kernel 从带宽瓶颈翻回算力瓶颈（§7.1 ④）。</span></li>
+  <li>本系列与原书的关系是什么？哪些内容不能当作原书内容引用？<span class="ans">→ 仅章号与章标题取自公开目录，正文未获取；所有小节划分、例题、图、demo、习题均为本系列自拟，不得当作原书内容引用；4 个新增章尤其如此（§1）。</span></li>
+  <li>为什么本系列的 CUDA 代码不能声称「实测」？<span class="ans">→ 本机 darwin/arm64 无 nvcc 无 GPU，代码未编译未运行；数值行为由 python3/numpy 镜像验证，性能数字来自官方规格推算或归给论文/开源项目（§6）。</span></li>
+</ol>
+
+<h2 id="ex">11. 习题</h2>
+
+<ol>
+  <li><b>脊点计算。</b>用表 0-1、0-2 的数字，算出 RTX 4090 在 FP32 与 BF16 Tensor（稠密）下的脊点。为什么消费卡的脊点比数据中心卡高这么多？这对「在 4090 上跑 GEMM」意味着什么？</li>
+  <li><b>搬运账。</b>一个 kernel 读入两个 \(N=2^{24}\) 的 FP32 数组，逐元素做 \(c_i = a_i \times b_i + a_i\)，写出一个 FP32 数组。求 FLOPs、字节数、AI，并判断在 A100 FP32 上是算力还是带宽瓶颈。若把三个数组都换成 BF16（计算仍按 2 FLOP/元素记），AI 变成多少？</li>
+  <li><b>寄存器与占用率。</b>某 kernel 每线程用 96 个寄存器，block 大小 256 线程，不用共享内存。在 A100 上每 SM 最多能驻留几个 block、几条 warp？占用率是多少？若把每线程寄存器降到 64，结果如何？（提示：还要检查 \(B_{sm}\) 与 \(T_{sm}\) 两个上限。）</li>
+  <li><b>halo 开销。</b>3D stencil 半径 \(r=2\)，tile 边长分别为 \(T=8, 16, 32, 64\)。算出各自的载入放大比 \(((T+2r)/T)^3\) 与 halo 开销百分比。要让 halo 开销低于 10%，\(T\) 至少多大？这个 \(T\) 在真实硬件上可行吗？</li>
+  <li><b>诚实性辨析。</b>下面四句话，哪些是本系列可以合法写出的，哪些不可以？说明理由。(a)「原书第 5 章第 3 节给出了 tiled GEMM 的访存量公式」；(b)「本章对应原书第 5 章 Memory architecture and data locality」；(c)「我们在 A100 上实测该 kernel 达到 280 TFLOPS」；(d)「按官方规格推算，A100 BF16 稠密峰值为 312 TFLOPS」。</li>
+</ol>
+
+<div class="box">
+<span class="bt">参考答案</span>
+<ol>
+  <li>FP32：\(82.6/1.008 = 81.9\) FLOP/B。BF16 Tensor：\(165.2/1.008 = 163.9\) FLOP/B。消费卡脊点高是因为<b>算力相对带宽过剩</b>——4090 的 FP32 算力（82.6）比 A100（19.5）高 4.2 倍，但带宽（1008）只有 A100（2039）的一半。意味着在 4090 上，更多 kernel 会落进带宽瓶颈区，tiling 与复用的收益比在 A100 上更大；同时也意味着 4090 的 Tensor Core 峰值（165.2 BF16）远低于 A100（312），大 GEMM 的绝对速度反而更慢。</li>
+  <li>FLOPs：每元素 1 乘 + 1 加 = 2 → \(F = 2 \times 2^{24} = 33.55\,\text{MFLOP}\)。字节：读 a、读 b、写 c 各 4 B → \(B = 12 \times 2^{24} = 201.3\,\text{MB}\)。\(\mathrm{AI} = 2/12 = 0.1667\) FLOP/B。A100 FP32 脊点 9.56，远低于它 → <b>带宽瓶颈</b>。换 BF16 后 \(B = 6 \times 2^{24} = 100.7\,\text{MB}\)，\(\mathrm{AI} = 2/6 = 0.333\) FLOP/B，翻倍但仍是深度带宽瓶颈。注意：这里 FLOPs 按题设仍记 2，实际 BF16 计算会走 Tensor Core 或 FP32 累加，峰值口径不同，但 AI 的分子不变、分母减半，结论不变。</li>
+  <li>每 SM 寄存器 65536，每线程 96 → 最多 \(\lfloor 65536/96 \rfloor = 682\) 线程。但线程必须以 block 为单位分配，每 block 256 线程 → \(\lfloor 682/256 \rfloor = 2\) 个 block = 512 线程 = <b>16 warp</b>。检查另两个上限：\(B_{sm}=32\)（2 &lt; 32 ✓），\(T_{sm}=2048\)（512 &lt; 2048 ✓）。占用率 \(= 16/64 = \mathbf{25\%}\)。<br>降到 64 寄存器：\(65536/64 = 1024\) 线程 → \(\lfloor 1024/256 \rfloor = 4\) 个 block = 1024 线程 = <b>32 warp</b>，占用率 <b>50%</b>。寄存器从 96 降到 64（降 33%）让占用率翻倍，因为 block 粒度取整造成了台阶效应——这正是第 4 章要讲的「占用率悬崖」。</li>
+  <li>\(r=2\)：\(T=8 \to (12/8)^3 = 3.375\)，开销 237.5%；\(T=16 \to (20/16)^3 = 1.953\)，开销 95.3%；\(T=32 \to (36/32)^3 = 1.424\)，开销 42.4%；\(T=64 \to (68/64)^3 = 1.199\)，开销 19.9%。要开销 &lt; 10% 即 \(((T+4)/T)^3 &lt; 1.1\) → \((T+4)/T &lt; 1.0323\) → \(4/T &lt; 0.0323\) → \(T &gt; 123.9\)，即 <b>\(T \ge 124\)</b>。但 \(124^3 \times 4\,\text{B} = 7.6\,\text{MB}\) 远超任何 GPU 的共享内存（H100 也只有 228 KB/SM），所以 3D 大半径 stencil 实际上<b>不能靠纯 smem tiling 解决</b>，必须改用 2.5D 分块（在 z 方向滑动、复用 xy 平面）或依赖 L2。这是第 8 章的核心难点。</li>
+  <li>(a) <b>不可以</b>——我们没有原书正文，不知道第 5 章第 3 节是什么，编造小节号违反章级引用纪律。(b) <b>可以</b>——章号与章标题来自公开目录，属章级对应。(c) <b>不可以</b>——本机无 GPU 无 nvcc，未编译未运行，「实测」是虚假声明。(d) <b>可以</b>——312 TFLOPS 是官方 datasheet 公布值，且能用 \(108 \times 2048 \times 1.41\,\text{GHz}\) 独立推算校验，标明「按官方规格推算」并给出输入即合规。</li>
+</ol>
+</div>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Wen-mei W. Hwu, David B. Kirk, Izzat El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th edition. Morgan Kaufmann, 2026. ISBN 9780443439001, 680 页。<b>本系列仅使用其公开目录（章号与章标题）作为骨架</b>，正文未获取。目录来源：Elsevier 官方书页 <a href="https://educate.elsevier.com/book/details/9780443439001">educate.elsevier.com/book/details/9780443439001</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Compute Capabilities 章节（每 SM 寄存器数、最大线程/warp/block 数、共享内存上限）。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。表 0-1 中 \(R_{sm}, S_{sm}, T_{sm}, B_{sm}\) 各项的出处。</li>
+  <li>NVIDIA. <i>NVIDIA A100 Tensor Core GPU Architecture</i>（Ampere GA100 白皮书）— 108 SM、192 KB L1/smem 池、40 MB L2、600 GB/s NVLink。</li>
+  <li>NVIDIA. <i>NVIDIA H100 Tensor Core GPU Architecture</i>（Hopper GH100 白皮书）— 132 SM、256 KB L1/smem 池、50 MB L2、900 GB/s NVLink、TMA / thread block cluster / distributed shared memory。</li>
+  <li>NVIDIA. <i>NVIDIA Ada GPU Architecture</i>（AD102 白皮书）— 128 SM、128 KB L1/smem 池、72 MB L2。</li>
+  <li>NVIDIA A100 / H100 / GeForce RTX 4090 官方产品 datasheet — 表 0-1 各精度峰值算力、表 0-2 显存带宽。<b>稠密值</b>，非稀疏翻倍值。</li>
+  <li>Dao et al. <i>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</i>. arXiv:2205.14135 — §7.1 ④ 的 IO 账思路来源。本仓库详解见 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>。</li>
+  <li>Williams, Waterman, Patterson. <i>Roofline: An Insightful Visual Performance Model for Multicore Architectures</i>. CACM 2009 — roofline 模型的原始出处。</li>
+  <li>本仓库复算脚本：<code>scripts/pmpp_checks.py</code>（python3 + numpy），复核本篇与后续各章的 occupancy、sector 利用率、scan work/step 计数、通信量与 roofline 算术。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一篇</span><a href="pmpp-c01-introduction.html">第 1 章 Introduction</a>——从「为什么会有 GPU」讲起：图形渲染的并行性如何催生了通用并行处理器，吞吐与延迟的设计取舍，以及异构计算的动机。配一个串行/并行执行时间线步进器，把 Amdahl 定律第一次算给你看。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版（原书正文未获取，本系列为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var HW = {
+    a100: { name: 'A100 SXM4 80GB', bw: 2039, fp32: 19.5, bf16: 312 },
+    h100: { name: 'H100 SXM5 80GB', bw: 3350, fp32: 67, bf16: 989 },
+    '4090': { name: 'RTX 4090', bw: 1008, fp32: 82.6, bf16: 165.2 }
+  };
+  var PRESETS = {
+    vecadd:  { f: 0.03355, b: 402.65, gpu: 'h100', prec: 'fp32' },
+    gemm4096:{ f: 137.44,  b: 134.22, gpu: 'h100', prec: 'bf16' },
+    gemv:    { f: 0.03355, b: 33.55,  gpu: 'h100', prec: 'bf16' },
+    attn:    { f: 1099.5,  b: 268.44, gpu: 'h100', prec: 'bf16' },
+    stencil: { f: 0.2013,  b: 134.22, gpu: 'a100', prec: 'fp32' }
+  };
+
+  function g(id) { return document.getElementById(id); }
+  function num(id, d) { var v = parseFloat(g(id).value); return isFinite(v) && v >= 0 ? v : d; }
+  function set(id, attr, v) { var e = g(id); if (e) e.setAttribute(attr, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+
+  function fmt(x) {
+    if (!isFinite(x)) return '—';
+    if (x >= 1000) return x.toFixed(0);
+    if (x >= 100) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(2);
+    if (x >= 0.01) return x.toFixed(4);
+    return x.toExponential(2);
+  }
+  function fmtTime(us) {
+    if (!isFinite(us)) return '—';
+    if (us >= 1e6) return (us / 1e6).toFixed(2) + ' s';
+    if (us >= 1000) return (us / 1000).toFixed(2) + ' ms';
+    return us.toFixed(1) + ' µs';
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  var X0 = 90, X1 = 850, Y0 = 310, Y1 = 60;
+  var LA0 = -2, LA1 = 5, LP0 = -2, LP1 = 3.3;
+  function px(ai) { var l = Math.log(Math.max(ai, 1e-6)) / Math.LN10; return X0 + (l - LA0) / (LA1 - LA0) * (X1 - X0); }
+  function py(p) { var l = Math.log(Math.max(p, 1e-6)) / Math.LN10; return Y0 - (l - LP0) / (LP1 - LP0) * (Y0 - Y1); }
+
+  function drawGrid() {
+    var s = '';
+    var ais = [0.01, 0.1, 1, 10, 100, 1000, 10000, 100000];
+    for (var i = 0; i < ais.length; i++) {
+      var x = px(ais[i]);
+      s += '<line x1="' + x.toFixed(1) + '" y1="310" x2="' + x.toFixed(1) + '" y2="60" stroke="#eef1f6" stroke-width="1"/>';
+      s += '<text x="' + x.toFixed(1) + '" y="326" font-size="10" fill="#8a91a0" text-anchor="middle">' + ais[i] + '</text>';
+    }
+    var ps = [0.01, 0.1, 1, 10, 100, 1000];
+    for (var j = 0; j < ps.length; j++) {
+      var y = py(ps[j]);
+      s += '<line x1="90" y1="' + y.toFixed(1) + '" x2="850" y2="' + y.toFixed(1) + '" stroke="#eef1f6" stroke-width="1"/>';
+      s += '<text x="84" y="' + (y + 3.5).toFixed(1) + '" font-size="10" fill="#8a91a0" text-anchor="end">' + ps[j] + '</text>';
+    }
+    g('t0dm-grid').innerHTML = s;
+  }
+
+  function render() {
+    var F = num('t0s-flops', 1) * 1e9;
+    var B = num('t0s-bytes', 1) * 1e6;
+    var hw = HW[g('t0s-gpu').value];
+    var prec = g('t0s-prec').value;
+    var peak = prec === 'fp32' ? hw.fp32 : hw.bf16;
+    var bw = hw.bw;
+
+    var ai = B > 0 ? F / B : Infinity;
+    var ridge = peak * 1e12 / (bw * 1e9);
+    var attain = Math.min(peak, ai * bw / 1000);
+    var tFlop = attain > 0 ? F / (attain * 1e12) * 1e6 : (F > 0 ? Infinity : 0);
+    var tMem = B / (bw * 1e9) * 1e6;
+    var bound = ai < ridge ? 'mem' : 'compute';
+    var util = peak > 0 ? attain / peak * 100 : 0;
+
+    var html = '';
+    html += card('算术强度 AI', fmt(ai) + ' FLOP/B', 'F = ' + fmt(F / 1e9) + ' GFLOP，B = ' + fmt(B / 1e6) + ' MB');
+    html += card('脊点 AI_ridge', fmt(ridge) + ' FLOP/B', hw.name + ' · ' + (prec === 'fp32' ? 'FP32' : 'BF16 Tensor 稠密'));
+    html += card('瓶颈类型', bound === 'mem' ? '带宽瓶颈' : '算力瓶颈', bound === 'mem' ? 'AI 低于脊点 ' + fmt(ridge / ai) + ' 倍' : 'AI 高于脊点 ' + fmt(ai / ridge) + ' 倍', bound === 'mem' ? 'warnv' : 'okv');
+    html += card('可达算力', fmt(attain) + ' TFLOPS', '峰值 ' + peak + ' TFLOPS 的 ' + util.toFixed(2) + '%');
+    html += card('理论最短时间', fmtTime(Math.max(tFlop, tMem)), '算力侧 ' + fmtTime(tFlop) + ' · 带宽侧 ' + fmtTime(tMem));
+    html += card('优化方向', bound === 'mem' ? '减少搬运字节' : '提高计算效率', bound === 'mem' ? 'tiling / 融合 / 降精度 / 合并访存' : '占用率 / 去分歧 / Tensor Core');
+    g('t0dm-out').innerHTML = html;
+
+    txt('t0dm-note', bound === 'mem'
+      ? '当前配置下带宽先耗尽：把算力峰值再提高一倍也不会更快。唯一有效的方向是降低 B——tiling 提高片上复用、kernel 融合去掉中间结果、更窄的数据类型、合并访存提高 sector 利用率。'
+      : '当前配置下算力先耗尽：减少访存不会更快。有效方向是提高计算效率——足够的占用率以掩盖延迟、消除 warp 内控制分歧、用上 Tensor Core（mma/wgmma）、减少非算术指令开销。');
+
+    drawGrid();
+
+    var xr = px(ridge), yr = py(peak);
+    var xLeft = px(Math.pow(10, LA0));
+    var yLeft = py(Math.pow(10, LA0) * bw / 1000);
+    var pts = xLeft.toFixed(1) + ',' + yLeft.toFixed(1);
+    if (xr > xLeft) pts += ' ' + xr.toFixed(1) + ',' + yr.toFixed(1);
+    pts += ' ' + px(Math.pow(10, LA1)).toFixed(1) + ',' + yr.toFixed(1);
+    set('t0dm-roof', 'points', pts);
+
+    set('t0dm-ridge', 'x1', xr.toFixed(1)); set('t0dm-ridge', 'x2', xr.toFixed(1));
+    set('t0dm-ridge', 'y1', Y0); set('t0dm-ridge', 'y2', yr.toFixed(1));
+    txt('t0dm-ridgetxt', '脊点 ' + fmt(ridge));
+    set('t0dm-ridgetxt', 'x', Math.min(xr + 6, 780).toFixed(1));
+    set('t0dm-ridgetxt', 'y', (yr - 8).toFixed(1));
+
+    var aiC = Math.min(Math.max(ai, Math.pow(10, LA0)), Math.pow(10, LA1));
+    var pC = Math.min(Math.max(attain, Math.pow(10, LP0)), Math.pow(10, LP1));
+    var dx = px(aiC), dy = py(pC);
+    set('t0dm-dot', 'cx', dx.toFixed(1)); set('t0dm-dot', 'cy', dy.toFixed(1));
+    txt('t0dm-dottxt', '你的 kernel');
+    set('t0dm-dottxt', 'x', Math.min(dx + 12, 760).toFixed(1));
+    set('t0dm-dottxt', 'y', (dy - yr < 22 ? Math.min(dy + 22, Y0 - 6) : Math.max(dy - 12, 74)).toFixed(1));
+
+    txt('t0dm-bandlabel', '斜率 = ' + bw + ' GB/s');
+    set('t0dm-bandlabel', 'x', (xLeft + 14).toFixed(1));
+    set('t0dm-bandlabel', 'y', Math.min(yLeft - 10, 296).toFixed(1));
+    txt('t0dm-peaklabel', '峰值 ' + peak + ' TFLOPS');
+    set('t0dm-peaklabel', 'x', Math.min(xr + 70, 690).toFixed(1));
+    set('t0dm-peaklabel', 'y', (yr - 8).toFixed(1));
+  }
+
+  function apply(p) {
+    g('t0s-flops').value = p.f;
+    g('t0s-bytes').value = p.b;
+    g('t0s-gpu').value = p.gpu;
+    g('t0s-prec').value = p.prec;
+    render();
+  }
+
+  var ids = ['t0s-flops', 't0s-bytes', 't0s-gpu', 't0s-prec'];
+  for (var i = 0; i < ids.length; i++) {
+    g(ids[i]).addEventListener('input', render);
+    g(ids[i]).addEventListener('change', render);
+  }
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () { apply(PRESETS[this.getAttribute('data-p')]); });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 17 章：Graph traversal——BFS 前沿的负载不均怎么治</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 17 章：Graph traversal——BFS 前沿的负载不均怎么治</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c16-wavefront.html">← 16 波前</a>
+  <a class="here">17 图遍历</a>
+  <a href="pmpp-c18-deep-learning.html">18 深度学习 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a class="here">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 17 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 17 章 Graph traversal</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-c15-sparse.html">第 15 章</a>的 CSR 与 SpMV 负载均衡（本章直接复用）、<a href="pmpp-c11-scan.html">第 11 章</a> scan、<a href="pmpp-c14-filtering.html">第 14 章</a> compaction、<a href="pmpp-c09-histogram.html">第 9 章</a> atomic；硬件常数一律取<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「<b>BFS 前沿的负载不均怎么处理</b>」。图是全书最不规则的负载：访存是 gather、度分布幂律倾斜、并行度逐层剧变、每层还要全局同步。本章把「图 = 稀疏矩阵、BFS = 布尔 SpMV」作为概念枢纽，给出 vertex/edge 两种分解的定量盈亏账，以及 warp 协作、度分桶、边展平、方向切换四件缓解武器。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 说清图为什么比卷积/stencil/SpMV 都难并行——四个不规则性叠加；② 建立统一视角：<b>CSR 存图，BFS 一层就是一次布尔版「稀疏矩阵 × 稠密向量」</b>，第 15 章的负载均衡武器库直接搬过来；③ 把负载倾斜算成账：一个 8 顶点例子 warp 效率只有 <b>9.375%</b>，真实量级社交图可到 <b>0.003125%</b>；④ 掌握 vertex-centric 与 edge-centric 两种前沿分解的 work/makespan 公式与盈亏平衡，理解「效率低 ≠ 慢」；⑤ 四件缓解武器 + atomicCAS 去重 + 前沿队列构建 + 每层一次 launch 的开销账；⑥ 工程侧栏：GNN 邻居采样为什么是工业界对倾斜的真正答案。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#why">图为什么难并行：四个不规则性</a></li>
+  <li><a href="#csr">CSR 存图：BFS 就是布尔 SpMV（8 顶点完整手算）</a></li>
+  <li><a href="#skew">幂律倾斜的定量账</a></li>
+  <li><a href="#decomp">两种前沿分解：vertex-centric vs edge-centric</a></li>
+  <li><a href="#fix">缓解手段四件套</a></li>
+  <li><a href="#kernel">完整 kernel：原子去重、前沿队列与每层 launch</a></li>
+  <li><a href="#demo">交互 demo：BFS 前沿推进步进器</a></li>
+  <li><a href="#eng">工程侧栏：GNN 采样、图框架与 LLM 里的图</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="why">1. 图为什么难并行：四个不规则性</h2>
+
+<p>前面 16 章的负载，规整程度是递减的：卷积（第 7 章）和 stencil（第 8 章）每个输出元素的访存偏移是<b>编译期常数</b>；SpMV（第 15 章）的行长度不定，但行内连续；到了图遍历，<b>连「下一步要访问谁」都要等上一步算完才知道</b>。具体是四个不规则性叠在一起：</p>
+
+<ol>
+  <li><b>邻接结构不规则 → 间接 gather。</b>顶点 \(u\) 的邻居存在 <code>col_idx[row_ptr[u] .. row_ptr[u+1]]</code> 里，读邻居的 <code>visited</code>/<code>dist</code> 是按邻居编号随机跳的——正是第 15 章的间接访存，无法合并（第 6 章），缓存命中率取决于图的编号顺序。</li>
+  <li><b>幂律度分布 → 负载极度倾斜。</b>社交图、网页图里少数 hub 的度可以是平均度的上千倍。按顶点分线程时，一个线程扫 10⁵ 条边，同 warp 的邻居线程扫 10 条就闲着（§3 把这笔账算出来）。</li>
+  <li><b>前沿大小逐层剧变 → 并行度不稳定。</b>BFS 第 \(l\) 层的可并行任务数 = 前沿顶点数 \(f_l\)。小世界图里 \(f_l\) 从 1 指数膨胀到几十万再坍缩（§5.4 图 17-3）：起步层只有 1 个任务，几万个 SM 线程槽位全闲；中间层又突然塞满。</li>
+  <li><b>每层需要全局同步。</b>第 \(l+1\) 层只能由第 \(l\) 层的前沿产生——层与层之间是硬依赖，等价于第 16 章波前的对角线依赖，但波前至少沿对角线稳定推进，图的前沿大小却毫无规律。同步手段要么是每层一次 kernel launch（§6.4），要么是 grid 级同步（第 4/22 章）。</li>
+</ol>
+
+<table>
+<tr><th>模式</th><th>章</th><th>数据结构</th><th>访存</th><th>负载</th><th>并行度随时间</th></tr>
+<tr><td>卷积 / stencil</td><td>7 / 8</td><td>稠密网格</td><td>固定偏移，可合并、可 tiling</td><td>每元素等量，完美均衡</td><td>恒定</td></tr>
+<tr><td>归约 / scan</td><td>10 / 11</td><td>稠密数组</td><td>连续</td><td>树形逐层减半，但可预测</td><td>规律变化</td></tr>
+<tr><td>SpMV（CSR）</td><td>15</td><td>稀疏矩阵</td><td>行内连续 + 向量 gather</td><td>行长倾斜（半规则）</td><td>恒定（行数固定）</td></tr>
+<tr><td><b>图遍历（BFS）</b></td><td><b>17</b></td><td>CSR + 动态前沿</td><td>全 gather，且访问集合逐层变</td><td><b>幂律倾斜 + 前沿剧变</b></td><td><b>1 → 爆炸 → 坍缩</b></td></tr>
+</table>
+
+<div class="infer">「社交图/网页图的度分布近似幂律」是图计算文献的经验共识（本章参考文献 [3][4][5] 的实测图都呈重尾分布），但<b>具体倾斜倍数因图而异</b>。本章用到的 max_degree=10⁵、平均度=100 等数字是教学构造的量级假设，不是对某个具体数据集的测量。</div>
+
+<div class="keypoint"><b>本章一句话：</b>图并行难，不是难在「算得多」，而是难在<b>计算的形状由数据决定、且每一层都在变</b>——所以本章的所有技术（分桶、展平、方向切换）本质都是在<b>把不规则的形状重新整形为 GPU 喜欢的规则形状</b>。</div>
+
+<h2 id="csr">2. CSR 存图：BFS 就是布尔 SpMV（8 顶点完整手算）</h2>
+
+<h3>2.1 图就是稀疏矩阵</h3>
+
+<p>把邻接矩阵 \(A\)（\(A_{uv}=1\) 当且仅当有边 \(u\to v\)）按第 15 章的 CSR 格式存：`row_ptr[u]` 是顶点 \(u\) 的邻居在 `col_idx` 里的起始偏移，`col_idx[row_ptr[u]..row_ptr[u+1]]` 就是 \(u\) 的邻居列表。无向图每条边存两次，所以 <b>nnz（非零元数）= 2×边数 = 所有顶点度数之和</b>。</p>
+
+<p>设 \(x_l\) 是第 \(l\) 层前沿的 0/1 指示向量（在前沿里为 1）。BFS 推进一层就是：</p>
+
+<div class="formula">
+\[ x_{l+1} \;=\; \mathrm{mask}_{\text{未访问}}\Big(A^{\mathsf{T}} \otimes x_l\Big) \]
+</div>
+
+<p>其中 \(\otimes\) 是<b>布尔半环</b>上的矩阵-向量乘：把普通 SpMV 的「乘」换成 AND、「加」换成 OR。\(A^{\mathsf{T}} \otimes x_l\) 找出「至少有一个邻居在前沿里」的所有顶点（pull 视角），再用「未访问」掩码滤掉已确定的——这正是第 14 章的 predicate→compaction。无向图 \(A=A^{\mathsf{T}}\)，push/pull 只是遍历方向不同（§5.4）。</p>
+
+<div class="keypoint"><b>概念枢纽：</b>一旦把 BFS 看成布尔 SpMV，第 15 章为 CSR 行倾斜发明的全部武器——CSR vector（warp 扫一行）、行分桶、按 nnz 展平——<b>原封不动就是本章的解法</b>。图遍历不是新算法，是「行集合每层动态变化的 SpMV」。</div>
+
+<h3>2.2 手算：8 顶点图，从 0 开始 BFS</h3>
+
+<p>边集（无向，9 条）：0-1, 0-2, 1-3, 1-4, 2-5, 3-6, 4-6, 5-7, 6-7。度序列 <code>[2,3,2,2,2,2,3,2]</code>，nnz = 18。CSR 两个数组：</p>
+
+<pre><code class="language-plaintext">row_ptr = [0, 2, 5, 7, 9, 11, 13, 16, 18]
+col_idx = [1, 2, 0, 3, 4, 0, 5, 1, 6, 1, 6, 2, 7, 3, 4, 7, 5, 6]
+           └─0─┘ └──1──┘ └2┘ └─3─┘ └─4─┘ └─5─┘ └─6─┘ └─7─┘</code></pre>
+
+<div class="fig">
+<svg viewBox="0 0 900 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="8 顶点示例图，节点按 BFS 距离着色">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="28" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">8 顶点示例图：节点颜色 = 距源点 0 的 BFS 距离</text>
+  <g stroke="#c9d2e0" stroke-width="1.6">
+    <line x1="120" y1="180" x2="240" y2="100"/>
+    <line x1="120" y1="180" x2="240" y2="260"/>
+    <line x1="240" y1="100" x2="380" y2="60"/>
+    <line x1="240" y1="100" x2="380" y2="160"/>
+    <line x1="240" y1="260" x2="380" y2="300"/>
+    <line x1="380" y1="60" x2="520" y2="110"/>
+    <line x1="380" y1="160" x2="520" y2="110"/>
+    <line x1="380" y1="300" x2="520" y2="250"/>
+    <line x1="520" y1="110" x2="520" y2="250"/>
+  </g>
+  <circle cx="120" cy="180" r="18" fill="#eef3fc" stroke="#2456c4" stroke-width="2.4"/>
+  <circle cx="240" cy="100" r="18" fill="#fbe3cc" stroke="#e8862a" stroke-width="2"/>
+  <circle cx="240" cy="260" r="18" fill="#fbe3cc" stroke="#e8862a" stroke-width="2"/>
+  <circle cx="380" cy="60" r="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="2"/>
+  <circle cx="380" cy="160" r="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="2"/>
+  <circle cx="380" cy="300" r="18" fill="#d9f0e2" stroke="#2f9e63" stroke-width="2"/>
+  <circle cx="520" cy="110" r="18" fill="#dfe6f6" stroke="#163a86" stroke-width="2"/>
+  <circle cx="520" cy="250" r="18" fill="#dfe6f6" stroke="#163a86" stroke-width="2"/>
+  <g font-size="14" font-weight="bold" fill="#1a1f2e" text-anchor="middle">
+    <text x="120" y="185">0</text>
+    <text x="240" y="105">1</text>
+    <text x="240" y="265">2</text>
+    <text x="380" y="65">3</text>
+    <text x="380" y="165">4</text>
+    <text x="380" y="305">5</text>
+    <text x="520" y="115">6</text>
+    <text x="520" y="255">7</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="120" y="214">d=0</text>
+    <text x="240" y="134">d=1</text>
+    <text x="240" y="294">d=1</text>
+    <text x="380" y="94">d=2</text>
+    <text x="380" y="194">d=2</text>
+    <text x="380" y="334">d=2</text>
+    <text x="520" y="144">d=3</text>
+    <text x="520" y="284">d=3</text>
+  </g>
+  <g font-size="12" fill="#2a3040">
+    <rect x="620" y="89" width="14" height="14" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4"/>
+    <text x="642" y="101">第 0 层：frontier={0}，E_f=2</text>
+    <rect x="620" y="129" width="14" height="14" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4"/>
+    <text x="642" y="141">第 1 层：frontier={1,2}，E_f=5</text>
+    <rect x="620" y="169" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+    <text x="642" y="181">第 2 层：frontier={3,4,5}，E_f=6</text>
+    <rect x="620" y="209" width="14" height="14" fill="#dfe6f6" stroke="#163a86" stroke-width="1.4"/>
+    <text x="642" y="221">第 3 层：frontier={6,7}，E_f=5</text>
+  </g>
+  <text x="620" y="260" font-size="11" fill="#5a6272">E_f 合计 = 18 = nnz：每条有向边恰好被扫一次</text>
+  <text x="450" y="356" font-size="11" fill="#5a6272" text-anchor="middle">无向图每条边在 CSR 里存两次：9 条边 → nnz = 18</text>
+</svg>
+</div>
+<p class="cap"><b>图 17-1</b>｜8 顶点示例图与 BFS 分层。颜色 = 距离：蓝 0、橙 1、绿 2、深蓝 3。右侧给出每层前沿与「前沿度数之和」\(E_f\)——它就是 vertex-centric 分解下该层的总工作量。注意每个顶点恰好进入前沿一次，所以四层 \(E_f\) 加起来正好等于 nnz=18。</p>
+
+<p>逐层推进（visited 为累计已确定集合，dist 初始全 −1）：</p>
+
+<table>
+<tr><th>层 \(l\)</th><th>frontier \(F_l\)</th><th>本层新发现</th><th>visited（层末）</th><th>\(E_f\)</th><th>warp makespan</th><th>warp 效率（W=32）</th></tr>
+<tr><td>0</td><td>{0}</td><td>1, 2</td><td>{0}</td><td>2</td><td>2</td><td>2/(32×2) = 3.1250%</td></tr>
+<tr><td>1</td><td>{1, 2}</td><td>3, 4, 5</td><td>{0,1,2}</td><td>5</td><td>3</td><td>5/(32×3) = 5.2083%</td></tr>
+<tr><td>2</td><td>{3, 4, 5}</td><td>6, 7</td><td>{0,…,5}</td><td>6</td><td>2</td><td>6/(32×2) = 9.3750%</td></tr>
+<tr><td>3</td><td>{6, 7}</td><td>（无）</td><td>{0,…,7}</td><td>5</td><td>3</td><td>5/(32×3) = 5.2083%</td></tr>
+</table>
+
+<p>收敛：<code>dist = [0,1,1,2,2,2,3,3]</code>，共 4 层（0..3）。注意第 2 层里顶点 6 被 3 和 4 <b>同时</b>指到——谁先把它标记为已访问？这就是 §6.1 原子去重要解决的问题。warp 效率按「一个 warp 的 32 条 lane 分掉本层前沿顶点、makespan = 最大 lane 工作量」计算（公式见 §3）。</p>
+
+<p>python3/numpy 镜像（与上面手算逐项对应）：</p>
+
+<pre><code class="language-python">import numpy as np
+edges = [(0,1),(0,2),(1,3),(1,4),(2,5),(3,6),(4,6),(5,7),(6,7)]
+n = 8
+adj = [[] for _ in range(n)]
+for u, v in edges:
+    adj[u].append(v); adj[v].append(u)
+deg = np.array([len(a) for a in adj])
+row_ptr = np.concatenate(([0], np.cumsum(deg)))
+col_idx = np.array([v for a in adj for v in a])
+dist = np.full(n, -1); dist[0] = 0
+frontier, layer = [0], 0
+while frontier:
+    loads = deg[frontier]
+    print(f"layer {layer}: frontier={frontier}  E_f={int(loads.sum())}"
+          f"  warp_eff={loads.sum()/(32*loads.max())*100:.4f}%")
+    nxt = []
+    for u in frontier:
+        for v in adj[u]:
+            if dist[v] < 0:
+                dist[v] = layer + 1; nxt.append(v)
+    frontier = sorted(set(nxt)); layer += 1
+print("dist    =", dist.tolist())
+print("row_ptr =", row_ptr.tolist())
+print("col_idx =", col_idx.tolist())</code></pre>
+<p class="cap"><b>输出（python3 3.13 / numpy 2.0.2，本机实跑）：</b></p>
+<pre><code class="language-plaintext">layer 0: frontier=[0]  E_f=2  warp_eff=3.1250%
+layer 1: frontier=[1, 2]  E_f=5  warp_eff=5.2083%
+layer 2: frontier=[3, 4, 5]  E_f=6  warp_eff=9.3750%
+layer 3: frontier=[6, 7]  E_f=5  warp_eff=5.2083%
+dist    = [0, 1, 1, 2, 2, 2, 3, 3]
+row_ptr = [0, 2, 5, 7, 9, 11, 13, 16, 18]
+col_idx = [1, 2, 0, 3, 4, 0, 5, 1, 6, 1, 6, 2, 7, 3, 4, 7, 5, 6]</code></pre>
+
+<div class="trap">「边数」有两个口径：无向边数 \(|E|\)（本例 9）与 CSR 非零元数 nnz（本例 18）。<b>工作量账一律用 nnz</b>——每条有向边都要被检查一次。看到论文里的 \(m\) 先确认它指哪个，差一倍就是差一倍的带宽。</div>
+
+<h2 id="skew">3. 幂律倾斜的定量账</h2>
+
+<h3>3.1 一个 warp 的 8 条 lane 在干什么</h3>
+
+<p>构造一个 8 顶点的<b>有向</b>图，出度序列为 <code>[7,4,3,2,2,1,1,1]</code>（出邻居表如下，可逐行核对）：</p>
+
+<table>
+<tr><th>顶点</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr>
+<tr><td>出邻居</td><td>{1,2,3,4,5,6,7}</td><td>{0,2,3,4}</td><td>{0,1,5}</td><td>{0,1}</td><td>{0,2}</td><td>{0}</td><td>{0}</td><td>{0}</td></tr>
+<tr><td>出度</td><td>7</td><td>4</td><td>3</td><td>2</td><td>2</td><td>1</td><td>1</td><td>1</td></tr>
+</table>
+
+<div class="trap">无向图的度数之和必须是偶数（握手引理：每条边贡献 2）。<code>7+4+3+2+2+1+1+1 = 21</code> 是奇数，<b>不存在</b>以它为度序列的无向图——所以本例明确取「有向出度」。BFS 沿出边推进时，工作量账用的正是出度，结论不受影响。</div>
+
+<p>vertex-centric 分解：假设这 8 个顶点同在一层前沿，一个 warp 的 lane 0..7 各领一个顶点，lane 8..31 无任务。工作量与 makespan：</p>
+
+<div class="formula">
+\[ \text{work} = \sum_i d_i = 21, \qquad \text{makespan} = \max_i d_i = 7, \qquad \eta = \frac{\text{work}}{W \times \text{makespan}} = \frac{21}{32 \times 7} = \mathbf{9.375\%} \]
+</div>
+
+<p>也就是说：lane 0 扫 7 条边的时间里，lane 5/6/7 各扫 1 条就完了，剩下 24 条 lane 从头闲到尾。<b>warp 的 32 个执行槽位里，90.6% 的时间在空转</b>。这个公式对任意度序列成立，§4 的盈亏账和 demo 的条形图都用它。</p>
+
+<h3>3.2 真实量级：倾斜能有多狠</h3>
+
+<p>把量级换成社交图的代表性假设：最大度 \(d_{\max}=10^5\)，平均度 \(\bar d=100\)。若一层前沿里恰好含一个 hub 和一批普通顶点，warp 的 makespan 被 hub 托住：</p>
+
+<div class="formula">
+\[ \eta \approx \frac{\bar d}{32 \times d_{\max}} = \frac{100}{32 \times 10^5} = 3.125 \times 10^{-5} = \mathbf{0.003125\%} \]
+</div>
+
+<div class="infer">\(d_{\max}=10^5\)、\(\bar d=100\) 是教学构造的量级假设（真实图两者都随数据集变化），0.003125% 是<b>由公式推出的示意值，不是实测</b>。它要说明的只有一件事：幂律倾斜下 vertex-centric 的 warp 效率可以低到忽略不计，而且<b>加线程救不了</b>——makespan 由单个顶点的度决定，与 warp 数无关。</div>
+
+<h3>3.3 对照：warp-per-vertex 把倾斜「摊平」</h3>
+
+<p>让一个 warp 的 32 条 lane <b>协作扫同一个顶点</b>的邻居（第 15 章 CSR vector 的同源做法）：度 \(d\) 的顶点耗时 \(\lceil d/32 \rceil\)，效率 \(d / (32\lceil d/32\rceil)\)。代入两个量级（python3 复核值）：</p>
+
+<table>
+<tr><th>顶点度 \(d\)</th><th>vertex-centric（独占 lane）</th><th>warp-per-vertex makespan</th><th>warp-per-vertex 效率</th></tr>
+<tr><td>7</td><td>makespan 7，效率 7/(32×7)=3.125%（单顶点独占 warp 时）</td><td>⌈7/32⌉ = 1</td><td>7/32 = 21.8750%</td></tr>
+<tr><td>100000</td><td>makespan 10⁵，效率 ≈ 0.003%（§3.2）</td><td>⌈10⁵/32⌉ = 3125</td><td>10⁵/(32×3125) = 100.0000%</td></tr>
+</table>
+
+<p>代价是对称的：度 1 的顶点用 warp 扫，效率只有 1/32 = 3.125%。<b>没有一种粒度对所有度都最优</b>——这正是 §5.2 度分桶存在的理由。</p>
+
+<h2 id="decomp">4. 两种前沿分解：vertex-centric vs edge-centric</h2>
+
+<h3>4.1 两种「线程 ↔ 数据」映射</h3>
+
+<p>设当前前沿有 \(f\) 个顶点，它们的度数之和为 \(E_f\)，全图 CSR 非零元数为 \(E\)（nnz），线程数 \(P\)。</p>
+
+<table>
+<tr><th></th><th>vertex-centric（按顶点）</th><th>edge-centric（按边）</th></tr>
+<tr><td>线程任务</td><td>前沿里的一个顶点，串行扫它全部邻居</td><td>CSR 里的一个非零元（一条有向边），检查源点是否在前沿</td></tr>
+<tr><td>每层 work</td><td>\(E_f\)（只扫前沿的边）</td><td>\(E\)（扫全部边，不管源点在不在前沿）</td></tr>
+<tr><td>makespan</td><td>\(\max\big(d_{\max},\ \lceil E_f/P \rceil\big)\)，被最大度托住</td><td>\(\lceil E/P \rceil\)，每线程 O(1)，完美均衡</td></tr>
+<tr><td>致命伤</td><td>幂律倾斜 → warp 效率崩塌（§3）</td><td>前沿小时 \(E_f \ll E\)，绝大多数扫描是浪费</td></tr>
+<tr><td>额外开销</td><td>无</td><td>由边号反查源点（二分 row_ptr 或预存 row_idx）</td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="vertex-centric 与 edge-centric 的线程工作量条形对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">两种分解的 warp 工作量：度序列 [7,4,3,2,2,1,1,1]</text>
+  <text x="230" y="60" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">vertex-centric：线程 ↔ 前沿顶点</text>
+  <text x="680" y="60" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">edge-centric：线程 ↔ CSR 非零元</text>
+  <g>
+    <rect x="110" y="84" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="112" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="140" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="168" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="196" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="224" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="252" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="280" width="210" height="18" fill="#f6f8fa" stroke="#e3e7ee" stroke-width="0.6"/>
+    <rect x="110" y="84" width="210" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="112" width="120" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="140" width="90" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="168" width="60" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="196" width="60" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="224" width="30" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="252" width="30" height="18" fill="#2456c4" rx="2"/>
+    <rect x="110" y="280" width="30" height="18" fill="#2456c4" rx="2"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="100" y="97">t0</text><text x="100" y="125">t1</text>
+    <text x="100" y="153">t2</text><text x="100" y="181">t3</text>
+    <text x="100" y="209">t4</text><text x="100" y="237">t5</text>
+    <text x="100" y="265">t6</text><text x="100" y="293">t7</text>
+  </g>
+  <g font-size="11" fill="#1a1f2e">
+    <text x="326" y="97">7</text><text x="236" y="125">4</text>
+    <text x="206" y="153">3</text><text x="176" y="181">2</text>
+    <text x="176" y="209">2</text><text x="146" y="237">1</text>
+    <text x="146" y="265">1</text><text x="146" y="293">1</text>
+  </g>
+  <line x1="320" y1="76" x2="320" y2="302" stroke="#b3261e" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="320" y="316" font-size="11" fill="#b3261e" text-anchor="middle">makespan=7</text>
+  <text x="230" y="344" font-size="12" fill="#2a3040" text-anchor="middle">work=21，效率 21/(32×7)=9.4%</text>
+  <text x="230" y="366" font-size="11" fill="#5a6272" text-anchor="middle">只画前 8 条 lane（共 32 条，其余 24 条空转）</text>
+  <g>
+    <rect x="580" y="84" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="112" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="140" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="168" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="196" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="224" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="252" width="30" height="18" fill="#2f9e63" rx="2"/>
+    <rect x="580" y="280" width="30" height="18" fill="#2f9e63" rx="2"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="end">
+    <text x="570" y="97">t0</text><text x="570" y="125">t1</text>
+    <text x="570" y="153">t2</text><text x="570" y="181">t3</text>
+    <text x="570" y="209">t4</text><text x="570" y="237">t5</text>
+    <text x="570" y="265">t6</text><text x="570" y="293">t7</text>
+  </g>
+  <g font-size="11" fill="#1a1f2e">
+    <text x="616" y="97">1</text><text x="616" y="125">1</text>
+    <text x="616" y="153">1</text><text x="616" y="181">1</text>
+    <text x="616" y="209">1</text><text x="616" y="237">1</text>
+    <text x="616" y="265">1</text><text x="616" y="293">1</text>
+  </g>
+  <line x1="610" y1="76" x2="610" y2="302" stroke="#b3261e" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="610" y="316" font-size="11" fill="#b3261e" text-anchor="middle">makespan=1</text>
+  <text x="680" y="344" font-size="12" fill="#2a3040" text-anchor="middle">work=21，效率 21/(32×1)=65.6%</text>
+  <text x="680" y="366" font-size="11" fill="#5a6272" text-anchor="middle">21 条边 → 21 条 lane 各 1 条，11 条 lane 空转</text>
+  <text x="450" y="400" font-size="12" fill="#5a6272" text-anchor="middle">设前沿含全部 8 顶点（E_f=E=21）：vertex 被最大度托住；edge 完美均衡但扫全部边</text>
+</svg>
+</div>
+<p class="cap"><b>图 17-2</b>｜同一份工作量（21 条边）在两种映射下的条形图。灰色底 = 该 lane 的空转窗口。左：makespan 被度 7 的顶点托住，效率 21/(32×7)=9.375%；右：每 lane 至多 1 条边，makespan=1，效率 21/32=65.625%（剩余 11 条 lane 无任务，这是任务数不足而非倾斜）。前提假设：前沿含全部 8 个顶点，即 \(E_f=E=21\)——否则 edge 的 work 会大于 21（§4.2 案例 A）。</p>
+
+<h3>4.2 盈亏平衡：三个案例（python3 复核）</h3>
+
+<p>比较的是<b>时间</b>（makespan），不是效率。取 \(P=1024\) 线程、\(E=2\times10^6\)：</p>
+
+<pre><code class="language-python">import math
+P = 1024
+cases = [  # (名字, E=CSR nnz, f, E_f, 前沿最大度)
+    ("A 起步层",   2_000_000,    1,     100,   100),
+    ("B 倾斜前沿", 2_000_000, 1000, 200_000, 10_000),
+    ("C 均衡前沿", 2_000_000, 1000, 200_000,    200),
+]
+for name, E, f, Ef, dmax in cases:
+    mv = max(dmax, math.ceil(Ef / P))   # f <= P：每线程一个顶点
+    me = math.ceil(E / P)
+    win = "vertex" if mv < me else "edge"
+    print(f"{name}: vertex makespan={mv:>6}  edge makespan={me:>5}"
+          f"  -> {win} 胜 {max(mv,me)/min(mv,me):.2f}x"
+          f"  (vertex eff={Ef/(P*mv)*100:.4f}%)")</code></pre>
+<p class="cap"><b>输出（python3 实跑）：</b></p>
+<pre><code class="language-plaintext">A 起步层: vertex makespan=   100  edge makespan= 1954  -> vertex 胜 19.54x  (vertex eff=0.0977%)
+B 倾斜前沿: vertex makespan= 10000  edge makespan= 1954  -> edge 胜 5.12x  (vertex eff=1.9531%)
+C 均衡前沿: vertex makespan=   200  edge makespan= 1954  -> vertex 胜 9.77x  (vertex eff=97.6562%)</code></pre>
+
+<table>
+<tr><th>案例</th><th>\(f\)</th><th>\(E_f\)</th><th>\(d_{\max}\)</th><th>vertex makespan</th><th>edge makespan</th><th>赢家</th></tr>
+<tr><td>A 起步层（前沿只有源点）</td><td>1</td><td>100</td><td>100</td><td>100</td><td>1954</td><td><b>vertex，19.54×</b></td></tr>
+<tr><td>B 倾斜前沿（含 hub）</td><td>1000</td><td>2×10⁵</td><td>10⁴</td><td>10000</td><td>1954</td><td><b>edge，5.12×</b></td></tr>
+<tr><td>C 均衡前沿（度都 ≈200）</td><td>1000</td><td>2×10⁵</td><td>200</td><td>200</td><td>1954</td><td><b>vertex，9.77×</b></td></tr>
+</table>
+
+<div class="formula">
+\[ \text{vertex 胜} \iff \max\Big(d_{\max},\ \lceil E_f/P \rceil\Big) \;<\; \lceil E/P \rceil \]
+</div>
+
+<p>读法：\(E_f/E\) 很小（起步层、坍缩层）时 vertex 的 work 优势压倒一切；\(E_f/E\) 接近 1 且度倾斜时 edge 的均衡优势接管。<b>同一张图的不同层，赢家会换</b>——这就是 §5.4 方向切换与「按层选分解」的动机。</p>
+
+<div class="keypoint"><b>效率低 ≠ 慢。</b>案例 A 的 vertex 效率只有 0.0977%，却比「效率 99.96%」的 edge 快 19.54 倍——因为 edge 把 200 万条边全扫了一遍，而 vertex 只扫 100 条。<b>makespan 买的是时间，work 买的是带宽与能耗</b>；两个指标要分开看（第 6 章的 roofline 视角）。</div>
+
+<div class="trap">edge-centric 的「完美均衡」是<b>线程工作量的均衡，不是有效工作的均衡</b>：每层 \(E - E_f\) 条边的检查是纯浪费（源点根本不在前沿）。前沿很小时这份浪费可以是几十倍——demo 里链状图从端点 BFS，edge 每层扫 18 条边、10 层共 180 次检查，vertex 总共只扫 18 条。</div>
+
+<h2 id="fix">5. 缓解手段四件套</h2>
+
+<h3>5.1 warp-per-vertex / vector-per-vertex</h3>
+
+<p>一个 warp 协作扫一个顶点的邻居：lane \(j\) 处理第 \(j, j+32, j+64, \dots\) 条边。makespan 从 \(d\) 降到 \(\lceil d/32 \rceil\)，与第 15 章 CSR vector kernel 完全同源。kernel 片段见 §6.2。适用：<b>大度顶点</b>；不适用：小度顶点（度 1 时 31 条 lane 空转，效率 3.125%）。</p>
+
+<h3>5.2 度分桶：小度 / 中度 / 大度各用各的粒度</h3>
+
+<p>既然没有一种粒度对所有度都最优，就<b>按度把前沿分桶</b>，每桶配最合适的处理单元（Merrill 等的 PPoPP 2012 论文 [4] 系统化了这类按度分派的做法）：</p>
+
+<table>
+<tr><th>桶</th><th>度范围（示意）</th><th>处理单元</th><th>理由</th></tr>
+<tr><td>小度</td><td>\(d < 32\)</td><td>1 thread / 顶点</td><td>warp 协作反而浪费 lane；串行扫完更快</td></tr>
+<tr><td>中度</td><td>\(32 \le d < 1024\)</td><td>1 warp / 顶点</td><td>协作把 makespan 压到 ⌈d/32⌉，lane 利用率高</td></tr>
+<tr><td>大度</td><td>\(d \ge 1024\)</td><td>1 block / 顶点</td><td>单 warp 也要几百轮；block 内多 warp + 共享内存聚合</td></tr>
+</table>
+
+<div class="infer">阈值 32 / 1024 是<b>示意值</b>，选择思路：下界取 warp 宽度（低于它协作无收益），上界取「单 warp 扫完的轮数 × 每轮延迟」与「分桶 + 二次调度的开销」打平的点，真实实现要按图与硬件调参。分桶本身要先按度排序或分箱（第 9/13 章），<b>前沿很小时分桶开销可能超过收益</b>，所以它通常只在前沿大的中间层启用。</div>
+
+<h3>5.3 边并行 + 前沿压缩：两种分解的优点都要</h3>
+
+<p>vertex 的 work 优势（只扫 \(E_f\)）+ edge 的均衡优势（每线程 O(1)）可以兼得：<b>只把前沿顶点的边展平成线程任务</b>。三步（第 11/14 章的直接应用）：</p>
+
+<ol>
+  <li>对前沿顶点的度数做 <b>exclusive scan</b>（第 11 章），得到每条边任务的全局偏移；</li>
+  <li>线程 \(e\) 拿到的任务是「第 \(e\) 条前沿边」，用偏移数组<b>二分</b>出它属于哪个顶点（或先 predicate→scan→scatter 把边表紧凑化，第 14 章）；</li>
+  <li>每线程检查一条边、必要时 atomicCAS 入队（§6）。</li>
+</ol>
+
+<p>手算小例：前沿 {1,3,4}（§2 的图），度 [3,2,2] → exclusive scan 得偏移 <code>[0,3,5]</code>，共 7 条边任务。线程 \(e=4\)：落在区间 [3,5) → 顶点 3 的第 4−3=1 条边（0 起）→ <code>col_idx[row_ptr[3]+1] = 6</code>。work = \(E_f\) = 7，makespan = ⌈7/P⌉，两头都占。代价：每层多一次 scan + 一次二分/散射，前沿小时不划算。</p>
+
+<h3>5.4 方向切换：direction-optimizing BFS</h3>
+
+<p>前面所有分解都是 <b>push（自顶向下）</b>：前沿顶点把「我访问了你」推给邻居。当前沿很大时换一个方向——<b>pull（自底向上）</b>：每个<b>未访问</b>顶点检查自己的邻居里有没有人在前沿，<b>找到第一个就 break</b>。前沿越大，未访问顶点越容易「一查就中」，平均只扫几条边就退出，hub 的海量边根本不用全扫。</p>
+
+<p>Beamer、Asanović、Patterson 的 SC 2012 论文 [5] 给出切换启发式（论文经验值）：</p>
+
+<table>
+<tr><th>方向</th><th>切换条件</th><th>论文经验阈值</th></tr>
+<tr><td>top-down → bottom-up</td><td>前沿边数 \(E_f > E/\alpha\)</td><td>\(\alpha = 14\)</td></tr>
+<tr><td>bottom-up → top-down</td><td>前沿顶点数 \(f < n/\beta\)</td><td>\(\beta = 24\)</td></tr>
+</table>
+
+<div class="infer">Beamer 的阈值是在 CPU 共享内存系统上调出来的经验值；GPU 上 push/pull 的访存与原子行为不同，\(\alpha,\beta\) 需要重调（后续 GPU 工作如 SURF 等专门研究切换策略）。本页只引用其「按前沿规模切换方向」的思想与论文原始阈值，不声称它们在 GPU 上最优。</div>
+
+<p>为什么值得切换？看小世界图的前沿曲线——<b>中间层爆炸</b>：</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="合成小世界图 BFS 前沿大小与每层工作量随层数变化">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">合成小世界图：前沿大小与每层 work（n=1000，k=8，p=0.1，seed=42）</text>
+  <text x="80" y="52" font-size="12" font-weight="bold" fill="#163a86">前沿顶点数 f_l（峰值 360）</text>
+  <text x="860" y="52" font-size="11" fill="#2456c4" text-anchor="end">f_l 曲线</text>
+  <line x1="80" y1="120" x2="860" y2="120" stroke="#e3e7ee" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="80" y1="180" x2="860" y2="180" stroke="#5a6272" stroke-width="1.1"/>
+  <polyline points="80.0,179.7 191.4,177.3 302.9,173.0 414.3,153.7 525.7,110.3 637.1,60.0 748.6,89.7 860.0,163.0" fill="none" stroke="#2456c4" stroke-width="2.2"/>
+  <g fill="#2456c4">
+    <circle cx="80.0" cy="179.7" r="3"/><circle cx="191.4" cy="177.3" r="3"/>
+    <circle cx="302.9" cy="173.0" r="3"/><circle cx="414.3" cy="153.7" r="3"/>
+    <circle cx="525.7" cy="110.3" r="3"/><circle cx="637.1" cy="60.0" r="3"/>
+    <circle cx="748.6" cy="89.7" r="3"/><circle cx="860.0" cy="163.0" r="3"/>
+  </g>
+  <text x="637.1" y="56" font-size="11" fill="#2456c4" text-anchor="middle">360</text>
+  <text x="72" y="184" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <text x="72" y="64" font-size="11" fill="#5a6272" text-anchor="end">360</text>
+  <text x="80" y="232" font-size="12" font-weight="bold" fill="#163a86">本层扫描边数 E_f（峰值 2881）</text>
+  <text x="860" y="232" font-size="11" fill="#e8862a" text-anchor="end">E_f 曲线</text>
+  <line x1="80" y1="300" x2="860" y2="300" stroke="#e3e7ee" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="80" y1="360" x2="860" y2="360" stroke="#5a6272" stroke-width="1.1"/>
+  <polyline points="80.0,359.7 191.4,357.3 302.9,352.8 414.3,333.1 525.7,289.9 637.1,240.0 748.6,270.4 860.0,343.6" fill="none" stroke="#e8862a" stroke-width="2.2"/>
+  <g fill="#e8862a">
+    <circle cx="80.0" cy="359.7" r="3"/><circle cx="191.4" cy="357.3" r="3"/>
+    <circle cx="302.9" cy="352.8" r="3"/><circle cx="414.3" cy="333.1" r="3"/>
+    <circle cx="525.7" cy="289.9" r="3"/><circle cx="637.1" cy="240.0" r="3"/>
+    <circle cx="748.6" cy="270.4" r="3"/><circle cx="860.0" cy="343.6" r="3"/>
+  </g>
+  <text x="637.1" y="236" font-size="11" fill="#e8862a" text-anchor="middle">2881</text>
+  <text x="72" y="364" font-size="11" fill="#5a6272" text-anchor="end">0</text>
+  <text x="72" y="244" font-size="11" fill="#5a6272" text-anchor="end">2881</text>
+  <g stroke="#5a6272" stroke-width="1">
+    <line x1="80.0" y1="360" x2="80.0" y2="365"/><line x1="191.4" y1="360" x2="191.4" y2="365"/>
+    <line x1="302.9" y1="360" x2="302.9" y2="365"/><line x1="414.3" y1="360" x2="414.3" y2="365"/>
+    <line x1="525.7" y1="360" x2="525.7" y2="365"/><line x1="637.1" y1="360" x2="637.1" y2="365"/>
+    <line x1="748.6" y1="360" x2="748.6" y2="365"/><line x1="860.0" y1="360" x2="860.0" y2="365"/>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text x="80.0" y="378">0</text><text x="191.4" y="378">1</text>
+    <text x="302.9" y="378">2</text><text x="414.3" y="378">3</text>
+    <text x="525.7" y="378">4</text><text x="637.1" y="378">5</text>
+    <text x="748.6" y="378">6</text><text x="860.0" y="378">7</text>
+  </g>
+  <text x="470" y="400" font-size="11" fill="#5a6272" text-anchor="middle">BFS 层号 l（源点 0 的偏心距 = 7，1000 个顶点全部到达）</text>
+  <text x="450" y="420" font-size="11" fill="#5a6272" text-anchor="middle">第 5 层一层扫掉全图 36.0% 的边；第 4+5 层合计 57.05%——「中间层爆炸」</text>
+</svg>
+</div>
+<p class="cap"><b>图 17-3</b>｜合成小世界图（Watts-Strogatz 风格：1000 顶点环形格，每侧连 4 个近邻，再以概率 0.1 把一条端点重连到随机顶点，自环/重边则保留原边；python3 random.Random(42) 生成并复核，<b>是模拟不是实测</b>）。上：前沿顶点数 \(f_l\) = [1,8,21,79,209,360,271,51]；下：每层 push 工作量 \(E_f\) = [8,66,172,645,1683,2881,2151,394]，nnz=8000。第 5 层 \(E_f/E\) = 2881/8000 = 36.0% &gt; 1/14 ≈ 7.1%——按 Beamer 阈值早该切到 pull；而第 0 层 \(E_f/E\) = 0.1% 必须用 push。两条曲线各自按自身峰值归一化。</p>
+
+<h2 id="kernel">6. 完整 kernel：原子去重、前沿队列与每层 launch</h2>
+
+<h3>6.1 去重：为什么是 atomicCAS，为什么冲突通常不严重</h3>
+
+<p>多个线程可能同时发现同一个未访问顶点 \(v\)（§2 里顶点 6 被 3 和 4 同时指到）。用 <code>atomicCAS(&amp;visited[v], 0, 1)</code>：比较并交换，<b>只有返回值 == 0 的那个线程</b>成功把 \(v\) 标记为已访问并入队，其余线程看到 1 直接放弃。这保证每个顶点恰好入队一次、dist 恰好写一次（CUDA C++ Programming Guide 的 Atomic Functions 一节 [2]）。</p>
+
+<div class="infer">与第 9 章直方图的热 bin 不同，BFS 的 CAS 冲突通常不严重：① 每个顶点<b>一生只被成功 CAS 一次</b>，冲突窗口只存在于「它刚被发现的那一瞬间」；② vertex-centric 下 hub 的邻居由扫 hub 的<b>那一个线程</b>串行处理，天然无竞争；③ 竞争只发生在「多个前沿顶点共享同一个未访问邻居」时，冲突度 = 共享该邻居的前沿顶点数，一般是个位数。真正会放大冲突的是 edge/warp 分解 + 稠密重叠邻域，此时可退化为「先标记、后统一入队」的两段式。以上是对冲突行为的定性推断，具体冲突率依赖图结构，未在本机测量。</div>
+
+<h3>6.2 vertex-centric：BFS 推进一层（教学简化示意）</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：vertex-centric BFS 推进一层（本机无 CUDA 工具链，未编译未运行）
+// CSR: row_ptr[n+1], col_idx[nnz]；frontier = 当前层顶点数组（长度 fsize）
+// visited/dist 已初始化：visited[src]=1, dist[src]=0，其余 0 / -1
+__global__ void bfs_vertex_layer(const int* row_ptr, const int* col_idx,
+                                 const int* frontier, int fsize,
+                                 int* visited, int* dist, int layer,
+                                 int* next_frontier, int* next_size) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= fsize) return;                    // 边界守卫（第 2 章）
+  int u = frontier[i];                       // 线程 ↔ 前沿顶点
+  for (int e = row_ptr[u]; e < row_ptr[u + 1]; ++e) {
+    int v = col_idx[e];                      // 间接 gather（第 15 章）
+    if (visited[v] == 0) {                   // 先普通读，挡掉大多数 CAS
+      if (atomicCAS(&visited[v], 0, 1) == 0) {  // 只有一个线程成功
+        dist[v] = layer + 1;
+        int slot = atomicAdd(next_size, 1);  // 抢槽位入队（§6.3）
+        next_frontier[slot] = v;             // 每顶点至多入队一次，slot < n
+      }
+    }
+  }
+}</code></pre>
+
+<p>warp-per-vertex 变体只改任务映射（§5.1），循环体不变：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：warp-per-vertex，一个 warp 协作扫一个顶点
+int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;  // /32
+int lane    = threadIdx.x & 31;
+if (warp_id >= fsize) return;
+int u = frontier[warp_id];
+for (int e = row_ptr[u] + lane; e < row_ptr[u + 1]; e += 32) {
+  int v = col_idx[e];
+  if (visited[v] == 0 && atomicCAS(&visited[v], 0, 1) == 0) {
+    dist[v] = layer + 1;
+    next_frontier[atomicAdd(next_size, 1)] = v;
+  }
+}</code></pre>
+
+<h3>6.3 edge-centric 骨架与前沿队列的两种构建</h3>
+
+<pre><code class="language-cpp">// 教学简化示意：edge-centric，线程 ↔ CSR 非零元（每层扫全部 nnz 条边）
+__global__ void bfs_edge_layer(const int* row_ptr, const int* col_idx,
+                               const int* frontier_flag, int n,
+                               int* visited, int* dist, int layer,
+                               int* next_frontier, int* next_size) {
+  int e = blockIdx.x * blockDim.x + threadIdx.x;
+  if (e >= row_ptr[n]) return;               // nnz = row_ptr[n]
+  // 由边号 e 二分反查源点 u：row_ptr[u] <= e < row_ptr[u+1]
+  int lo = 0, hi = n;
+  while (lo + 1 < hi) {
+    int mid = (lo + hi) >> 1;
+    if (row_ptr[mid] <= e) lo = mid; else hi = mid;
+  }
+  int u = lo;
+  if (!frontier_flag[u]) return;             // 源点不在前沿：这条边白扫了
+  int v = col_idx[e];
+  if (visited[v] == 0 && atomicCAS(&visited[v], 0, 1) == 0) {
+    dist[v] = layer + 1;
+    next_frontier[atomicAdd(next_size, 1)] = v;
+  }
+}</code></pre>
+
+<p>二分是 O(log n)/线程；真实实现常预存 COO 式的 <code>row_idx[nnz]</code> 用空间换时间，或干脆用 §5.3 的展平方案避开反查。前沿队列（next_frontier）的两种构建方式：</p>
+
+<table>
+<tr><th>方式</th><th>原理</th><th>顺序稳定性</th><th>额外 pass</th><th>适用</th></tr>
+<tr><td>atomicAdd 抢槽位</td><td>成功 CAS 的线程 <code>atomicAdd(next_size,1)</code> 拿写入位置</td><td><b>不稳定</b>：取决于线程调度，每次运行队列顺序可能不同</td><td>0（融合在扫描里）</td><td>简单、前沿构建与扫描融合；BFS 正确性不依赖顺序</td></tr>
+<tr><td>predicate → scan → scatter</td><td>标记新发现顶点 → exclusive scan 求偏移 → 按偏移散射（第 14 章三段式，CUB DeviceSelect/DeviceScan）</td><td><b>稳定</b>：按顶点编号有序，可复现</td><td>2~3 个独立 pass</td><td>需要确定性输出、或下游要有序前沿（如分桶前先排序）</td></tr>
+</table>
+
+<div class="trap">atomic 队列的<b>顺序</b>不确定，但 <b>dist 数组是确定的</b>：BFS 层号由图唯一决定，与发现顺序无关。做正确性对拍时比较 dist，不要比较队列顺序；需要可复现的遍历序列（比如调试输出）就用 scan→scatter 版。</div>
+
+<h3>6.4 每层一次 launch：直径决定开销</h3>
+
+<p>host 侧循环（教学简化示意）：每层 memset 计数器 → launch 一层 → 拷回 next_size → swap 双缓冲前沿。层数 = 源点的偏心距，上界是图直径。</p>
+
+<div class="infer">kernel launch 的开销量级约 3~10 µs/次（含 host 提交与设备调度，随驱动/平台变化，此处取 5 µs 做示意账）：小世界图直径约 6~20 层（「六度分隔」的经验量级），总 launch 开销 ≈ 20×5 µs = 100 µs，相对每层几十 µs 到 ms 级的扫描可接受；但链状/网格状图直径可达上千层，1000×5 µs = 5 ms 纯 launch 开销就可能超过计算本身——此时改用 <b>persistent kernel + grid 级同步</b>（cooperative groups 的 grid.sync()，第 4/22 章），一次 launch 跑完所有层。这些是量级推断，不是本机实测。</div>
+
+<h3>6.5 数值行为复核：两种 kernel 语义 vs 串行 BFS</h3>
+
+<p>下面的 python3 片段按 §6.2/6.3 的语义（CAS 去重 + 抢槽位队列，用确定性顺序模拟原子串行化）实现两种分解，与 collections.deque 的串行 BFS 对拍 20 张随机图：</p>
+
+<pre><code class="language-python">import random
+from collections import deque
+
+def serial_bfs(adj, src):
+    dist = [-1] * len(adj); dist[src] = 0; q = deque([src])
+    while q:
+        u = q.popleft()
+        for v in adj[u]:
+            if dist[v] < 0: dist[v] = dist[u] + 1; q.append(v)
+    return dist
+
+def vertex_kernel(adj, src):          # 模拟 atomicCAS + atomicAdd 队列
+    dist = [-1] * len(adj); dist[src] = 0; frontier = [src]
+    while frontier:
+        nxt = []
+        for u in frontier:            # 每线程一个顶点，按序模拟
+            for v in adj[u]:
+                if dist[v] < 0:       # CAS(0->1)：首个线程成功
+                    dist[v] = dist[u] + 1; nxt.append(v)
+        frontier = sorted(set(nxt))
+    return dist
+
+def edge_kernel(adj, src):            # 每线程一条 CSR 非零元
+    dist = [-1] * len(adj); dist[src] = 0; frontier = [src]
+    while frontier:
+        fs, nxt = set(frontier), []
+        for u in range(len(adj)):
+            for v in adj[u]:
+                if u in fs and dist[v] < 0:
+                    dist[v] = dist[u] + 1; nxt.append(v)
+        frontier = sorted(set(nxt))
+    return dist
+
+ok = 0
+for t in range(20):
+    r = random.Random(100 + t); n = r.randint(6, 30)
+    adj = [[] for _ in range(n)]
+    for u in range(n):
+        for v in range(u + 1, n):
+            if r.random() < 0.15:
+                adj[u].append(v); adj[v].append(u)
+    src = r.randint(0, n - 1)
+    ref = serial_bfs(adj, src)
+    assert vertex_kernel(adj, src) == ref
+    assert edge_kernel(adj, src) == ref
+    ok += 1
+print(f"{ok}/20 随机图：vertex/edge 两种 kernel 语义的 dist 与串行 BFS 完全一致")</code></pre>
+<p class="cap"><b>输出（python3 实跑）：</b></p>
+<pre><code class="language-plaintext">20/20 随机图：vertex/edge 两种 kernel 语义的 dist 与串行 BFS 完全一致</code></pre>
+<p class="cap">demo 的 JS 状态机另用 node 与 python 串行 BFS 对拍了 63 组图/源点（24 张随机图 + 4 张 demo 图的全部源点）× 3 种模式共 189 例：dist、逐层前沿、E_f 与累计 atomic 计数完全一致；warp 效率公式对拍 8 组度序列 × 4 种 W × 3 种模式共 96 例一致。</p>
+
+<h2 id="demo">7. 交互 demo：BFS 前沿推进步进器</h2>
+
+<p>选图结构、源点与分解模式，用「下一步」一帧一帧推进：<b>vertex/warp 模式每帧扫一个前沿顶点，edge 模式每帧扫一整层</b>。左图高亮当前前沿（橙）、已访问（绿）、本帧新发现（蓝）与正在扫描的边；右侧条形图画出当前帧对应 warp 的每条 lane 工作量，红色虚线是 makespan。读数卡片给出本层 \(E_f\) 与全图 \(E\) 的对比、warp 效率与累计 atomicCAS 次数。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="sw-vertex">小世界 vertex</button>
+    <button type="button" data-p="star-vertex">星形 vertex（极倾斜）</button>
+    <button type="button" data-p="star-warp">星形 warp-per-vertex</button>
+    <button type="button" data-p="chain-edge">链状 edge-centric</button>
+    <button type="button" data-p="star-edge">星形 edge（源=叶）</button>
+  </div>
+  <div class="ctl">
+    <label>图结构 <select id="c17s-graph">
+      <option value="sw">小世界（10 顶点）</option>
+      <option value="star">星形（9 顶点）</option>
+      <option value="chain">链状（10 顶点）</option>
+      <option value="rand">随机（10 顶点）</option>
+    </select></label>
+    <label>源点 <select id="c17s-src"><option value="0">顶点 0</option></select></label>
+    <label>分解模式 <select id="c17s-mode">
+      <option value="vertex">vertex-centric</option>
+      <option value="edge">edge-centric</option>
+      <option value="warp">warp-per-vertex</option>
+    </select></label>
+    <label>warp 宽度 W（教学旋钮） <input id="c17s-warp" type="range" min="4" max="32" step="4" value="32"><span class="val" id="c17v-warp">32</span></label>
+    <label>播放间隔 <input id="c17s-speed" type="range" min="100" max="1000" step="50" value="350"><span class="val" id="c17v-speed">350 ms</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c17p-prev">← 上一步</button>
+    <button type="button" id="c17p-next" class="pri">下一步 →</button>
+    <button type="button" id="c17p-play">播放</button>
+    <button type="button" id="c17p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；真实硬件 warp 恒为 32（表 0-1），W 滑块仅为教学演示</span>
+  </div>
+  <div class="out-grid" id="c17dm-out"></div>
+  <p class="dnote" id="c17dm-note">初始化中…</p>
+</div>
+
+<div class="fig">
+<svg id="c17dm-svg" viewBox="0 0 900 540" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BFS 前沿推进动态图与 warp 工作量条形图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">BFS 前沿推进步进器：图结构 × 分解模式</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">橙 = 前沿 / 正在扫描的边 · 绿 = 已访问 · 蓝 = 本帧新发现 · 灰 = 未访问</text>
+  <text x="235" y="72" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">图与前沿</text>
+  <text x="680" y="72" font-size="13" font-weight="bold" fill="#163a86" text-anchor="middle">一个 warp 的 W 条 lane 工作量</text>
+  <g stroke="#c9d2e0" stroke-width="1.2">
+    <line id="c17dm-e0" x1="235" y1="105" x2="323.2" y2="133.6"/>
+    <line id="c17dm-e1" x1="235" y1="105" x2="377.7" y2="208.6"/>
+    <line id="c17dm-e2" x1="235" y1="105" x2="235" y2="405"/>
+    <line id="c17dm-e3" x1="235" y1="105" x2="92.3" y2="208.6"/>
+    <line id="c17dm-e4" x1="235" y1="105" x2="146.8" y2="133.6"/>
+    <line id="c17dm-e5" x1="323.2" y1="133.6" x2="377.7" y2="208.6"/>
+    <line id="c17dm-e6" x1="323.2" y1="133.6" x2="377.7" y2="301.4"/>
+    <line id="c17dm-e7" x1="323.2" y1="133.6" x2="146.8" y2="133.6"/>
+    <line id="c17dm-e8" x1="377.7" y1="208.6" x2="377.7" y2="301.4"/>
+    <line id="c17dm-e9" x1="377.7" y1="208.6" x2="323.2" y2="376.4"/>
+    <line id="c17dm-e10" x1="377.7" y1="208.6" x2="92.3" y2="301.4"/>
+    <line id="c17dm-e11" x1="377.7" y1="301.4" x2="323.2" y2="376.4"/>
+    <line id="c17dm-e12" x1="377.7" y1="301.4" x2="235" y2="405"/>
+    <line id="c17dm-e13" x1="377.7" y1="301.4" x2="92.3" y2="208.6"/>
+    <line id="c17dm-e14" x1="323.2" y1="376.4" x2="235" y2="405"/>
+    <line id="c17dm-e15" x1="323.2" y1="376.4" x2="146.8" y2="376.4"/>
+    <line id="c17dm-e16" x1="235" y1="405" x2="146.8" y2="376.4"/>
+    <line id="c17dm-e17" x1="235" y1="405" x2="92.3" y2="301.4"/>
+    <line id="c17dm-e18" x1="146.8" y1="376.4" x2="92.3" y2="301.4"/>
+    <line id="c17dm-e19" x1="146.8" y1="376.4" x2="92.3" y2="208.6"/>
+    <line id="c17dm-e20" x1="92.3" y1="301.4" x2="92.3" y2="208.6"/>
+    <line id="c17dm-e21" x1="92.3" y1="301.4" x2="146.8" y2="133.6"/>
+    <line id="c17dm-e22" x1="92.3" y1="208.6" x2="146.8" y2="133.6"/>
+  </g>
+  <g>
+    <circle id="c17dm-n0" cx="235" cy="105" r="16" fill="#fbe3cc" stroke="#e8862a" stroke-width="2.4"/>
+    <circle id="c17dm-n1" cx="323.2" cy="133.6" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n2" cx="377.7" cy="208.6" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n3" cx="377.7" cy="301.4" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n4" cx="323.2" cy="376.4" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n5" cx="235" cy="405" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n6" cx="146.8" cy="376.4" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n7" cx="92.3" cy="301.4" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n8" cx="92.3" cy="208.6" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+    <circle id="c17dm-n9" cx="146.8" cy="133.6" r="16" fill="#ffffff" stroke="#c9d2e0" stroke-width="1.4"/>
+  </g>
+  <g font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">
+    <text id="c17dm-t0" x="235" y="109.5">0</text>
+    <text id="c17dm-t1" x="323.2" y="138.1">1</text>
+    <text id="c17dm-t2" x="377.7" y="213.1">2</text>
+    <text id="c17dm-t3" x="377.7" y="305.9">3</text>
+    <text id="c17dm-t4" x="323.2" y="380.9">4</text>
+    <text id="c17dm-t5" x="235" y="409.5">5</text>
+    <text id="c17dm-t6" x="146.8" y="380.9">6</text>
+    <text id="c17dm-t7" x="92.3" y="305.9">7</text>
+    <text id="c17dm-t8" x="92.3" y="213.1">8</text>
+    <text id="c17dm-t9" x="146.8" y="138.1">9</text>
+  </g>
+  <g font-size="11" fill="#5a6272" text-anchor="middle">
+    <text id="c17dm-d0" x="235" y="137">d=0</text>
+    <text id="c17dm-d1" x="323.2" y="165.6">d=?</text>
+    <text id="c17dm-d2" x="377.7" y="240.6">d=?</text>
+    <text id="c17dm-d3" x="377.7" y="333.4">d=?</text>
+    <text id="c17dm-d4" x="323.2" y="408.4">d=?</text>
+    <text id="c17dm-d5" x="235" y="437">d=?</text>
+    <text id="c17dm-d6" x="146.8" y="408.4">d=?</text>
+    <text id="c17dm-d7" x="92.3" y="333.4">d=?</text>
+    <text id="c17dm-d8" x="92.3" y="240.6">d=?</text>
+    <text id="c17dm-d9" x="146.8" y="165.6">d=?</text>
+  </g>
+  <line id="c17dm-mkline" x1="475" y1="180" x2="885" y2="180" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text id="c17dm-mk" x="885" y="172" font-size="11" fill="#b3261e" text-anchor="end">makespan = 5</text>
+  <g id="c17dm-bars"></g>
+  <text id="c17dm-eff" x="680" y="430" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">warp 效率 = 14.38%</text>
+  <text id="c17dm-work" x="680" y="452" font-size="11" fill="#5a6272" text-anchor="middle">work=23，makespan=5，W=32</text>
+  <text x="680" y="474" font-size="11" fill="#5a6272" text-anchor="middle">条高 ∝ 该 lane 要扫的边数；灰色 = 空转</text>
+  <text x="450" y="515" font-size="11" fill="#5a6272" text-anchor="middle">左图逐帧更新顶点颜色与边高亮；右图为当前帧对应 warp 的工作量分布</text>
+</svg>
+</div>
+<p class="cap"><b>图 17-4</b>｜动态 demo。vertex 模式下条形图展示<b>整层</b>前沿在 W 条 lane 上的 round-robin 分配（橙色条 = 当前帧正在扫的顶点所在 lane），所以同一层内各帧的 makespan/效率不变，变的是高亮；warp 模式每帧协作扫一个顶点；edge 模式每帧把全部 nnz 条边均分给 W 条 lane。W 滑块是教学旋钮——真实硬件 warp 恒为 32（<a href="pmpp-t0-overview.html#hw">表 0-1</a>），拖小 W 可以直观看到效率公式分母的变化。</p>
+
+<h3>7.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>「星形 vertex（极倾斜）」预置</b>：第 0 层只有中心顶点（度 8），一条 lane 干 8 份活、其余全灰，效率 8/(32×8) = 3.125%。切到「星形 warp-per-vertex」：同一层 8 条边摊给 8 条 lane，makespan 从 8 降到 1，效率升到 8/32 = 25%。</li>
+  <li><b>「链状 edge-centric」预置</b>：每层前沿只有 1 个顶点（\(E_f\) = 1 或 2），但 edge 模式每帧仍检查全部 18 条非零元；10 层共 180 次检查，vertex 模式总共只扫 18 条——<b>10 倍浪费</b>，这就是 §4.2 案例 A 的极端版。</li>
+  <li><b>「小世界 vertex」预置</b>：第 1 层前沿 5 个顶点、\(E_f\) = 23，makespan = 5，效率 23/(32×5) = 14.375%；第 2 层前沿扩到 4 个顶点后开始坍缩。对照图 17-3 的千顶点曲线，形状一致：起步小、中间爆、末尾坍。</li>
+  <li><b>累计 atomicCAS</b>：任何图、任何模式，成功入队次数都 = 顶点数 − 1（每个顶点恰好一次）；三种模式的 CAS <b>尝试</b>次数也一致（只取决于「扫到未访问邻居」的次数），变的只是顺序。这印证 §6.1：去重语义与分解方式无关。</li>
+</ol>
+
+<h2 id="eng">8. 工程侧栏：GNN 采样、图框架与 LLM 里的图</h2>
+
+<div class="eng">
+
+<h3>8.1 GNN 的邻居采样与聚合：工业界对倾斜的真正答案</h3>
+
+<p>GraphSAGE / GAT 这类 GNN 的一层训练 = <b>一次带采样的 BFS + 一次 SpMV 式聚合</b>：给目标节点采一批邻居（BFS 第 1 层），再给邻居采邻居（第 2 层），然后把邻居特征加权聚合过来（布尔 SpMV 换成加权求和，第 15 章）。关键 trick 是<b>固定扇出 F</b>：度 10⁵ 的 hub 也只采 F 个邻居——<b>幂律倾斜被采样直接截断成常数度</b>，访存重新变得规整，§3 的 0.003% 效率问题不复存在。这是「把不规则形状整形为规则形状」的工业级范例：不是硬扛倾斜，而是改变问题本身。</p>
+
+<p>代价是采样规模随层数<b>指数爆炸</b>：每层扇出 F、共 L 层，每个目标节点要采的节点数（含根）为</p>
+
+<div class="formula">
+\[ S(F, L) = \sum_{i=0}^{L} F^i = \frac{F^{L+1}-1}{F-1} \]
+</div>
+
+<pre><code class="language-python">def sampled(F, L):                    # 每层固定扇出 F，共 L 层
+    return sum(F ** i for i in range(L + 1))   # 含根节点
+for F, L in [(10, 2), (10, 3), (25, 2)]:
+    print(f"F={F:>2}, L={L}: 每目标节点采样 {sampled(F,L):>5} 个节点"
+          f"（邻居 {sampled(F,L)-1} 个）")
+gs = 1 + 25 + 25 * 10                 # GraphSAGE 两层扇出 [25, 10]
+print(f"GraphSAGE [25,10]: {gs} 个节点/目标")
+B, dim = 1024, 128
+mem = B * gs * dim * 4                # fp32 特征，未去重上界
+print(f"batch={B}: 采样节点 {B*gs} 个, 特征上界 {mem} B"
+      f" = {mem/1e6:.1f} MB = {mem/2**20:.1f} MiB")</code></pre>
+<p class="cap"><b>输出（python3 实跑）：</b></p>
+<pre><code class="language-plaintext">F=10, L=2: 每目标节点采样   111 个节点（邻居 110 个）
+F=10, L=3: 每目标节点采样  1111 个节点（邻居 1110 个）
+F=25, L=2: 每目标节点采样   651 个节点（邻居 650 个）
+GraphSAGE [25,10]: 276 个节点/目标
+batch=1024: 采样节点 282624 个, 特征上界 144703488 B = 144.7 MB = 138.0 MiB</code></pre>
+
+<p>GraphSAGE 论文 [7] 用的两层扇出 [25, 10]：每个目标节点 1+25+250 = <b>276</b> 个节点。batch=1024、特征 128 维 fp32 时，未去重的特征搬运上界 ≈ <b>144.7 MB</b>——对照 A100 的 2039 GB/s 显存带宽（<a href="pmpp-t0-overview.html#hw">表 0-2</a>），纯搬运约 71 µs 量级，而 GNN 聚合的算术强度远低于脊点 9.56 FLOP/B（第 0 篇 §4.4），所以 GNN 训练是典型的<b>带宽/访存瓶颈</b>负载，与第 18 章的 decode 处境相同。</p>
+
+<div class="infer">144.7 MB 是「每个目标独立采样、不去重」的上界；真实 mini-batch 里大量邻居重叠，去重后实际规模显著更小（这也是 PyG/DGL 采样器做 node-wise 去重的原因）。71 µs = 144.7×10⁶ B ÷ 2039×10⁹ B/s 是纯带宽除法，未计 gather 的随机访存折损，实际有效带宽更低。</div>
+
+<h3>8.2 图数据库与推荐系统：多跳查询就是 BFS/SSSP</h3>
+
+<p>图数据库的「k 跳邻居」查询（好友的好友、资金链路追踪）本质是深度受限的 BFS；推荐系统里的 i2i/u2i 多跳召回是在二部图上走 2~3 层。这类负载的工业形态往往是<b>在线、小批量、低延迟</b>：单次查询的前沿很小，GPU 的大规模并行吃不饱（§1 的第 ③ 个不规则性），所以在线图查询常见 CPU + 内存索引，GPU 更多用于离线全图分析（PageRank、连通分量、批量 SSSP）。</p>
+
+<h3>8.3 Gunrock / GraphBLAST：advance + filter 就是本章骨架</h3>
+
+<p>GPU 图计算框架把本章的骨架抽象成算子：<b>advance</b> = 前沿推进（沿边映射，可选 vertex/edge 分解），<b>filter</b> = 去重与压缩（predicate→scan→scatter，第 14 章）。Gunrock（Wang 等，PPoPP 2016 [6]，<a href="https://github.com/gunrock/gunrock">github.com/gunrock/gunrock</a>）用「按度分派 + 方向切换」组合拳处理倾斜；GraphBLAST（<a href="https://github.com/gunrock/graphblast">github.com/gunrock/graphblast</a>）则把一切写成 GraphBLAS 线性代数原语——正是 §2.1「图 = 稀疏矩阵」视角的框架化：BFS 就是布尔半环上的 mxv，换半环即得 SSSP（min,+）或 PageRank（+,×）。</p>
+
+<h3>8.4 LLM 里的图：小到不需要图框架</h3>
+
+<p>两类常见「图」负载：① <b>知识图谱检索增强（KG-RAG）</b>：从实体出发做 1~3 跳子图抽取喂给 LLM——是 BFS，但单次前沿只有几十到几百个节点，CPU 毫秒级完成，上 GPU 反而亏（第 1 章 Amdahl 与启动开销账）；② <b>MoE 的专家共现图</b>：统计 token 路由里专家的共同激活关系，节点数 = 专家数（几十到几百），边数 ≤ 专家数²，同样小到不需要 GPU 图框架。真正大规模的是 MoE 路由本身的 token 分发/回收——那是第 14 章的 compaction 与第 19 章的 all-to-all，见 <a href="../misc/multi-gpu-attention-moe.html">多卡 attention 与 MoE 报告</a>。</p>
+
+<h3>8.5 硬件账：为什么 BFS 喂不饱 GPU</h3>
+
+<p>取 <a href="pmpp-t0-overview.html#hw">表 0-1</a>：A100 有 108 SM × 2048 线程 = <b>221184</b> 个驻留线程槽位。BFS 起步层前沿 f=1，中间层 f 可达数万——<b>同一张图的不同层，硬件利用率差几个数量级</b>。而 BFS 每条边只做一次「读 visited + 比较 + 偶尔 CAS」，算术强度 ≪ 脊点 9.56 FLOP/B（第 0 篇 §4.4），gather 又打不满带宽：它是<b>延迟瓶颈</b>负载，靠海量并发访存掩盖延迟（第 4 章），这正是「前沿压缩 + 展平」比「算得更快」更重要的原因。</p>
+
+<div class="infer">「起步层喂不饱、中间层爆炸」的利用率对比是结构性推断（槽位数来自表 0-1，前沿规模来自图 17-3 的模拟），未在本机测量；221184 = 108×2048 为表内常数的直接乘积。</div>
+
+<p>接续阅读：<a href="pmpp-c09-histogram.html">第 9 章</a>（atomic 冲突）· <a href="pmpp-c11-scan.html">第 11 章</a>（scan 求偏移）· <a href="pmpp-c14-filtering.html">第 14 章</a>（compaction 与 MoE 路由）· <a href="pmpp-c15-sparse.html">第 15 章</a>（CSR 负载均衡武器库）· <a href="pmpp-c16-wavefront.html">第 16 章</a>（依赖波前）· <a href="pmpp-c18-deep-learning.html">第 18 章</a>（GNN/attention 的 kernel 结构）。</p>
+
+</div>
+
+<h2 id="check">9. 自查清单</h2>
+
+<ul class="checklist">
+  <li>图比卷积/stencil/SpMV 难并行的四个不规则性分别是什么？<span class="ans">→ ① 邻接不规则 → 间接 gather；② 幂律度分布 → 负载倾斜；③ 前沿大小逐层剧变 → 并行度不稳定；④ 每层全局同步（§1 对照表）。</span></li>
+  <li>用一句话写出 BFS 与 SpMV 的关系。<span class="ans">→ BFS 一层 = 布尔半环（OR-AND）上的「稀疏矩阵 × 稠密向量」\(x_{l+1}=\mathrm{mask}(A^{\mathsf T}\otimes x_l)\)，掩码滤掉已访问顶点；图就是 CSR 存的稀疏矩阵（§2.1）。</span></li>
+  <li>8 顶点手算例子里 nnz 为什么是 18 而不是 9？四层 \(E_f\) 之和为什么恰好等于 nnz？<span class="ans">→ 无向边在 CSR 存两次；每个顶点恰好进入前沿一次，其出边恰好被扫一次，所以 ΣE_f = nnz = 18（§2.2，图 17-1）。</span></li>
+  <li>度序列 [7,4,3,2,2,1,1,1] 的 warp work、makespan、效率各是多少？为什么它只能是有向图？<span class="ans">→ work=21，makespan=7，η=21/(32×7)=9.375%；度和 21 为奇数，违反握手引理，故取出度（§3.1）。</span></li>
+  <li>vertex-centric 与 edge-centric 的每层 work 与 makespan 公式？盈亏平衡条件？<span class="ans">→ vertex：work=E_f，makespan≈max(d_max,⌈E_f/P⌉)；edge：work=E，makespan≈⌈E/P⌉；vertex 胜当且仅当 max(d_max,⌈E_f/P⌉) &lt; ⌈E/P⌉（§4）。</span></li>
+  <li>案例 A 里 vertex 效率 0.0977% 却比 edge 快 19.54 倍，矛盾吗？<span class="ans">→ 不矛盾：效率衡量槽位利用，makespan 衡量时间。edge 扫了 200 万条边（绝大多数无用），vertex 只扫 100 条。效率低 ≠ 慢（§4.2）。</span></li>
+  <li>四件缓解武器各治什么病？<span class="ans">→ warp-per-vertex 治大度倾斜；度分桶让每种度用最优粒度；边展平 + scan 兼得 work 与均衡；方向切换在前沿大时改 pull、靠 early-exit 砍掉 hub 边扫描（§5）。</span></li>
+  <li>为什么用 atomicCAS 而不是直接写 visited[v]=1？BFS 的原子冲突为什么通常比直方图热 bin 轻？<span class="ans">→ 直接写会让多个线程同时入队同一顶点（重复 + dist 竞争）；CAS 保证恰好一个成功。每个顶点一生只被成功 CAS 一次，冲突窗口极短，且 vertex 模式下 hub 邻居由单线程串行处理（§6.1，推断已标注）。</span></li>
+  <li>什么时候每层一次 launch 不可接受？怎么办？<span class="ans">→ 直径上千的图（链状/网格），launch 开销（~µs 级/次）累计超过计算；改 persistent kernel + grid.sync()（第 4/22 章）（§6.4）。</span></li>
+  <li>GNN 采样为什么能「治好」幂律倾斜？代价是什么？<span class="ans">→ 固定扇出 F 把任意度截断成常数度，访存恢复规整；代价是采样规模 S(F,L)=(F^{L+1}−1)/(F−1) 指数爆炸，F=10、L=3 时每目标 1111 个节点（§8.1）。</span></li>
+</ul>
+
+<h2 id="ex">10. 习题</h2>
+
+<ol>
+  <li><b>换源点手算。</b>沿用 §2 的 8 顶点图，从顶点 <b>5</b> 开始 BFS。逐层写出 frontier 与 \(E_f\)，给出最终 dist 数组，并按 W=32 算每层 vertex-centric 的 warp 效率。哪一层的效率最高？为什么？</li>
+  <li><b>盈亏平衡。</b>设 \(E=4\times10^6\)（nnz）、\(P=2048\)、前沿 \(f=500\)、\(E_f=10^5\)。(a) 若 \(d_{\max}=5000\)，两种分解的 makespan 各是多少？谁赢、赢几倍？(b) 若度分桶把大度顶点拆给 block 处理后，等效 \(d_{\max}\) 降到 100，结果如何反转？(c) 用这个反转解释「分桶改变的是 makespan 公式里的哪一项」。</li>
+  <li><b>warp-per-vertex 的效率曲线。</b>计算度 \(d\) = 1000、33、32、1 时的 makespan 与效率（W=32）。哪些度能拿到 100%？据此说明为什么「小度走 thread、大度走 warp」的分桶下界取在 warp 宽度附近。</li>
+  <li><b>GNN 扇出账。</b>扇出 F=15、层数 L=3：每个目标节点采样多少节点（含根）？batch=512 时邻居样本总数是多少？与 F=10 相比放大几倍？若把 L 从 3 加到 4（F=15），规模再放大几倍？用 \(S(F,L)\) 公式解释为什么工业界 GNN 很少超过 3 层。</li>
+  <li><b>诚实性练习。</b>§3.2 的 0.003125% 为什么不是「实测」？要把它变成一个可引用的实测结论，至少需要补齐哪些东西？对照第 0 篇 §6 的纪律说明「公式推算值」与「测量值」的标注差异。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>从 5 出发：第 0 层 frontier={5}（度 2），发现 2、7；第 1 层 {2,7}（度 2+2=4），发现 0、6；第 2 层 {0,6}（度 2+3=5），发现 1、3、4；第 3 层 {1,3,4}（度 3+2+2=7），无新发现。<b>dist = [2,3,1,3,3,0,2,1]</b>。各层效率：2/(32×2)=<b>3.1250%</b>；4/(32×2)=<b>6.2500%</b>；5/(32×3)=<b>5.2083%</b>；7/(32×3)=<b>7.2917%</b>。第 3 层最高：三个顶点度接近（3,2,2），倾斜最小——效率由「最大度 / 平均度」的比值决定，与绝对工作量无关（python3 复核值）。</li>
+  <li>(a) vertex makespan = max(5000, ⌈10⁵/2048⌉=49) = <b>5000</b>；edge makespan = ⌈4×10⁶/2048⌉ = <b>1954</b>；<b>edge 胜 5000/1954 ≈ 2.56×</b>。(b) 等效 d_max=100 后 vertex makespan = max(100, 49) = <b>100</b> &lt; 1954，<b>vertex 胜 19.54×</b>。(c) 分桶没有改变 work（仍是 E_f），改变的是 makespan 里的 <b>d_max 项</b>：把「单线程串行扫 5000 条边」拆成多个执行单元协作，等效最大度被压到桶内粒度以下。这正是 §5.1/5.2 的数学本质——<b>倾斜税是按 makespan 收的，分桶就是拆税基</b>。</li>
+  <li>d=1000：makespan=⌈1000/32⌉=32，η=1000/(32×32)=<b>97.6562%</b>；d=33：makespan=2，η=33/64=<b>51.5625%</b>；d=32：makespan=1，η=<b>100%</b>；d=1：makespan=1，η=1/32=<b>3.125%</b>。100% 当且仅当 d 是 32 的整数倍（32、64、96、…）。d&lt;32 时协作必有空转 lane 且 makespan 已经是 1（无法再降），所以小度顶点用 thread 独占反而不亏 warp——分桶下界取 warp 宽度 32 正是「协作开始有收益」的临界点。</li>
+  <li>S(15,3) = 1+15+225+3375 = <b>3616</b> 个节点/目标；batch=512 邻居样本 = 3615×512 = <b>1850880</b>；F=10 时 S=1111，样本 = 1110×512 = <b>568320</b>；放大 3615/1110 ≈ <b>3.26×</b>。L 加到 4：S(15,4) = 3616+15⁴ = 3616+50625 = <b>54241</b>，再放大 54241/3616 ≈ <b>15.0×</b>（≈F 倍）。每加一层规模乘 F——指数爆炸意味着采样、去重、特征搬运全部线性放大，而 GNN 收益（感受野）只线性增加，所以工业界普遍 2~3 层封顶，更深改用全图训练或解耦传播。</li>
+  <li>0.003125% 是把<b>假设的</b>度分布（d_max=10⁵、平均度 100）代入公式 η=work/(W×makespan) 推出的示意值：输入是构造的，没有跑过任何 GPU，所以只能挂 <code>.infer</code>。要变成可引用的实测结论需要：① 具体图数据集（名字、规模、度分布统计）；② 具体 GPU 型号与 kernel 实现（可复现代码）；③ 测量口径（是 profiler 的 warp issue 效率、还是 work/(W×makespan) 的模型值——两者不同）；④ 出处链接（论文/仓库/可复现脚本）。第 0 篇 §6 的纪律：<b>官方公布值与公式推算值可以直接写（标明输入），测量值必须给出处</b>；本章所有性能数字都属于前者或论文明确归因，没有任何「实测」。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 17 章 Graph traversal</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，小节划分为本系列自拟）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Atomic Functions（atomicCAS / atomicAdd 语义）。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/#atomic-functions">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>Harish, P., Narayanan, P. J. <i>Accelerating Large Graph Algorithms on the GPU Using CUDA</i>. HiPC 2007 — 最早的 GPU BFS 工作之一，vertex-centric 分解与每层一次 launch 的原始形态。</li>
+  <li>Merrill, D., Garland, M., Grimshaw, A. <i>Scalable GPU Graph Traversal</i>. PPoPP 2012 — 按度分派粒度（thread/warp/block）与前沿队列构建的系统化方案，§5.2/§6.3 的方法学出处。</li>
+  <li>Beamer, S., Asanović, K., Patterson, D. <i>Direction-Optimizing Breadth-First Search</i>. SC 2012 — push/pull 方向切换与 α=14、β=24 经验阈值（§5.4）。<a href="http://www.scottbeamer.net/pubs/beamer-sc2012.pdf">scottbeamer.net/pubs/beamer-sc2012.pdf</a>。</li>
+  <li>Wang, Y., Davidson, A., Pan, Y., Owens, J. D. 等. <i>Gunrock: A High-Performance Graph Processing Library on the GPU</i>. PPoPP 2016 — advance/filter 算子抽象。<a href="https://github.com/gunrock/gunrock">github.com/gunrock/gunrock</a>；GraphBLAST：<a href="https://github.com/gunrock/graphblast">github.com/gunrock/graphblast</a>。</li>
+  <li>Hamilton, W., Ying, R., Leskovec, J. <i>Inductive Representation Learning on Large Graphs</i>（GraphSAGE）. NeurIPS 2017 — 固定扇出邻居采样（两层 [25,10]，§8.1）。<a href="https://arxiv.org/abs/1706.02216">arxiv.org/abs/1706.02216</a>。</li>
+  <li>本仓库：<a href="pmpp-c15-sparse.html">第 15 章 稀疏矩阵</a>（CSR 与负载均衡武器库）、<a href="pmpp-c14-filtering.html">第 14 章 过滤</a>（compaction）、<a href="pmpp-c11-scan.html">第 11 章 前缀和</a>、<a href="pmpp-c09-histogram.html">第 9 章 直方图</a>（atomic）、<a href="../misc/multi-gpu-attention-moe.html">多卡 attention 与 MoE 报告</a>、<a href="../hub/gpu.html">GPU 主题页</a>；硬件常数一律取<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 表 0-2</a>。</li>
+  <li>数值复核：本章全部算术（手算 BFS、倾斜账、盈亏案例、扇出账、图 17-3 曲线数据）由 python3/numpy 在本机独立复核，关键片段与真实输出已贴于正文；demo 的 JS 状态机与 python 串行 BFS 对拍 63 组图/源点（24 张随机图 + 4 张 demo 图全部源点）× 3 种模式共 189 例一致（dist、逐层前沿、atomic 计数），warp 效率公式与 python 对拍 8 组度序列 × 4 种 W × 3 种模式共 96 例一致。CUDA 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c18-deep-learning.html">第 18 章 Deep learning</a>——把本章的视角反过来用：GNN 是「带采样的 BFS + SpMV 聚合」，而 CNN/Transformer 是规整到极致的 GEMM 负载。下一章拆解 CNN 与 LLM 的 kernel 结构：im2col 为什么把卷积变成矩阵乘、attention 的访存账、以及 decode 阶段算术强度掉到 1 的困境。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 17 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var GRAPHS = {
+    sw:    { n: 10, layout: 'ring',  edges: [[0,1],[0,2],[0,5],[0,8],[0,9],[1,2],[1,3],[1,9],[2,3],[2,4],[2,7],[3,4],[3,5],[3,8],[4,5],[4,6],[5,6],[5,7],[6,7],[6,8],[7,8],[7,9],[8,9]] },
+    star:  { n: 9,  layout: 'star', edges: [[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8]] },
+    chain: { n: 10, layout: 'chain', edges: [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8],[8,9]] },
+    rand:  { n: 10, layout: 'ring', edges: [[0,4],[0,8],[0,9],[1,3],[1,5],[1,6],[2,5],[4,6],[5,8],[5,9],[6,9],[7,8],[7,9],[8,9]] }
+  };
+  var LAYOUTS = {
+    ring: [[235,105],[323.2,133.6],[377.7,208.6],[377.7,301.4],[323.2,376.4],[235,405],[146.8,376.4],[92.3,301.4],[92.3,208.6],[146.8,133.6]],
+    star: [[235,255],[235,105],[341.1,148.9],[385,255],[341.1,361.1],[235,405],[128.9,361.1],[85,255],[128.9,148.9],[235,255]],
+    chain: [[45,170],[84,300],[123,170],[162,300],[201,170],[240,300],[279,170],[318,300],[357,170],[396,300]]
+  };
+
+  function buildAdj(g) {
+    var adj = [], i;
+    for (i = 0; i < g.n; i++) adj.push([]);
+    for (i = 0; i < g.edges.length; i++) {
+      var u = g.edges[i][0], v = g.edges[i][1];
+      adj[u].push(v); adj[v].push(u);
+    }
+    for (i = 0; i < g.n; i++) adj[i].sort(function (a, b) { return a - b; });
+    return adj;
+  }
+  function nnzOf(adj) {
+    var s = 0;
+    for (var i = 0; i < adj.length; i++) s += adj[i].length;
+    return s;
+  }
+
+  function bfsFrames(adj, src, mode) {
+    var n = adj.length, dist = [], i;
+    for (i = 0; i < n; i++) dist.push(-1);
+    dist[src] = 0;
+    var nnz = nnzOf(adj);
+    var frames = [], frontier = [src], layer = 0, atomics = 0;
+    frames.push({ kind: 'init', layer: 0, u: src, frontier: [src], dist: dist.slice(), scan: [], found: [], atomics: 0, ef: 0, scanned: 0, nnz: nnz });
+    while (frontier.length) {
+      var inF = {}, ef = 0;
+      for (i = 0; i < frontier.length; i++) { inF[frontier[i]] = 1; ef += adj[frontier[i]].length; }
+      var foundAll = [];
+      if (mode === 'edge') {
+        var hi = [], found = [];
+        for (var u = 0; u < n; u++) {
+          for (var j = 0; j < adj[u].length; j++) {
+            var v = adj[u][j];
+            if (inF[u]) {
+              hi.push([u, v]);
+              if (dist[v] < 0) { atomics++; dist[v] = layer + 1; found.push(v); foundAll.push(v); }
+            }
+          }
+        }
+        frames.push({ kind: 'edge', layer: layer, u: -1, frontier: frontier.slice(), dist: dist.slice(), scan: hi, found: found, atomics: atomics, ef: ef, scanned: ef, nnz: nnz });
+      } else {
+        var scanned = 0;
+        for (i = 0; i < frontier.length; i++) {
+          var uu = frontier[i], hh = [], ff = [];
+          for (var k = 0; k < adj[uu].length; k++) {
+            var vv = adj[uu][k];
+            scanned++;
+            hh.push([uu, vv]);
+            if (dist[vv] < 0) { atomics++; dist[vv] = layer + 1; ff.push(vv); foundAll.push(vv); }
+          }
+          frames.push({ kind: mode === 'warp' ? 'warp' : 'vertex', layer: layer, u: uu, frontier: frontier.slice(), dist: dist.slice(), scan: hh, found: ff, atomics: atomics, ef: ef, scanned: scanned, nnz: nnz });
+        }
+      }
+      foundAll.sort(function (a, b) { return a - b; });
+      var nf = [];
+      for (i = 0; i < foundAll.length; i++) if (i === 0 || foundAll[i] !== foundAll[i - 1]) nf.push(foundAll[i]);
+      frontier = nf; layer++;
+    }
+    frames.push({ kind: 'done', layer: layer, u: -1, frontier: [], dist: dist.slice(), scan: [], found: [], atomics: atomics, ef: 0, scanned: 0, nnz: nnz });
+    return frames;
+  }
+
+  function warpLoads(frame, adj, mode, W) {
+    var loads = [], i, work = 0, mk = 0;
+    for (i = 0; i < W; i++) loads.push(0);
+    if (frame.kind === 'done') return { loads: loads, work: 0, makespan: 0, eff: 1 };
+    if (mode === 'edge') {
+      var total = frame.nnz;
+      var base = Math.floor(total / W), rem = total % W;
+      for (i = 0; i < W; i++) loads[i] = base + (i < rem ? 1 : 0);
+      work = total; mk = Math.ceil(total / W);
+    } else if (mode === 'warp') {
+      var d = adj[frame.u].length;
+      var b2 = Math.floor(d / W), r2 = d % W;
+      for (i = 0; i < W; i++) loads[i] = b2 + (i < r2 ? 1 : 0);
+      work = d; mk = Math.ceil(d / W);
+    } else {
+      for (i = 0; i < frame.frontier.length; i++) loads[i % W] += adj[frame.frontier[i]].length;
+      for (i = 0; i < W; i++) { work += loads[i]; if (loads[i] > mk) mk = loads[i]; }
+    }
+    return { loads: loads, work: work, makespan: mk, eff: mk > 0 ? work / (W * mk) : 1 };
+  }
+
+  var step = 0, frames = [], adj = [], timer = null;
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function curGraph() { return GRAPHS[g('c17s-graph').value] || GRAPHS.sw; }
+  function curMode() { var m = g('c17s-mode').value; return (m === 'edge' || m === 'warp') ? m : 'vertex'; }
+  function curW() { var w = parseInt(g('c17s-warp').value, 10); return (w >= 4 && w <= 32) ? w : 32; }
+  function curSrc() { var s = parseInt(g('c17s-src').value, 10); var G = curGraph(); return (s >= 0 && s < G.n) ? s : 0; }
+
+  function rebuild() {
+    var G = curGraph();
+    adj = buildAdj(G);
+    var keep = curSrc(), sel = g('c17s-src'), html = '';
+    for (var i = 0; i < G.n; i++) html += '<option value="' + i + '"' + (i === keep ? ' selected' : '') + '>顶点 ' + i + '</option>';
+    sel.innerHTML = html;
+    frames = bfsFrames(adj, keep, curMode());
+    step = 0;
+  }
+
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function render() {
+    var G = curGraph(), mode = curMode(), W = curW(), i;
+    txt('c17v-warp', String(W));
+    txt('c17v-speed', g('c17s-speed').value + ' ms');
+    if (!frames.length) rebuild();
+    if (step > frames.length - 1) step = frames.length - 1;
+    var fr = frames[step];
+    var pos = LAYOUTS[G.layout];
+    var inF = {}, foundSet = {};
+    for (i = 0; i < fr.frontier.length; i++) inF[fr.frontier[i]] = 1;
+    for (i = 0; i < fr.found.length; i++) foundSet[fr.found[i]] = 1;
+
+    for (i = 0; i < 10; i++) {
+      var vis = i < G.n;
+      set('c17dm-n' + i, 'visibility', vis ? 'visible' : 'hidden');
+      set('c17dm-t' + i, 'visibility', vis ? 'visible' : 'hidden');
+      set('c17dm-d' + i, 'visibility', vis ? 'visible' : 'hidden');
+      if (!vis) continue;
+      set('c17dm-n' + i, 'cx', pos[i][0]); set('c17dm-n' + i, 'cy', pos[i][1]);
+      set('c17dm-t' + i, 'x', pos[i][0]); set('c17dm-t' + i, 'y', pos[i][1] + 4.5);
+      set('c17dm-d' + i, 'x', pos[i][0]); set('c17dm-d' + i, 'y', pos[i][1] + 32);
+      txt('c17dm-t' + i, String(i));
+      txt('c17dm-d' + i, fr.dist[i] >= 0 ? 'd=' + fr.dist[i] : 'd=?');
+      var fill = '#ffffff', stroke = '#c9d2e0', sw = 1.4;
+      if (foundSet[i]) { fill = '#eef3fc'; stroke = '#2456c4'; sw = 3; }
+      else if (inF[i]) { fill = '#fbe3cc'; stroke = '#e8862a'; sw = 2.4; }
+      else if (fr.dist[i] >= 0) { fill = '#d9f0e2'; stroke = '#2f9e63'; sw = 1.6; }
+      set('c17dm-n' + i, 'fill', fill); set('c17dm-n' + i, 'stroke', stroke); set('c17dm-n' + i, 'stroke-width', sw);
+    }
+
+    var scanSet = {};
+    for (i = 0; i < fr.scan.length; i++) {
+      var a = fr.scan[i][0], b = fr.scan[i][1];
+      scanSet[a + '-' + b] = 1; scanSet[b + '-' + a] = 1;
+    }
+    for (i = 0; i < 23; i++) {
+      var eid = 'c17dm-e' + i;
+      if (i >= G.edges.length) { set(eid, 'visibility', 'hidden'); continue; }
+      set(eid, 'visibility', 'visible');
+      var u = G.edges[i][0], v = G.edges[i][1];
+      set(eid, 'x1', pos[u][0]); set(eid, 'y1', pos[u][1]);
+      set(eid, 'x2', pos[v][0]); set(eid, 'y2', pos[v][1]);
+      var hot = scanSet[u + '-' + v];
+      set(eid, 'stroke', hot ? '#e8862a' : '#c9d2e0');
+      set(eid, 'stroke-width', hot ? 2.6 : 1.2);
+    }
+
+    var wl = warpLoads(fr, adj, mode, W);
+    var hotlane = -1;
+    if (mode === 'vertex' && fr.u >= 0) {
+      for (i = 0; i < fr.frontier.length; i++) if (fr.frontier[i] === fr.u) { hotlane = i % W; break; }
+    }
+    var firstMax = -1;
+    for (i = 0; i < W; i++) if (wl.loads[i] === wl.makespan && wl.makespan > 0) { firstMax = i; break; }
+    var bars = '', baseY = 380, maxh = 200;
+    var scale = wl.makespan > 0 ? maxh / wl.makespan : 0;
+    var slot = 400 / W, bw = slot * 0.78;
+    for (i = 0; i < W; i++) {
+      var x = 480 + i * slot + (slot - bw) / 2;
+      var h = wl.loads[i] * scale;
+      if (wl.loads[i] > 0 && h < 2) h = 2;
+      var fill = wl.loads[i] === 0 ? '#e3e7ee'
+        : (mode === 'edge' ? '#2f9e63' : (mode === 'warp' ? '#e8862a' : (i === hotlane ? '#e8862a' : '#2456c4')));
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + (baseY - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + fill + '" rx="1.5"/>';
+      if (W <= 16 || i % 4 === 0 || i === W - 1) {
+        bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="396" font-size="11" fill="#8a91a0" text-anchor="middle">' + i + '</text>';
+      }
+      if (wl.loads[i] > 0 && (W <= 16 || i === hotlane || i === firstMax)) {
+        bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (baseY - h - 5).toFixed(1) + '" font-size="11" fill="#5a6272" text-anchor="middle">' + wl.loads[i] + '</text>';
+      }
+    }
+    g('c17dm-bars').innerHTML = bars;
+    if (wl.makespan > 0) {
+      set('c17dm-mkline', 'visibility', 'visible');
+      txt('c17dm-mk', 'makespan = ' + wl.makespan);
+    } else {
+      set('c17dm-mkline', 'visibility', 'hidden');
+      txt('c17dm-mk', '收敛：无任务');
+    }
+    txt('c17dm-eff', 'warp 效率 = ' + (wl.eff * 100).toFixed(2) + '%');
+    txt('c17dm-work', 'work=' + wl.work + '，makespan=' + wl.makespan + '，W=' + W);
+
+    var html = '';
+    html += card('当前帧', (step + 1) + ' / ' + frames.length, fr.kind === 'done' ? 'BFS 已收敛' : (fr.kind === 'init' ? '源点入队' : '第 ' + fr.layer + ' 层推进中'));
+    html += card('当前层号', fr.kind === 'done' ? '收敛' : String(fr.layer), '层号 = 已确定的最大距离');
+    html += card('frontier 大小', String(fr.frontier.length), '本层待扫顶点数 f');
+    html += card('本层扫描边数', mode === 'edge' ? fr.nnz + '（有效 ' + fr.ef + '）' : fr.scanned + ' / ' + fr.ef, mode === 'edge' ? 'edge：检查全部 nnz' : '已扫 / 本层 E_f');
+    html += card('vertex vs edge work', 'E_f=' + fr.ef + ' vs E=' + fr.nnz, '本层：只扫前沿边 vs 扫全图边', fr.ef * 4 < fr.nnz ? 'okv' : '');
+    html += card('累计 atomicCAS', String(fr.atomics), '成功入队次数（每顶点恰好一次）');
+    g('c17dm-out').innerHTML = html;
+
+    var note = '';
+    if (fr.kind === 'init') {
+      note = '不变量：frontier = 距离恰等于当前层号的顶点集合。源点 ' + fr.u + ' 入队（dist=0），下一帧开始扫它的 ' + adj[fr.u].length + ' 条边。';
+    } else if (fr.kind === 'vertex') {
+      note = 'vertex-centric：一个线程包办顶点 ' + fr.u + ' 的全部 ' + adj[fr.u].length + ' 条边。第 ' + fr.layer + ' 层的 warp makespan 被最大度顶点托住，其余 lane 干完即空转。不变量：距离 ≤' + fr.layer + ' 的顶点已全部确定，本层只会发现距离 ' + (fr.layer + 1) + ' 的顶点。';
+    } else if (fr.kind === 'warp') {
+      note = 'warp-per-vertex：' + W + ' 条 lane 协作扫顶点 ' + fr.u + ' 的 ' + adj[fr.u].length + ' 条边，makespan = ⌈d/W⌉ = ' + Math.ceil(adj[fr.u].length / W) + '。度小于 W 时多数 lane 仍空转——这就是小度顶点该走 thread 模式的原因。';
+    } else if (fr.kind === 'edge') {
+      note = 'edge-centric：本层检查全部 ' + fr.nnz + ' 条 CSR 非零元，其中只有 ' + fr.ef + ' 条的源点在前沿（其余 ' + (fr.nnz - fr.ef) + ' 条白扫）。负载完美均衡，代价是浪费。不变量：第 ' + fr.layer + ' 层完成后，距离 ≤' + (fr.layer + 1) + ' 的顶点全部确定。';
+    } else {
+      note = 'frontier 为空，BFS 收敛：所有可达顶点的距离已确定，dist 与串行 BFS 完全一致（demo JS 已用 python3 对拍 63 组图/源点 × 3 种模式共 189 例）。';
+    }
+    txt('c17dm-note', note);
+  }
+
+  function go(d) { step = Math.max(0, Math.min(frames.length - 1, step + d)); render(); }
+  function stop() { if (timer) { clearTimeout(timer); timer = null; g('c17p-play').textContent = '播放'; } }
+  function tick() {
+    if (step >= frames.length - 1) { stop(); return; }
+    go(1);
+    timer = setTimeout(tick, parseInt(g('c17s-speed').value, 10) || 350);
+  }
+
+  g('c17p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c17p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c17p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c17p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= frames.length - 1) step = 0;
+    g('c17p-play').textContent = '暂停';
+    render();
+    timer = setTimeout(tick, parseInt(g('c17s-speed').value, 10) || 350);
+  });
+  g('c17s-graph').addEventListener('change', function () { stop(); rebuild(); render(); });
+  g('c17s-src').addEventListener('change', function () { stop(); rebuild(); render(); });
+  g('c17s-mode').addEventListener('change', function () { stop(); rebuild(); render(); });
+  g('c17s-warp').addEventListener('input', render);
+  g('c17s-speed').addEventListener('input', render);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = {
+    'sw-vertex': ['sw', 0, 'vertex'],
+    'star-vertex': ['star', 0, 'vertex'],
+    'star-warp': ['star', 0, 'warp'],
+    'chain-edge': ['chain', 0, 'edge'],
+    'star-edge': ['star', 1, 'edge']
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      if (!v) return;
+      g('c17s-graph').value = v[0];
+      rebuild();
+      g('c17s-src').value = String(v[1]);
+      g('c17s-mode').value = v[2];
+      rebuild();
+      stop(); render();
+    });
+  }
+  rebuild();
+  render();
+})();
+</script>
+</body>
+</html>

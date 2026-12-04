@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 1 章：Introduction——GPU 为什么长这样，以及 Amdahl 给你判的死刑</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 1 章：Introduction——GPU 为什么长这样，以及 Amdahl 给你判的死刑</h1>
+
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">← 0 全景图</a>
+  <a class="here">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a class="here">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 1 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 1 章 Introduction</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a>的图 0-1（晶体管预算）与 §4 硬件常数表。会写 C 即可，不需要 CUDA 经验。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答「为什么」。GPU 的每一个奇怪设计——warp、占用率、合并访存、共享内存——都能从本章的两条原理推出来：<b>吞吐优先于延迟</b>，以及<b>并行收益被串行部分封顶</b>。后面 24 章都是这两条原理的展开。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 讲清 GPU 的出身——它不是「更快的 CPU」，而是<b>为图形渲染这种天然数据并行的负载专门长出来的处理器</b>，后来才被通用化；② 把「吞吐 vs 延迟」从口号变成可算的账：为什么 GPU 单线程慢却总吞吐高，代价是什么；③ 掌握 <b>Amdahl 定律</b>并能手算——它给任何并行化努力判了一个不可逾越的上限，是判断「这个负载值不值得上 GPU」的第一把尺子；④ 工程侧栏：用官方规格算清 CPU 与 GPU 的算力/带宽差距，并说明为什么<b>数据搬运</b>常常比计算本身更决定成败。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#origin">GPU 的出身：渲染是一个 embarrassingly parallel 的问题</a></li>
+  <li><a href="#evolution">从固定管线到 CUDA：通用化的三步</a></li>
+  <li><a href="#throughput">吞吐 vs 延迟：把口号变成账</a></li>
+  <li><a href="#amdahl">Amdahl 定律：并行收益的天花板</a></li>
+  <li><a href="#demo">交互 demo：串行/并行时间线步进器</a></li>
+  <li><a href="#fit">什么负载适合 GPU，什么不适合</a></li>
+  <li><a href="#eng">工程侧栏：CPU/GPU 的算力与带宽账</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="origin">1. GPU 的出身：渲染是一个 embarrassingly parallel 的问题</h2>
+
+<p>要理解 GPU 为什么长这样，得先看它最初被造出来干什么：<b>实时三维图形渲染</b>。</p>
+
+<p>一帧 1920×1080 的画面有 <b>207 万个像素</b>。每个像素的颜色由照射到它对应表面点的光照决定——而<b>像素之间几乎完全独立</b>：算第 (100, 200) 个像素不需要知道第 (100, 201) 个像素的结果。同理，一个场景里几十万个顶点各自做矩阵变换，彼此也不依赖。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="图形渲染中像素与顶点的独立并行性">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c01f1a" markerWidth="9" markerHeight="9" refX="2" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2,4.5 z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="16" font-weight="bold" fill="#1a1f2e" text-anchor="middle">渲染流水线的两段，都是天然数据并行</text>
+
+  <rect x="40" y="48" width="380" height="230" fill="#fbfcfe" stroke="#c9d2e0" stroke-width="1.2" rx="8"/>
+  <text x="60" y="72" font-size="13" font-weight="bold" fill="#163a86">顶点阶段：几十万个独立变换</text>
+  <g fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2">
+    <circle cx="90" cy="112" r="13"/><circle cx="140" cy="112" r="13"/><circle cx="190" cy="112" r="13"/><circle cx="240" cy="112" r="13"/><circle cx="290" cy="112" r="13"/><circle cx="340" cy="112" r="13"/>
+    <circle cx="90" cy="160" r="13"/><circle cx="140" cy="160" r="13"/><circle cx="190" cy="160" r="13"/><circle cx="240" cy="160" r="13"/><circle cx="290" cy="160" r="13"/><circle cx="340" cy="160" r="13"/>
+  </g>
+  <text x="378" y="118" font-size="12" fill="#5a6272">…</text>
+  <text x="378" y="166" font-size="12" fill="#5a6272">…</text>
+  <text x="60" y="204" font-size="11" fill="#2a3040">每个顶点：v' = M · v（同一个矩阵，不同数据）</text>
+  <text x="60" y="226" font-size="11" fill="#2a3040">顶点之间无依赖 → 可同时算几十万个</text>
+  <text x="60" y="256" font-size="11" font-weight="bold" fill="#163a86">这是 SIMD 的理想负载</text>
+
+  <rect x="480" y="48" width="380" height="230" fill="#fbfcfe" stroke="#c9d2e0" stroke-width="1.2" rx="8"/>
+  <text x="500" y="72" font-size="13" font-weight="bold" fill="#163a86">像素阶段：207 万个独立着色</text>
+  <g fill="#d9f0e2" stroke="#2f9e63" stroke-width="0.9">
+    <rect x="500" y="90" width="22" height="22"/><rect x="524" y="90" width="22" height="22"/><rect x="548" y="90" width="22" height="22"/><rect x="572" y="90" width="22" height="22"/><rect x="596" y="90" width="22" height="22"/><rect x="620" y="90" width="22" height="22"/><rect x="644" y="90" width="22" height="22"/><rect x="668" y="90" width="22" height="22"/><rect x="692" y="90" width="22" height="22"/><rect x="716" y="90" width="22" height="22"/><rect x="740" y="90" width="22" height="22"/><rect x="764" y="90" width="22" height="22"/>
+    <rect x="500" y="114" width="22" height="22"/><rect x="524" y="114" width="22" height="22"/><rect x="548" y="114" width="22" height="22"/><rect x="572" y="114" width="22" height="22"/><rect x="596" y="114" width="22" height="22"/><rect x="620" y="114" width="22" height="22"/><rect x="644" y="114" width="22" height="22"/><rect x="668" y="114" width="22" height="22"/><rect x="692" y="114" width="22" height="22"/><rect x="716" y="114" width="22" height="22"/><rect x="740" y="114" width="22" height="22"/><rect x="764" y="114" width="22" height="22"/>
+    <rect x="500" y="138" width="22" height="22"/><rect x="524" y="138" width="22" height="22"/><rect x="548" y="138" width="22" height="22"/><rect x="572" y="138" width="22" height="22"/><rect x="596" y="138" width="22" height="22"/><rect x="620" y="138" width="22" height="22"/><rect x="644" y="138" width="22" height="22"/><rect x="668" y="138" width="22" height="22"/><rect x="692" y="138" width="22" height="22"/><rect x="716" y="138" width="22" height="22"/><rect x="740" y="138" width="22" height="22"/><rect x="764" y="138" width="22" height="22"/>
+    <rect x="500" y="162" width="22" height="22"/><rect x="524" y="162" width="22" height="22"/><rect x="548" y="162" width="22" height="22"/><rect x="572" y="162" width="22" height="22"/><rect x="596" y="162" width="22" height="22"/><rect x="620" y="162" width="22" height="22"/><rect x="644" y="162" width="22" height="22"/><rect x="668" y="162" width="22" height="22"/><rect x="692" y="162" width="22" height="22"/><rect x="716" y="162" width="22" height="22"/><rect x="740" y="162" width="22" height="22"/><rect x="764" y="162" width="22" height="22"/>
+  </g>
+  <text x="800" y="132" font-size="12" fill="#5a6272">…</text>
+  <text x="500" y="204" font-size="11" fill="#2a3040">1920 × 1080 = 2,073,600 个像素</text>
+  <text x="500" y="226" font-size="11" fill="#2a3040">每个像素独立着色，互不等待</text>
+  <text x="500" y="256" font-size="11" font-weight="bold" fill="#163a86">60 fps → 每秒 1.24 亿次独立着色</text>
+
+  <line x1="420" y1="163" x2="474" y2="163" stroke="#5a6272" stroke-width="1.4" marker-end="url(#c01f1a)"/>
+  <text x="450" y="308" font-size="12" fill="#5a6272" text-anchor="middle">共同特征：同一套运算施加到海量数据上，数据之间几乎没有依赖</text>
+</svg>
+</div>
+<p class="cap"><b>图 1-1</b>｜渲染流水线两段的并行性。顶点阶段是「同一个矩阵乘不同向量」，像素阶段是「同一段着色代码跑不同坐标」。两者都属于<b>数据并行</b>（data parallel）：运算相同、数据不同、彼此独立。这正是 SIMD/SIMT 硬件最擅长的形状——也是 GPU 全部设计的出发点。</p>
+
+<p>每秒 60 帧意味着每秒要完成 <b>1.24 亿次像素着色</b>，每次着色可能涉及几十到几百次浮点运算。这个量级在 1990 年代用 CPU 逐个算是完全不可能的。于是硬件厂商造了专门的处理器：<b>把控制逻辑和缓存压到最小，把面积全部铺成算术单元</b>，一次同时算成千上万个像素。</p>
+
+<div class="keypoint"><b>关键洞察：</b>GPU 不是「设计出来做通用计算的」，它是「为一种极端数据并行的负载优化的专用硬件，后来发现这种形状恰好也适合很多别的负载」。理解这个出身，就能理解它为什么在<b>不规则、依赖重、分支多</b>的负载上表现糟糕——那不是它的形状（§6 会具体讲）。</div>
+
+<h2 id="evolution">2. 从固定管线到 CUDA：通用化的三步</h2>
+
+<p>GPU 变成通用并行处理器经历了三个阶段。这段历史不是八卦，它解释了今天 CUDA 编程模型里若干看似奇怪的约定。</p>
+
+<table>
+<tr><th>阶段</th><th>时期</th><th>可编程性</th><th>留下了什么</th></tr>
+<tr><td><b>固定功能管线</b></td><td>1990s</td><td>不可编程。只能配置参数（变换矩阵、光照、纹理），硬件按固定流程算</td><td>「大量算术单元 + 极小控制」的硅片形状；把数据流式喂进硬件的思路</td></tr>
+<tr><td><b>可编程着色器</b></td><td>2001–2006</td><td>顶点/像素着色器可写小程序（HLSL/GLSL/Cg），但仍受图形 API 约束，只能按「像素」或「顶点」的粒度思考</td><td>「同一段程序跑在海量数据上」的执行模型，即后来的 SIMT 雏形</td></tr>
+<tr><td><b>通用 GPU 计算</b></td><td>2006–</td><td>CUDA（2007）/ OpenCL 提供 C 语言扩展，可直接声明线程层级、管理显存、用共享内存</td><td>今天的 <code>grid / block / thread</code> 三级模型、显式内存层次、kernel 启动语法</td></tr>
+</table>
+
+<div class="infer">上表的年代划分为<b>通行叙述</b>，具体产品年份（如 GeForce 3 引入可编程顶点着色器、G80 引入统一着色器与 CUDA）各家资料略有出入。本系列只保留「三阶段」这个结构性事实，不引用具体产品型号与发布日期作为论据。</div>
+
+<p>早期的 GPGPU 尝试很别扭：研究者要把矩阵乘法<b>伪装成图形渲染</b>——把矩阵编码成纹理，把计算写成像素着色器，把结果从帧缓冲读回来。这叫「brooks / GPU-as-texture-processor」时代。CUDA 的意义在于<b>把这层伪装拆掉</b>：你直接写「第 i 个线程算第 i 个元素」，不再需要假装自己在画三角形。</p>
+
+<p>但有一件事没变，而且永远不会变：<b>硬件仍然是为数据并行优化的</b>。CUDA 只是给了你一个诚实的接口去用它。你写的 kernel 如果不符合数据并行的形状，硬件不会帮你变快——它只会忠实地暴露所有低效（warp 分歧、非合并访存、占用率不足）。这就是为什么本系列要花 24 章讲「怎么写才符合它的形状」。</p>
+
+<h2 id="throughput">3. 吞吐 vs 延迟：把口号变成账</h2>
+
+<p>第 0 篇图 0-1 给了定性对比。这里把它量化。</p>
+
+<h3>3.1 一个思想实验</h3>
+
+<p>假设你要搬 1000 块砖，有两种方案：</p>
+
+<ul>
+  <li><b>方案 A（延迟导向）</b>：1 个大力士，每趟搬 10 块，每趟 1 分钟。总时间 = 100 趟 × 1 分钟 = <b>100 分钟</b>。第一块砖在 1 分钟后到达。</li>
+  <li><b>方案 B（吞吐导向）</b>：100 个普通人，每人每趟搬 1 块，每趟 5 分钟（走得慢）。1000 块分给 100 人，每人 10 块 = 10 趟 × 5 分钟 = <b>50 分钟</b>。但第一块砖要 5 分钟才到。</li>
+</ul>
+
+<p>方案 B <b>总时间更短</b>（吞吐高），但<b>单块砖的延迟更高</b>（5 分钟 vs 1 分钟）。这就是 CPU 与 GPU 的关系。GPU 的「单个线程慢」不是缺陷，是<b>为了总吞吐刻意付出的代价</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="延迟导向与吞吐导向的执行时间线对比">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="16" font-weight="bold" fill="#1a1f2e" text-anchor="middle">同样 8 个任务，两种执行策略</text>
+  <text x="450" y="48" font-size="12" fill="#5a6272" text-anchor="middle">每个任务耗时 4 个时间单位；横轴为时间</text>
+
+  <text x="40" y="86" font-size="12" font-weight="bold" fill="#163a86">延迟导向：1 个强 worker</text>
+  <line x1="240" y1="96" x2="860" y2="96" stroke="#c9d2e0" stroke-width="1"/>
+  <g fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2">
+    <rect x="240" y="78" width="72" height="30" rx="4"/><rect x="316" y="78" width="72" height="30" rx="4"/><rect x="392" y="78" width="72" height="30" rx="4"/><rect x="468" y="78" width="72" height="30" rx="4"/><rect x="544" y="78" width="72" height="30" rx="4"/><rect x="620" y="78" width="72" height="30" rx="4"/><rect x="696" y="78" width="72" height="30" rx="4"/><rect x="772" y="78" width="72" height="30" rx="4"/>
+  </g>
+  <text x="276" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T0</text>
+  <text x="352" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T1</text>
+  <text x="428" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T2</text>
+  <text x="504" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T3</text>
+  <text x="580" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T4</text>
+  <text x="656" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T5</text>
+  <text x="732" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T6</text>
+  <text x="808" y="98" font-size="11" fill="#1a1f2e" text-anchor="middle">T7</text>
+  <text x="240" y="128" font-size="11" fill="#5a6272">首个任务完成于 t=4 · 全部完成于 t=32</text>
+
+  <text x="40" y="176" font-size="12" font-weight="bold" fill="#163a86">吞吐导向：4 个弱 worker</text>
+  <text x="40" y="196" font-size="10" fill="#5a6272">每个任务耗时 8（慢一倍）</text>
+  <g fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2">
+    <rect x="240" y="164" width="144" height="24" rx="4"/><rect x="388" y="164" width="144" height="24" rx="4"/>
+    <rect x="240" y="192" width="144" height="24" rx="4"/><rect x="388" y="192" width="144" height="24" rx="4"/>
+    <rect x="240" y="220" width="144" height="24" rx="4"/><rect x="388" y="220" width="144" height="24" rx="4"/>
+    <rect x="240" y="248" width="144" height="24" rx="4"/><rect x="388" y="248" width="144" height="24" rx="4"/>
+  </g>
+  <text x="312" y="181" font-size="11" fill="#1a1f2e" text-anchor="middle">T0</text>
+  <text x="460" y="181" font-size="11" fill="#1a1f2e" text-anchor="middle">T4</text>
+  <text x="312" y="209" font-size="11" fill="#1a1f2e" text-anchor="middle">T1</text>
+  <text x="460" y="209" font-size="11" fill="#1a1f2e" text-anchor="middle">T5</text>
+  <text x="312" y="237" font-size="11" fill="#1a1f2e" text-anchor="middle">T2</text>
+  <text x="460" y="237" font-size="11" fill="#1a1f2e" text-anchor="middle">T6</text>
+  <text x="312" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">T3</text>
+  <text x="460" y="265" font-size="11" fill="#1a1f2e" text-anchor="middle">T7</text>
+  <text x="548" y="212" font-size="11" fill="#5a6272">首个任务完成于 t=8（更晚）</text>
+  <text x="548" y="232" font-size="11" font-weight="bold" fill="#1f7a49">全部完成于 t=16（更早，2× 吞吐）</text>
+
+  <line x1="240" y1="284" x2="860" y2="284" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="240" y="298" font-size="10" fill="#8a91a0">t=0</text>
+  <text x="530" y="298" font-size="10" fill="#8a91a0">t=16</text>
+  <text x="844" y="298" font-size="10" fill="#8a91a0" text-anchor="end">t=32</text>
+</svg>
+</div>
+<p class="cap"><b>图 1-2</b>｜8 个任务的两种执行策略。上：1 个强 worker，每任务 4 单位，总时长 32，首任务延迟 4。下：4 个弱 worker（每任务慢一倍，8 单位），总时长 16，首任务延迟 8。<b>吞吐翻倍，延迟也翻倍</b>——这不是矛盾，这是设计选择。GPU 选了下者，并且把 worker 数量推到成千上万，让「弱」的劣势被数量彻底淹没。</p>
+
+<h3>3.2 GPU 怎么把「弱」的劣势淹没</h3>
+
+<p>图 1-2 里弱 worker 慢一倍，需要 4 个才能赢。真实 GPU 的比例极端得多：一个 GPU 线程的<b>单线程性能</b>可能只有 CPU 核的几十分之一，但它有<b>上万个线程同时驻留</b>。靠数量取胜的前提是——</p>
+
+<div class="keypoint"><b>必须有足够多的独立工作可同时做。</b>如果你的问题只有 100 个独立任务，GPU 上万个执行单元里 99% 在闲置，那它一定输给 CPU。这就是为什么「问题规模」是 GPU 编程的第一考量：第 2 章会算，N 要多大才值得启动一次 kernel。</div>
+
+<p>而「足够多的独立工作」在硬件上被组织成 <b>warp</b>（32 个线程一组，锁步执行）和 <b>block</b>（若干 warp，共享一块 shared memory）。第 4 章讲调度，第 3 章讲索引映射。这里只需要记住：<b>GPU 的并行不是「你想开多少线程就开多少」，而是「硬件按 32 的倍数调度，你必须让每 32 个线程都有活干且干一样的活」</b>。</p>
+
+<h2 id="amdahl">4. Amdahl 定律：并行收益的天花板</h2>
+
+<p>现在给并行化泼一盆冷水。假设一个程序的总工作量归一化为 1，其中<b>串行部分</b>占比 \(s\)（无法并行，必须一个 worker 顺序做），<b>可并行部分</b>占比 \(1-s\)。用 \(P\) 个 worker 执行，可并行部分理想地均分，则总时间：</p>
+
+<div class="formula">
+\[ T(P) = s + \frac{1-s}{P} \]
+</div>
+
+<p>加速比（相对单 worker）：</p>
+
+<div class="formula">
+\[ S(P) = \frac{T(1)}{T(P)} = \frac{1}{\,s + \dfrac{1-s}{P}\,} \]
+</div>
+
+<p>令 \(P \to \infty\)，得到<b>不可逾越的上限</b>：</p>
+
+<div class="formula">
+\[ S_{\max} = \lim_{P\to\infty} S(P) = \frac{1}{s} \]
+</div>
+
+<div class="trap">这个上限<b>与硬件多强无关</b>。哪怕你有无限个 worker、无限算力，只要串行部分占 5%，加速比就永远不超过 20 倍。买更贵的 GPU 不能突破它，<b>只有减少 s 本身</b>（重构算法、把串行段也并行化、或干脆消除它）才能突破。这是判断「值不值得优化」的第一把尺子。</div>
+
+<h3>4.1 手算：一张表看懂天花板</h3>
+
+<table>
+<tr><th>串行占比 \(s\)</th><th>\(S_{\max}=1/s\)</th><th>\(P=8\)</th><th>\(P=64\)</th><th>\(P=1024\)</th><th>\(P=1024\) 的效率 \(S/P\)</th></tr>
+<tr><td>0%（完全并行）</td><td>∞</td><td>8.00</td><td>64.0</td><td>1024</td><td>100%</td></tr>
+<tr><td>1%</td><td>100</td><td>7.48</td><td>39.3</td><td>91.2</td><td>8.9%</td></tr>
+<tr><td>5%</td><td>20</td><td>5.93</td><td>15.4</td><td>19.6</td><td>1.9%</td></tr>
+<tr><td>10%</td><td>10</td><td>4.71</td><td>8.77</td><td>9.91</td><td>0.97%</td></tr>
+<tr><td>25%</td><td>4</td><td>2.91</td><td>3.82</td><td>3.99</td><td>0.39%</td></tr>
+<tr><td>50%</td><td>2</td><td>1.78</td><td>1.97</td><td>1.998</td><td>0.20%</td></tr>
+</table>
+
+<p class="cap"><b>表 1-1</b>｜Amdahl 加速比。注意 \(s=5\%\) 那一行：从 \(P=64\) 到 \(P=1024\)（硬件强 16 倍），加速比只从 15.4 涨到 19.6（涨 27%）。<b>绝大部分收益在 P 很小时就已经拿到了</b>，之后加硬件是边际递减。而效率一栏惨不忍睹：1024 个 worker 只有 1.9% 在有效工作。</p>
+
+<h3>4.2 数值验证</h3>
+
+<pre><code class="language-python">def amdahl(s, P):
+    T = s + (1.0 - s) / P
+    return 1.0 / T, (1.0 / T) / P     # speedup, efficiency
+
+for s in (0.0, 0.01, 0.05, 0.10, 0.25, 0.50):
+    row = [f"{amdahl(s, P)[0]:8.3f}" for P in (8, 64, 1024)]
+    cap = "inf" if s == 0 else f"{1/s:8.2f}"
+    eff = f"{amdahl(s, 1024)[1]*100:6.2f}%"
+    print(f"s={s:5.2f}  Smax={cap}  P8={row[0]} P64={row[1]} P1024={row[2]}  eff={eff}")
+</code></pre>
+
+<p class="cap"><b>验证输出</b>（python3 实跑）：<code>s=0.00 Smax=inf P8=8.000 P64=64.000 P1024=1024.000 eff=100.00%</code>；<code>s=0.01 Smax=100.00 P8=7.477 P64=39.264 P1024=91.184 eff=8.90%</code>；<code>s=0.05 Smax=20.00 P8=5.926 P64=15.422 P1024=19.636 eff=1.92%</code>；<code>s=0.10 Smax=10.00 P8=4.706 P64=8.767 P1024=9.913 eff=0.97%</code>；<code>s=0.25 Smax=4.00 P8=2.909 P64=3.821 P1024=3.988 eff=0.39%</code>；<code>s=0.50 Smax=2.00 P8=1.778 P64=1.969 P1024=1.998 eff=0.20%</code>。与表 1-1 一致。</p>
+
+<h3>4.3 Amdahl 在 GPU 上的三种具体形态</h3>
+
+<p>抽象的 \(s\) 在真实 GPU 程序里对应三样东西，每一样都是后面某一章的主题：</p>
+
+<ol>
+  <li><b>host 侧串行逻辑</b>：数据准备、控制流、I/O、kernel 启动开销。第 2 章算 kernel 启动与 PCIe 搬运的固定成本；第 22 章用 streams 把它们与计算重叠。</li>
+  <li><b>kernel 内部的串行依赖</b>：归约的树高 \(\log_2 N\)、scan 的依赖链、波前的对角线推进。第 10、11、16 章分别处理。<b>注意</b>：这些不是「完全串行」，而是「并行度随阶段变化」，Amdahl 的简单形式不够用，需要 Gustafson 或更细的模型（第 21 章）。</li>
+  <li><b>负载不均导致的等效串行</b>：如果 1024 个线程里只有 32 个有活干，其余空转，那有效 \(P\) 就是 32 而不是 1024。第 9 章（直方图原子冲突）、第 15 章（稀疏矩阵行长度不均）、第 17 章（BFS 前沿不均）全是这个问题。</li>
+</ol>
+
+<div class="infer">Amdahl 定律假设「可并行部分完美均分、无通信开销、无负载不均」。真实 GPU 上这三条都不成立，所以<b>实测加速比通常显著低于 Amdahl 预测</b>。把 Amdahl 当作<b>乐观上界</b>用来做「值不值得」的初筛是对的；当作性能预测模型是错的。第 21 章给出更贴近现实的分解方式。</div>
+
+<h2 id="demo">5. 交互 demo：串行/并行时间线步进器</h2>
+
+<p>拖动两个滑块（串行占比 \(s\)、worker 数 \(P\)），下面的甘特图实时重画；用步进器一帧一帧推进时间游标，观察每个时刻有多少 worker 在干活。右侧卡片给出加速比、效率与天花板。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="ideal">完全并行 s=0</button>
+    <button type="button" data-p="typical">典型 kernel s=5%</button>
+    <button type="button" data-p="heavy">串行重 s=25%</button>
+    <button type="button" data-p="half">一半串行 s=50%</button>
+  </div>
+  <div class="ctl">
+    <label>串行占比 s <input id="c01s-serial" type="range" min="0" max="90" step="1" value="5"><span class="val" id="c01v-serial">5%</span></label>
+    <label>worker 数 P <input id="c01s-workers" type="range" min="0" max="10" step="1" value="6"><span class="val" id="c01v-workers">64</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c01p-prev">← 上一步</button>
+    <button type="button" id="c01p-next" class="pri">下一步 →</button>
+    <button type="button" id="c01p-play">播放</button>
+    <button type="button" id="c01p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；共 24 帧</span>
+  </div>
+  <div class="out-grid" id="c01dm-out"></div>
+  <p class="dnote" id="c01dm-note"></p>
+</div>
+
+<div class="fig">
+<svg id="c01dm-svg" viewBox="0 0 900 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="串行段与并行段的甘特图，带可推进的时间游标">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">执行时间线：串行段 + 并行段</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">总工作量归一化为 1；横轴长度正比于时间</text>
+
+  <text x="40" y="80" font-size="12" font-weight="bold" fill="#163a86">串行段（1 个 worker）</text>
+  <rect id="c01dm-serial" x="240" y="66" width="30" height="30" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="4"/>
+  <text id="c01dm-serialtxt" x="240" y="114" font-size="11" fill="#5a6272"></text>
+
+  <text x="40" y="150" font-size="12" font-weight="bold" fill="#163a86">并行段（P 个 worker）</text>
+  <g id="c01dm-lanes"></g>
+  <text id="c01dm-lanetxt" x="240" y="304" font-size="11" fill="#5a6272"></text>
+
+  <line id="c01dm-cursor" x1="240" y1="58" x2="240" y2="298" stroke="#b3261e" stroke-width="2"/>
+  <circle id="c01dm-cursordot" cx="240" cy="58" r="4" fill="#b3261e"/>
+  <text id="c01dm-cursortxt" x="246" y="54" font-size="11" font-weight="bold" fill="#b3261e"></text>
+
+  <line x1="240" y1="322" x2="860" y2="322" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="240" y="338" font-size="10" fill="#8a91a0">t=0</text>
+  <text id="c01dm-axend" x="844" y="338" font-size="10" fill="#8a91a0" text-anchor="end"></text>
+  <text x="450" y="356" font-size="11" fill="#5a6272" text-anchor="middle">橙色 = 串行段（只有一个 worker 在动）；绿色 = 并行段（P 个 worker 同时动）</text>
+</svg>
+</div>
+<p class="cap"><b>图 1-3</b>｜动态甘特图。串行段宽度正比于 \(s\)，并行段宽度正比于 \((1-s)/P\)。红色游标是当前时刻。把 \(P\) 滑块往右拖，你会看到<b>并行段迅速变窄、串行段宽度不变</b>——这就是 Amdahl 天花板的视觉形态：总时长被橙色那段死死托住，绿色再怎么压也压不动它。最多画 8 条 worker 泳道，超出部分以「×P」标注。</p>
+
+<h3>5.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>把 P 从 8 拖到 1024，总时长几乎不动</b>（当 s=5% 时从 0.171 降到 0.051，但 s=25% 时从 0.344 降到 0.251）。收益递减肉眼可见。</li>
+  <li><b>把 s 从 5% 拖到 25%，总时长立刻变长</b>，而且 P 再大也救不回来。减少串行段比增加 worker 有效得多。</li>
+  <li><b>游标在橙色段时，只有 1 个 worker 在动</b>，其余 P−1 个全闲。这段时间的「效率」是 1/P。这就是为什么第 22 章要用 streams 让 host 串行段与上一个 kernel 的 GPU 段重叠——把橙色藏到绿色背后。</li>
+</ol>
+
+<h2 id="fit">6. 什么负载适合 GPU，什么不适合</h2>
+
+<p>把前面的原理收拢成一张判断表。这是你拿到一个新负载时该问的问题。</p>
+
+<table>
+<tr><th>特征</th><th>适合 GPU</th><th>不适合 GPU</th><th>对应章</th></tr>
+<tr><td>独立工作量</td><td>成千上万个独立元素（像素、矩阵元素、token）</td><td>只有几十个独立任务</td><td>2, 3</td></tr>
+<tr><td>运算规整性</td><td>每个元素做同样的运算（SIMD 友好）</td><td>每个元素走完全不同的分支</td><td>6</td></tr>
+<tr><td>访存模式</td><td>连续、可预测、可合并</td><td>随机指针追逐（链表、树）</td><td>6, 17</td></tr>
+<tr><td>依赖结构</td><td>无依赖，或依赖可重排成树/波前</td><td>长串行依赖链（递归、迭代求解器）</td><td>10, 11, 16</td></tr>
+<tr><td>算术强度</td><td>高（GEMM、卷积）或可 tiling 提高</td><td>极低且无法融合（指针追逐、稀疏 gather）</td><td>5, 15, 23</td></tr>
+<tr><td>数据驻留</td><td>数据能长期留在显存，反复使用</td><td>每次只用一下就要搬回 host</td><td>2, 22</td></tr>
+</table>
+
+<div class="keypoint"><b>LLM 为什么是 GPU 的完美负载：</b>它几乎全是 GEMM（高算术强度、规整、连续访存）+ softmax/归约（可树形并行）+ elementwise（天然数据并行）。唯一的麻烦是 decode 阶段 \(M=1\) 导致算术强度掉到 1（第 0 篇 §7.1 ③），以及 MoE 路由带来的负载不均（第 14、15 章）。本系列后半部分基本都在处理这两件事。</div>
+
+<h3>6.1 第一个 kernel 长什么样（预告）</h3>
+
+<p>第 2 章会完整讲 CUDA 程序结构。这里先给一个最小 kernel，让你对「数据并行怎么写」有直观印象——<b>向量加法</b>，每个线程算一个元素：</p>
+
+<pre><code class="language-cpp">// 教学简化示意，未在本地编译运行（本机无 nvcc / GPU）
+__global__ void vecAdd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;   // 全局索引
+    if (i < n) {                                      // 边界守卫：N 不一定是 blockDim 的倍数
+        c[i] = a[i] + b[i];
+    }
+}
+
+// host 侧启动（省略 cudaMalloc / cudaMemcpy）
+int block = 256;
+int grid  = (n + block - 1) / block;                  // 向上取整
+vecAdd&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_a, d_b, d_c, n);
+</code></pre>
+
+<p>注意三件事，它们分别是后面三章的主题：</p>
+
+<ul>
+  <li><code>blockIdx.x * blockDim.x + threadIdx.x</code> —— 三级索引映射到一维数据。<b>第 3 章</b>把它推广到二维/三维。</li>
+  <li><code>if (i &lt; n)</code> —— 边界守卫。当 N 不是 block 大小的倍数时，最后一个 block 会有多余线程。<b>第 2 章</b>算这个浪费，<b>第 6 章</b>讲它造成的 warp 分歧。</li>
+  <li>每个线程读 2 个 float、写 1 个 float、做 1 次加法 —— 算术强度 1/12。<b>第 0 篇 §7.1 ①</b> 已经算过：这是极端带宽瓶颈，这个 kernel 的唯一优化方向是合并访存（第 6 章）。</li>
+</ul>
+
+<h2 id="eng">7. 工程侧栏：CPU/GPU 的算力与带宽账</h2>
+
+<div class="eng">
+<h3>7.1 峰值算力差多少倍</h3>
+
+<p>取第 0 篇表 0-1 的官方数字，与一颗典型服务器 CPU 对比。CPU 侧取公开规格：<b>双路 x86 服务器，合计 64 核，AVX-512，基频约 2.0 GHz</b>。每核每时钟 AVX-512 可做 32 个 FP32 FMA = 64 FLOPs：</p>
+
+<div class="formula">
+\[ P_{\text{CPU}} \approx 64 \times 64 \times 2.0\,\text{GHz} = 8.19\,\text{TFLOPS (FP32)} \]
+</div>
+
+<table>
+<tr><th>机器</th><th>FP32 峰值</th><th>相对 CPU</th><th>BF16/FP16 峰值</th><th>显存/内存带宽</th></tr>
+<tr><td>双路 64 核 CPU（推算）</td><td>8.19 TFLOPS</td><td>1×</td><td>—（无等宽 Tensor 单元）</td><td>~400 GB/s（DDR5 多通道）</td></tr>
+<tr><td>A100 SXM4</td><td>19.5 TFLOPS</td><td>2.4×</td><td>312 TFLOPS（Tensor）</td><td>2039 GB/s</td></tr>
+<tr><td>H100 SXM5</td><td>67 TFLOPS</td><td>8.2×</td><td>989 TFLOPS（Tensor）</td><td>3350 GB/s</td></tr>
+<tr><td>RTX 4090</td><td>82.6 TFLOPS</td><td>10.1×</td><td>165.2 TFLOPS（Tensor）</td><td>1008 GB/s</td></tr>
+</table>
+
+<div class="infer">CPU 侧的 8.19 TFLOPS 是<b>按公开规格推算的理想峰值</b>，假设 64 核全部满频跑 AVX-512 FMA 且无降频。真实服务器跑 AVX-512 重负载时会显著降频， sustained 值通常远低于此。本系列不声称任何实测值；这张表的用途是给出<b>数量级对比</b>：GPU 的 FP32 优势只有个位数倍，<b>真正的鸿沟在 Tensor Core（38–120 倍）和带宽（2.5–8 倍）</b>。</div>
+
+<h3>7.2 为什么「FP32 只差 8 倍」却还要用 GPU</h3>
+
+<p>两个原因：</p>
+
+<ol>
+  <li><b>Tensor Core 把差距拉到两个数量级。</b>H100 BF16 稠密 989 TFLOPS 对 CPU 8.19 TFLOPS 是 <b>121 倍</b>。现代 LLM 训练/推理几乎全跑在 BF16/FP8 Tensor 上，所以实际差距是百倍级而非个位数级。这也是为什么第 23 章要专门讲 mma/wgmma 编程。</li>
+  <li><b>带宽差距决定了带宽瓶颈负载的胜负。</b>H100 的 3350 GB/s 对 CPU 的 ~400 GB/s 是 <b>8.4 倍</b>。第 0 篇 §7.1 已经证明向量加法、GEMV、decode 全是带宽瓶颈——对这些负载，<b>算力峰值完全无关，只有带宽说了算</b>。GPU 赢在带宽，不是赢在算力。</li>
+</ol>
+
+<h3>7.3 搬运成本：第一次算 PCIe 账</h3>
+
+<p>假设你要在 GPU 上算一个 \(N=2^{24}\)（1678 万）元素的 FP32 向量加法，数据初始在 host 内存：</p>
+
+<ul>
+  <li>H2D：搬 a、b 两个数组 = \(2 \times 4 \times 2^{24} = 134.2\,\text{MB}\)。PCIe Gen4 ×16 按 25 GB/s 有效带宽（理论 31.5 打八折）→ <b>5.37 ms</b>。</li>
+  <li>kernel：带宽瓶颈，\(B = 3 \times 4 \times 2^{24} = 201.3\,\text{MB}\)，H100 上 \(201.3\text{e}6/3350\text{e}9 = \mathbf{60.1\,\mu s}\)。</li>
+  <li>D2H：搬 c 一个数组 = 67.1 MB → <b>2.68 ms</b>。</li>
+</ul>
+
+<p>总计 ≈ 8.11 ms，其中 <b>kernel 只占 0.74%</b>，搬运占 99.26%。</p>
+
+<div class="trap">这就是「GPU 加速」最常见的失败模式：<b>为了一个 60 µs 的计算，付了 8 ms 的搬运</b>。净效果比纯 CPU 还慢。解法不是换更快的 GPU，而是：① 让数据<b>常驻显存</b>，一次搬运多次使用（第 22 章）；② 把多个小 kernel <b>融合</b>成一个大 kernel，摊薄搬运；③ 用 <b>streams 重叠</b>搬运与计算（第 22 章）；④ 如果数据本来就只算一次，<b>老老实实用 CPU</b>。第 2 章会把这笔账做成可拖的计算器。</div>
+
+<h3>7.4 与仓库已有报告的接续</h3>
+
+<p>本章的 roofline 方法在 <a href="../deepseek-v4/v4pro-ridge-point.html">V4-Pro 账本</a>里有逐算子的完整实例；带宽瓶颈在 LLM decode 上的具体后果见 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>；多卡场景下 PCIe 被 NVLink 取代后的通信账见 <a href="../misc/collective-communication.html">集合通信零基础指南</a>（本系列第 19 章讲它的编程接口）。</p>
+</div>
+
+<h2 id="check">8. 自查清单</h2>
+
+<ol class="checklist">
+  <li>GPU 最初为什么负载而设计？这种负载的两个关键特征是什么？<span class="ans">→ 实时三维渲染；特征是海量独立元素（像素/顶点）+ 同一套运算施加到不同数据（数据并行），见 §1 图 1-1。</span></li>
+  <li>「吞吐导向」相对「延迟导向」付出了什么代价？GPU 靠什么弥补？<span class="ans">→ 单线程延迟更高；靠同时驻留成千上万个线程，用数量淹没单线程的弱，前提是问题有足够多的独立工作（§3，图 1-2）。</span></li>
+  <li>写出 Amdahl 定律的 \(T(P)\)、\(S(P)\)、\(S_{\max}\)，并说明 \(S_{\max}\) 与硬件强度的关系。<span class="ans">→ \(T(P)=s+(1-s)/P\)，\(S(P)=1/T(P)\)，\(S_{\max}=1/s\)；与硬件无关，加 worker 不能突破，只能减少 s（§4）。</span></li>
+  <li>串行占比 5% 时，P 从 64 增到 1024，加速比从多少变到多少？说明了什么？<span class="ans">→ 15.4 → 19.6，只涨 27%；绝大部分收益在 P 小时已拿到，之后边际递减，效率仅 1.9%（表 1-1）。</span></li>
+  <li>Amdahl 的 s 在真实 GPU 程序里对应哪三样东西？<span class="ans">→ host 串行逻辑与搬运/启动开销；kernel 内部串行依赖（归约树高、scan 链、波前）；负载不均导致的等效串行（§4.3）。</span></li>
+  <li>为什么 GPU 的 FP32 峰值只比服务器 CPU 高个位数倍，却仍是 LLM 的首选？<span class="ans">→ Tensor Core 把 BF16 差距拉到约 121 倍；带宽高 8.4 倍，而 decode 等负载是带宽瓶颈，算力峰值无关（§7.2）。</span></li>
+  <li>一个 60 µs 的 kernel 配 8 ms 的 PCIe 搬运，问题出在哪？给出至少两种解法。<span class="ans">→ 搬运占 99.26%，净效果可能比 CPU 慢；解法：数据常驻显存复用、kernel 融合、streams 重叠、或干脆用 CPU（§7.3）。</span></li>
+  <li>为什么 <code>if (i &lt; n)</code> 这个边界守卫是必要的？它可能带来什么副作用？<span class="ans">→ N 不一定是 blockDim 倍数，最后一个 block 有多余线程，必须守卫防越界；副作用是 warp 内部分线程走分支造成控制分歧（§6.1，第 6 章展开）。</span></li>
+</ol>
+
+<h2 id="ex">9. 习题</h2>
+
+<ol>
+  <li><b>Amdahl 手算。</b>某程序串行占比 8%。(a) 求 \(S_{\max}\)。(b) 求 \(P=32\) 与 \(P=512\) 时的加速比与效率。(c) 若通过重构把串行占比降到 2%，\(P=512\) 时加速比变成多少？提升了百分之几？(d) 比较 (c) 与「保持 s=8% 但把 P 从 512 加到 4096」的收益，哪个更大？</li>
+  <li><b>搬运盈亏平衡。</b>沿用 §7.3 的场景（PCIe 有效带宽 25 GB/s，H100 显存 3350 GB/s）。设向量长度为 \(N\)，数据每次都要从 host 搬入、结果搬回。求「GPU 总时间 = CPU 总时间」的盈亏平衡点：假设 CPU 内存带宽 400 GB/s 且 CPU 计算时间可忽略（纯带宽瓶颈）。问：\(N\) 要多大 GPU 才开始划算？这个结论对「一次性小计算」意味着什么？</li>
+  <li><b>吞吐与延迟辨析。</b>图 1-2 中弱 worker 每任务耗时是强 worker 的 2 倍，需要 4 个弱 worker 才能在总时长上打平。推广：若弱 worker 慢 \(k\) 倍，需要多少个才能在总时长上打平？若要在总时长上<b>赢一倍</b>呢？用这个公式解释为什么 GPU 需要上万个线程而不是几十个。</li>
+  <li><b>负载判断。</b>对下面五个负载，判断是否适合 GPU 并说明理由（用 §6 的表）：(a) 1024×1024 矩阵乘法；(b) 对 100 个元素的数组排序；(c) 遍历一个 1000 万节点的链表求和；(d) LLM decode 单 token 的 GEMV；(e) 分子动力学中 10 万个原子两两求静电力。</li>
+  <li><b>诚实性练习。</b>§7.1 的 CPU 峰值 8.19 TFLOPS 挂了 <code>.infer</code> 标注，而 GPU 的 989 TFLOPS 没有。为什么两者待遇不同？如果要把 CPU 那个数字的标注去掉，需要补充什么？</li>
+</ol>
+
+<div class="box">
+<span class="bt">参考答案</span>
+<ol>
+  <li>(a) \(S_{\max}=1/0.08=\mathbf{12.5}\)。(b) \(P=32\)：\(T=0.08+0.92/32=0.10875\)，\(S=9.195\)，效率 \(9.195/32=28.7\%\)。\(P=512\)：\(T=0.08+0.92/512=0.081797\)，\(S=12.225\)，效率 \(2.39\%\)。(c) \(s=0.02, P=512\)：\(T=0.02+0.98/512=0.021914\)，\(S=45.63\)。相对 12.225 提升 \((45.63-12.225)/12.225=\mathbf{273\%}\)。(d) 保持 \(s=0.08, P=4096\)：\(T=0.08+0.92/4096=0.080225\)，\(S=12.465\)，相对 12.225 只提升 <b>2.0%</b>。<b>结论：把串行占比从 8% 降到 2%（重构算法）的收益是加 8 倍硬件的 136 倍。</b>这就是 Amdahl 的实践含义——优化串行段远比堆硬件有效。</li>
+  <li>GPU 总时间 = H2D + kernel + D2H = \(\frac{8N}{25\text{e}9} + \frac{12N}{3350\text{e}9} + \frac{4N}{25\text{e}9} = \frac{12N}{25\text{e}9} + \frac{12N}{3350\text{e}9}\)。CPU 总时间 = \(\frac{12N}{400\text{e}9}\)（纯带宽，计算忽略）。令两者相等：\(\frac{12}{25\text{e}9}+\frac{12}{3350\text{e}9} = \frac{12}{400\text{e}9}\)？左边 \(=4.8\text{e}{-10}+3.58\text{e}{-12}=4.836\text{e}{-10}\)，右边 \(=3.0\text{e}{-11}\)。<b>左边恒大于右边，与 N 无关</b>——也就是说在「每次都搬入搬回」的前提下，<b>不存在盈亏平衡点，GPU 永远更慢</b>。因为 PCIe 搬运 12 B/元素的有效带宽（25/3 ≈ 8.3 GB/s 等效）远低于 CPU 内存的 400 GB/s。结论：一次性小计算<b>永远不该上 GPU</b>；GPU 划算的前提是数据常驻显存被反复使用，把搬运成本摊薄到可忽略。这正是 §7.3 陷阱的数学证明。</li>
+  <li>设任务数 \(M\)，强 worker 每任务耗时 1，弱 worker 耗时 \(k\)。强：总时长 \(M\)。弱（\(P\) 个）：总时长 \(\lceil M/P \rceil \cdot k \approx Mk/P\)。打平：\(Mk/P = M \Rightarrow \mathbf{P=k}\)。赢一倍（总时长 \(M/2\)）：\(Mk/P=M/2 \Rightarrow \mathbf{P=2k}\)。GPU 单线程相对 CPU 核慢约 \(k=30\sim100\) 倍（取决于负载与频率），所以打平就需要 30–100 个线程，<b>赢一倍需要 60–200 个</b>。而 GPU 有上万个执行单元，意味着它能同时处理上万个独立元素——只要问题规模够大，数量优势就彻底压过单线程劣势。反过来，问题只有几十个元素时 \(P\) 被迫很小，GPU 必输。</li>
+  <li>(a) <b>适合</b>：高算术强度（AI≈1024）、规整、连续访存、海量独立输出元素，是 GPU 的理想负载（第 23 章）。(b) <b>不适合</b>：只有 100 个元素，独立工作量太小，kernel 启动 + 搬运开销远超计算；CPU 上 std::sort 几微秒搞定（第 13 章会讲 GPU 排序的规模门槛）。(c) <b>不适合</b>：链表是随机指针追逐，访存不可合并、依赖链长（下一个节点地址依赖上一个的读取），无法数据并行；即使节点多也赢不了（第 17 章讲图遍历为何难）。(d) <b>适合但有保留</b>：GEMV 是带宽瓶颈（AI=1），GPU 靠 3350 GB/s 带宽仍远胜 CPU 的 400 GB/s；但单 token 的绝对计算量小，必须让权重常驻显存、且 batch 起来才划算（第 18 章）。(e) <b>适合</b>：\(O(N^2)=10^{10}\) 次独立的两两计算，高算术强度、规整、可 tiling，是第 20 章静电势的原型负载。</li>
+  <li>GPU 的 989 TFLOPS 是<b>官方 datasheet 直接公布的数字</b>，可追溯到厂商规格表，属于「引用官方规格」，不需要推断标注。CPU 的 8.19 TFLOPS 是<b>本系列用「64 核 × 64 FLOP/clk × 2.0 GHz」自行推算</b>的，其中核数、频率、AVX-512 宽度都是选取的假设值，且忽略了降频，属于推断，必须挂 <code>.infer</code>。要去掉标注，需要：① 引用一个<b>具体 CPU 型号</b>的官方规格；② 给出该型号在<b>明确频率与指令集</b>下的厂商公布峰值或可复现的测量出处；③ 说明是否含降频。换句话说，<b>「官方公布值」与「自行推算值」的诚实性待遇不同</b>，这是全系列的统一纪律（第 0 篇 §6）。</li>
+</ol>
+</div>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 1 章 Introduction</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>Amdahl, G. M. <i>Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities</i>. AFIPS 1967 — Amdahl 定律原始出处。</li>
+  <li>Gustafson, J. L. <i>Reevaluating Amdahl's Law</i>. CACM 1988 — 固定时间而非固定问题规模的另一种视角，第 21 章展开。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — kernel 启动语法、grid/block/thread 层级、Compute Capabilities。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA A100 / H100 / RTX 4090 官方 datasheet 与各架构白皮书 — §7 表中 GPU 侧全部数字的出处（同第 0 篇表 0-1、0-2）。</li>
+  <li>本仓库 <a href="../misc/collective-communication.html">集合通信零基础指南</a>、<a href="../deepseek-v4/v4pro-ridge-point.html">V4-Pro 账本</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a> — §7.4 的接续阅读。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> — 本章 Amdahl 表、PCIe 搬运账、习题 1/2/3 的独立复核。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c02-heterogeneous.html">第 2 章 Heterogeneous data parallel computing</a>——动手写第一个完整 CUDA 程序：host/device 内存管理、kernel 启动、错误检查、编译运行流程。配一个「N 与 blockDim → grid 划分」的交互 demo，把边界守卫的浪费算清楚，并把本章 §7.3 的 PCIe 账做成可拖的计算器。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 1 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var STEPS = 24, X0 = 240, SCALE = 600, MAXLANES = 8;
+  var step = 0, timer = null;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function fmt(x) {
+    if (!isFinite(x)) return '∞';
+    if (x >= 100) return x.toFixed(1);
+    if (x >= 1) return x.toFixed(3);
+    return x.toFixed(4);
+  }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function params() {
+    var s = parseInt(g('c01s-serial').value, 10) / 100;
+    var P = Math.pow(2, parseInt(g('c01s-workers').value, 10));
+    return { s: s, P: P, T: s + (1 - s) / P };
+  }
+
+  function render() {
+    var p = params();
+    txt('c01v-serial', (p.s * 100).toFixed(0) + '%');
+    txt('c01v-workers', String(p.P));
+
+    var sW = p.s * SCALE, pW = (1 - p.s) / p.P * SCALE;
+    var xSer = X0, xPar = X0 + sW;
+
+    set('c01dm-serial', 'x', xSer.toFixed(1));
+    set('c01dm-serial', 'width', Math.max(sW, 0.5).toFixed(1));
+    txt('c01dm-serialtxt', '时长 s = ' + p.s.toFixed(2) + '（宽度 ' + sW.toFixed(0) + 'px）');
+    set('c01dm-serialtxt', 'x', xSer.toFixed(1));
+
+    var lanes = '', n = Math.min(p.P, MAXLANES), laneH = 22, gap = 5, y0 = 138;
+    for (var i = 0; i < n; i++) {
+      var y = y0 + i * (laneH + gap);
+      lanes += '<rect x="' + xPar.toFixed(1) + '" y="' + y + '" width="' + Math.max(pW, 0.5).toFixed(1) + '" height="' + laneH + '" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.1" rx="3"/>';
+      lanes += '<text x="' + (X0 - 8) + '" y="' + (y + 15) + '" font-size="10" fill="#8a91a0" text-anchor="end">w' + i + '</text>';
+    }
+    if (p.P > MAXLANES) {
+      lanes += '<text x="' + (xPar + Math.max(pW, 0.5) + 10).toFixed(1) + '" y="' + (y0 + 40) + '" font-size="11" fill="#5a6272">… 共 ' + p.P + ' 条泳道</text>';
+    }
+    g('c01dm-lanes').innerHTML = lanes;
+    txt('c01dm-lanetxt', '每条泳道时长 (1−s)/P = ' + ((1 - p.s) / p.P).toFixed(4) + '（宽度 ' + pW.toFixed(1) + 'px）');
+    set('c01dm-lanetxt', 'x', xPar.toFixed(1));
+
+    var t = p.T * step / STEPS;
+    var cx = X0 + t * SCALE;
+    set('c01dm-cursor', 'x1', cx.toFixed(1)); set('c01dm-cursor', 'x2', cx.toFixed(1));
+    set('c01dm-cursordot', 'cx', cx.toFixed(1));
+    var phase = t < p.s ? '串行段' : (step >= STEPS ? '完成' : '并行段');
+    var active = t < p.s ? 1 : (step >= STEPS ? 0 : p.P);
+    txt('c01dm-cursortxt', 't=' + t.toFixed(3) + ' · ' + phase + ' · ' + active + ' worker');
+    set('c01dm-cursortxt', 'x', Math.min(cx + 6, 700).toFixed(1));
+
+    txt('c01dm-axend', 't=' + p.T.toFixed(3));
+    set('c01dm-axend', 'x', Math.min(X0 + p.T * SCALE, 856).toFixed(1));
+
+    var S = 1 / p.T, eff = S / p.P, cap = p.s > 0 ? 1 / p.s : Infinity;
+    var html = '';
+    html += card('总时长 T(P)', fmt(p.T), 's + (1−s)/P，归一化工作量 = 1');
+    html += card('加速比 S(P)', fmt(S), '相对单 worker', S >= 0.9 * cap && p.s > 0 ? 'warnv' : 'okv');
+    html += card('天花板 S_max', p.s > 0 ? fmt(cap) : '∞', 's = ' + (p.s * 100).toFixed(0) + '% → 1/s');
+    html += card('并行效率 S/P', (eff * 100).toFixed(2) + '%', P + ' 个 worker 中有效工作的比例', eff < 0.1 ? 'warnv' : '');
+    html += card('当前帧', step + ' / ' + STEPS, phase + '，' + active + ' 个 worker 在动');
+    html += card('距天花板', p.s > 0 ? (S / cap * 100).toFixed(1) + '%' : '—', '已拿到天花板的百分之几');
+    g('c01dm-out').innerHTML = html;
+
+    txt('c01dm-note', p.s === 0
+      ? '完全并行：没有橙色段，总时长随 P 线性下降，效率恒为 100%。这是理想情况，真实程序几乎不存在。'
+      : (S / cap > 0.9
+        ? '加速比已达天花板的 ' + (S / cap * 100).toFixed(0) + '%：继续增加 P 几乎无收益（绿色段已压到很窄，橙色段托住总时长）。此时唯一有效的方向是减小 s 本身——重构算法、消除串行依赖、或用 streams 把串行段与计算重叠。'
+        : '加速比尚未触顶：增加 P 仍有明显收益（绿色段还比较宽）。但注意效率已在下降——P 越大，闲置 worker 越多。把 s 滑块往右拖，观察天花板如何迅速压低。'));
+  }
+
+  function go(d) { step = Math.max(0, Math.min(STEPS, step + d)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c01p-play').textContent = '播放'; } }
+
+  g('c01p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c01p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c01p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c01p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= STEPS) step = 0;
+    g('c01p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= STEPS) { stop(); } else { go(1); } }, 220);
+  });
+  g('c01s-serial').addEventListener('input', render);
+  g('c01s-workers').addEventListener('input', render);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = { ideal: [0, 6], typical: [5, 6], heavy: [25, 6], half: [50, 6] };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c01s-serial').value = v[0]; g('c01s-workers').value = v[1];
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

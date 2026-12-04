@@ -1,0 +1,1773 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 10 章：Reduction——把「谁来加」从取模改成前缀，分歧就消失了</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 10 章：Reduction——把「谁来加」从取模改成前缀，分歧就消失了</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c09-histogram.html">← 9 直方图</a>
+  <a class="here">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和 →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a class="here">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a href="pmpp-c22-cluster.html">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 10 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 10 章 Reduction</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 / 0-2）、<a href="pmpp-c04-arch-scheduling.html">第 4 章</a>的 warp 与 SIMT 执行模型、<a href="pmpp-c05-memory-locality.html">第 5 章</a>的 shared memory bank、<a href="pmpp-c06-performance.html">第 6 章</a>的控制分歧、<a href="pmpp-c09-histogram.html">第 9 章</a>的输出冲突与原子操作。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>归约是<b>输出冲突类模式的极端情形</b>（N 个输入 → 1 个输出），也是全系列「改写索引表达式就能消灭分歧」的最干净案例。它的骨架直接长在 softmax、LayerNorm/RMSNorm、loss 求和、注意力分母、MoE 路由统计里；第 11 章的 scan 是它「保留全部前缀」的孪生版本。本章承诺的范围是<b>分歧最小化</b>与<b>work efficiency</b>。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 说清归约为什么必须要求<b>幺半群</b>（结合律 + 单位元），以及浮点加法<b>不满足结合律</b>带来的结果口径问题——那不是 bug，是定义；② 用<b>四步版本演进</b>把「树形归约怎样做到无分歧」讲到可复算：核心只有一行改动，把活跃线程条件从 <code>tid % (2*stride) == 0</code> 换成 <code>tid &lt; stride</code>，让活跃集合从<b>等差数列</b>变成<b>前缀连续</b>；③ 把分歧代价<b>枚举成数字</b>：blockDim=256 下交错版 47 个 warp-轮次<b>全部</b>分歧、发射 1504 个指令槽，顺序版只有 5 个分歧、384 个槽，加法次数却完全相同（255）；④ 交付一个并排步进 demo、一份完整可对照的 kernel（顺序寻址 + warp shuffle 收尾），以及 grid 级三种收尾的取舍表。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#what">归约是什么：输出冲突的极端情形</a></li>
+  <li><a href="#monoid">幺半群要求与浮点结合律陷阱</a></li>
+  <li><a href="#work">work / step 账：归约天然 work-efficient</a></li>
+  <li><a href="#evolve">版本演进四步：从取模到前缀</a></li>
+  <li><a href="#diverge">分歧代价的定量对照（枚举结果）</a></li>
+  <li><a href="#grid">grid 级归约的三种收尾</a></li>
+  <li><a href="#shuffle">warp shuffle 与 Volta+ 的同步口径</a></li>
+  <li><a href="#kernel">完整 kernel 与数值等价验证</a></li>
+  <li><a href="#demo">交互 demo：两种寻址并排步进</a></li>
+  <li><a href="#eng">工程侧栏：softmax / norm / CUB / Tensor Core</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a> · <a href="#refs">参考文献</a></li>
+</ol>
+</div>
+
+<h2 id="what">1. 归约是什么：输出冲突的极端情形</h2>
+
+<p>第 9 章的直方图是「N 个输入 → B 个输出」，冲突发生在<b>多个线程想写同一个 bin</b>。归约把这个情形推到极端：<b>B = 1</b>。N 个输入全部要落进同一个输出槽，如果每个线程都直接写，那就是 N 路写冲突——比直方图最坏情况还坏。</p>
+
+<p>但归约比直方图<b>好办得多</b>，原因只有一个：直方图的 bin 之间没有代数关系，而归约的运算符通常<b>可结合</b>。可结合意味着「先加谁」不影响最终结果，于是我们可以把 N 路冲突<b>重排成一棵二叉树</b>：每一轮只让一半线程动手，每个动手的线程吃掉一个邻居，冲突在树的结构里被彻底消解，<b>一次原子操作都不需要</b>。</p>
+
+<div class="formula">
+\[ \text{reduce}(x_0,\dots,x_{N-1}) = x_0 \oplus x_1 \oplus \cdots \oplus x_{N-1},\qquad \text{串行深度 } N-1 \;\longrightarrow\; \text{树形深度 } \lceil \log_2 N \rceil \]
+</div>
+
+<p>这就是归约的全部价值：<b>把一条长度 N 的串行依赖链，压成高度 log₂N 的树</b>。第 1 章的 Amdahl 定律告诉我们串行段是天花板，归约就是把这个天花板从 N 压到 log₂N 的标准手段。</p>
+
+<table>
+<tr><th>维度</th><th>第 9 章 直方图（N → B）</th><th>第 10 章 归约（N → 1）</th></tr>
+<tr><td>输出槽数</td><td>B 个 bin（几十到几千）</td><td>1 个</td></tr>
+<tr><td>冲突消解手段</td><td>私有副本 + 原子合并（<code>atomicAdd</code>）</td><td>树形重排，<b>无需原子</b>（block 内）</td></tr>
+<tr><td>对运算符的要求</td><td>无（计数是特例）</td><td><b>必须可结合</b>，最好有单位元</td></tr>
+<tr><td>串行深度</td><td>每 bin 的计数链</td><td>\(\lceil\log_2 N\rceil\)</td></tr>
+<tr><td>主要性能敌人</td><td>原子序列化、bin 分布不均</td><td><b>控制分歧</b>、bank conflict、同步次数</td></tr>
+<tr><td>结果确定性</td><td>整数计数确定；浮点原子不确定</td><td>树形顺序固定 → <b>逐次可复现</b>（但与串行顺序不同）</td></tr>
+</table>
+
+<div class="keypoint"><b>一句话：</b>归约不是「用原子操作把 N 个数加到一起」，而是「<b>利用结合律把写冲突重排成树</b>」。原子操作只在<b>跨 block</b> 的那一层才可能重新出现（§6），block 内部一次都不该有。</div>
+
+<p>常见的归约运算符远不止求和：<code>max</code>（softmax 的数值稳定项）、<code>min</code>、<code>sum</code>（loss、注意力分母、norm 的均值）、<code>sum of squares</code>（RMSNorm）、逻辑与/或（早停判断）、<code>argmax</code>（top-1 路由，需要把索引和值打包成一个可结合的二元组）。它们全都满足结合律，所以<b>同一套树形骨架可以复用</b>，只换运算符和单位元。这也是 CUB 把 <code>BlockReduce</code> 做成模板的原因（§10）。</p>
+
+<h2 id="monoid">2. 幺半群要求与浮点结合律陷阱</h2>
+
+<h3>2.1 为什么是幺半群，而不是「随便一个二元运算」</h3>
+
+<p>树形归约要成立，运算符 \(\oplus\) 必须满足两条：</p>
+
+<ol>
+  <li><b>结合律</b>：\((a \oplus b) \oplus c = a \oplus (b \oplus c)\)。没有它，「先加谁」会改变结果，树形重排就是<b>改算法</b>而不是<b>改执行顺序</b>。</li>
+  <li><b>单位元</b> \(e\)：\(a \oplus e = a\)。有它才能处理三类边界：① N 不是 blockDim 整数倍时的<b>补零线程</b>；② 空区间（某个 block 一个元素都没分到）；③ 归约的<b>初值</b>。加法的单位元是 0，乘法是 1，<code>max</code> 是 \(-\infty\)（或类型最小值），<code>min</code> 是 \(+\infty\)，逻辑与是 <code>true</code>。</li>
+</ol>
+
+<p>满足这两条的代数结构叫<b>幺半群</b>（monoid）。它比群少了「逆元」要求——归约不需要减法，所以幺半群就够了。第 11 章的 scan 同样建立在幺半群上；第 19 章多卡 All-Reduce 的 ring/tree 算法也是同一个代数结构的分布式版本（见 <a href="../misc/collective-communication.html">集合通信零基础指南</a>）。</p>
+
+<div class="box"><span class="bt">单位元的实践意义</span>本章所有 kernel 里的 <code>s[tid] = (i &lt; n) ? g_in[i] : 0.0f;</code> 不是「随手补个 0」，而是<b>用单位元把不足一个 block 的尾部补齐</b>，从而让 blockDim 可以恒取 2 的幂、让树形循环不必处理奇数长度。换成 <code>max</code> 归约时这里必须写 <code>-INFINITY</code>，写 0 就会把负数结果全部吃掉——这是换运算符时最容易漏改的一处。</div>
+
+<h3>2.2 浮点加法不满足结合律</h3>
+
+<p>整数加法在幺半群意义上完美（忽略溢出）。<b>浮点加法不满足结合律</b>：每一次加法都要舍入到目标精度的有效位数，舍入误差依赖于 operands 的量级比，所以换个括号位置就换个结果。</p>
+
+<div class="trap">并行归约的结果<b>不等于</b>串行 <code>for</code> 循环的结果，这不是 bug，是<b>口径</b>。IEEE-754 的加法是「精确相加后再舍入」，树形归约改变的是舍入发生的<b>位置与次数</b>。任何声称「GPU 归约和 CPU 逐位一致」的说法都是错的；正确的说法是「两者都在浮点误差界内，且树形通常<b>更准</b>」。写单元测试时不要用 <code>==</code>，要用相对容差，或者干脆用 fp64 做参考值。</div>
+
+<p>下面这个四元素反例可以在纸上算完，也可以用 numpy 逐位复核。取 fp32 数组 <code>[1e8, 1, -1e8, 1]</code>：fp32 在 1e8 附近的相邻可表示数间隔是 8，所以 <code>1e8 + 1</code> 舍入回 <code>1e8</code>，那个 1 被<b>整个吃掉</b>。</p>
+
+<pre><code class="language-python">import numpy as np
+a = np.array([1e8, 1.0, -1e8, 1.0], dtype=np.float32)
+ser = np.float32(0)
+for v in a:                       # 从左到右：((1e8+1)-1e8)+1
+    ser = np.float32(ser + v)
+tree = np.float32(np.float32(a[0]+a[1]) + np.float32(a[2]+a[3]))   # 两两配对
+print("serial =", float(ser), " tree =", float(tree),
+      " exact =", float(a.astype(np.float64).sum()))
+
+x = np.full(16, 0.1, dtype=np.float32)
+s = np.float32(0)
+for v in x: s = np.float32(s + v)
+def tree_sum(v):
+    v = v.copy()
+    while len(v) &gt; 1:
+        n = len(v)//2
+        v = np.array([np.float32(v[i]+v[i+n]) for i in range(n)], dtype=np.float32)
+    return v[0]
+t = tree_sum(x)
+print("0.1x16 serial =", repr(float(s)), "err =", abs(float(s)-1.6))
+print("0.1x16 tree   =", repr(float(t)), "err =", abs(float(t)-1.6))
+c = np.float32(0); k = np.float32(0)          # Kahan 补偿
+for v in x:
+    y = np.float32(v - c); tt = np.float32(k + y)
+    c = np.float32(np.float32(tt - k) - y); k = tt
+print("Kahan =", repr(float(k)), "err =", abs(float(k)-1.6))
+print("fp64 accumulate =", repr(float(np.sum(x, dtype=np.float64))))</code></pre>
+<p class="cap"><b>python3 / numpy 2.0.2 实际输出</b>（本机 darwin/arm64，未涉及任何 GPU）：</p>
+<pre><code class="language-plaintext">serial = 1.0  tree = 0.0  exact = 2.0
+0.1x16 serial = 1.600000262260437 err = 2.622604369229009e-07
+0.1x16 tree   = 1.600000023841858 err = 2.3841857821338408e-08
+Kahan = 1.600000023841858 err = 2.3841857821338408e-08
+fp64 accumulate = 1.600000023841858</code></pre>
+
+<p>三个读数：① 四元素反例里<b>串行得 1.0、树形得 0.0、精确值是 2.0</b>——两个都错，但错得不一样，谁也不比谁「正确」；② 16 个 0.1 相加，串行误差 2.62e-7，树形误差 2.38e-8，<b>树形准 11.0 倍</b>；③ Kahan 补偿与 fp64 累加都拿到 1.600000023841858，这是 fp32 输入下能达到的最好结果（0.1 本身在 fp32 里就不精确）。</p>
+
+<p>为什么树形通常更准？串行累加的误差界是 \(O(N)\cdot\varepsilon\cdot\sum|x_i|\)（每一步的舍入都叠加到同一个越来越大的累加器上），而平衡树的误差界是 \(O(\log_2 N)\cdot\varepsilon\cdot\sum|x_i|\)——<b>累加器只在同一量级的数之间相加</b>，大数吃小数的机会少得多。§8 会在 N=2²⁰ 的随机数据上把这件事量化。</p>
+
+<table>
+<tr><th>缓解手段</th><th>做法</th><th>代价</th><th>适用</th></tr>
+<tr><td>fp64 累加器</td><td>输入 fp32，<code>double acc</code>，最后转回 fp32</td><td>寄存器翻倍；消费卡 fp64 吞吐极低（见 <a href="pmpp-t0-overview.html#hw">表 0-1</a> 的架构差异）</td><td>需要与 CPU 参考值对齐、或 N 很大</td></tr>
+<tr><td>Kahan / Neumaier 补偿</td><td>额外维护一个「丢掉的低位」变量 <code>c</code></td><td>每元素 4 次浮点运算而非 1 次；<b>破坏结合律</b>，不能直接塞进树形 shuffle</td><td>串行段、或每线程的<b>线性</b>预累加阶段</td></tr>
+<tr><td>分块补偿</td><td>每线程先把自己负责的 per 个元素用 Kahan 加成 1 个部分和，再进树</td><td>只在<b>载入阶段</b>付补偿代价，树形部分保持纯加法</td><td>版本④（§4.4）的天然搭配</td></tr>
+<tr><td>固定树形 + 容差测试</td><td>不改算法，改<b>验收口径</b>：用相对容差而非逐位相等</td><td>零</td><td>绝大多数训练/推理场景</td></tr>
+</table>
+
+<div class="infer">「树形归约比串行更准」是<b>误差界层面的结论</b>（\(O(\log N)\) vs \(O(N)\)），不是对每一组输入都成立的逐点保证。存在刻意构造的输入让树形更差；本章 §8 的随机数据实测倾向（树形相对误差 ~2e-8，串行 ~4e-6）是<b>该组数据上的观察</b>，不是定理。工程上应当把它当作「通常更好」而非「一定更好」。</div>
+
+<h2 id="work">3. work / step 账：归约天然 work-efficient</h2>
+
+<p>并行算法有两个独立的成本维度，第 11 章会把它们讲透，这里先立规矩：</p>
+
+<ul>
+  <li><b>work</b>：总共做了多少次基本运算。它决定<b>吞吐</b>与能耗，对应「需要多少个处理器·时间单位」。</li>
+  <li><b>step</b>（depth / span）：最长依赖链上有多少轮。它决定<b>延迟</b>，对应「无限多处理器时最少要多久」。</li>
+</ul>
+
+<p>一个算法叫 <b>work-efficient</b>，如果它的 work 与最好的串行算法<b>同阶</b>。归约的串行 work 是 N−1 次加法（N 个数合并成 1 个，每次合并减少 1 个数，必须合并 N−1 次）。平衡树每轮把候选数减半，第 r 轮做 N/2ʳ 次加法，总 work：</p>
+
+<div class="formula">
+\[ W_{\text{reduce}} = \sum_{r=1}^{\log_2 N} \frac{N}{2^r} = N - 1,\qquad S_{\text{reduce}} = \log_2 N \]
+</div>
+
+<p><b>一模一样。</b>树形归约没有多做任何一次加法——它只是把同样 N−1 次加法<b>重排</b>成 log₂N 轮。这是归约与 scan 的关键分野：Hillis-Steele 版本的 inclusive scan 每轮让<b>每个</b>元素都做一次加法，work 是 \(N\log_2 N - (N-1)\)，比串行多了近 log₂N 倍。</p>
+
+<pre><code class="language-python">import math
+for n in (8, 16, 1024, 2**20):
+    steps = int(math.log2(n))
+    red = n - 1                      # 树形归约
+    hs  = n*steps - (n - 1)          # Hillis-Steele inclusive scan
+    bl  = 2*(n - 1)                  # Blelloch up-sweep + down-sweep
+    print(f"N={n:8d} steps={steps:2d} reduction_work={red:8d} "
+          f"Hillis-Steele_work={hs:9d} Blelloch_work={bl:8d} HS/red={hs/red:6.2f}")</code></pre>
+<p class="cap"><b>python3 实际输出</b>，与 <code>scripts/pmpp_checks.py</code> 的 <code>sec_scan()</code> 完全一致（该函数已断言 <code>8*3-7 == 17</code> 与 <code>2*7 == 14</code>）：</p>
+<pre><code class="language-plaintext">N=       8 steps= 3 reduction_work=       7 Hillis-Steele_work=       17 Blelloch_work=      14 HS/red=  2.43
+N=      16 steps= 4 reduction_work=      15 Hillis-Steele_work=       49 Blelloch_work=      30 HS/red=  3.27
+N=    1024 steps=10 reduction_work=    1023 Hillis-Steele_work=     9217 Blelloch_work=    2046 HS/red=  9.01
+N= 1048576 steps=20 reduction_work= 1048575 Hillis-Steele_work= 19922945 Blelloch_work= 2097150 HS/red= 19.00</code></pre>
+
+<table>
+<tr><th>N</th><th>归约 work（加法次数）</th><th>归约 step</th><th>Hillis-Steele scan work</th><th>HS / 归约</th><th>Blelloch scan work</th></tr>
+<tr><td>8</td><td><b>7</b></td><td><b>3</b></td><td>17</td><td>2.43×</td><td>14（6 步）</td></tr>
+<tr><td>16</td><td><b>15</b></td><td><b>4</b></td><td>49</td><td>3.27×</td><td>30（8 步）</td></tr>
+<tr><td>1024</td><td><b>1023</b></td><td><b>10</b></td><td>9217</td><td>9.01×</td><td>2046（20 步）</td></tr>
+<tr><td>2²⁰ = 1048576</td><td><b>1048575</b></td><td><b>20</b></td><td>19922945</td><td>19.00×</td><td>2097150（40 步）</td></tr>
+</table>
+
+<div class="keypoint"><b>归约天然 work-efficient，scan 不一定。</b>原因是归约<b>丢弃</b>中间结果（每轮有一半槽位作废），而 scan 必须<b>保留</b>全部 N 个前缀。丢弃让归约的每轮工作量减半，保留让 Hillis-Steele 的每轮工作量恒定。第 11 章的 Blelloch scan 用「up-sweep 归约 + down-sweep 下发」把 work 拉回 2(N−1)，代价是步数翻倍——<b>work 与 step 的取舍在那里才是真问题，在归约这里不是</b>。</div>
+
+<h3>3.1 但归约几乎总是带宽瓶颈，work 账不是性能账</h3>
+
+<p>work-efficient 不等于快。归约的算术强度低到尘埃里：读 N 个 fp32 = 4N 字节，做 N−1 次加法 ≈ N FLOP，所以</p>
+
+<div class="formula">
+\[ \mathrm{AI}_{\text{reduce}} = \frac{N-1}{4N} \;\xrightarrow{N\to\infty}\; 0.25\ \text{FLOP/Byte} \]
+</div>
+
+<p>对照 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4.4</a> 的脊点（FP32：A100 9.56、H100 20.0、RTX 4090 81.9 FLOP/B），归约的 AI 比脊点低 <b>38.2× / 80× / 327.6×</b>。结论：<b>归约的性能下界完全由显存带宽决定</b>，算力峰值无关。用表 0-2 的带宽直接算时间下界（输入 = 4N 字节，只读一遍，输出可忽略）：</p>
+
+<table>
+<tr><th>N（fp32）</th><th>字节数</th><th>A100 SXM4（2039 GB/s）</th><th>H100 SXM5（3350 GB/s）</th><th>RTX 4090（1008 GB/s）</th></tr>
+<tr><td>2²⁰</td><td>4.0 MiB</td><td>2.06 µs</td><td>1.25 µs</td><td>4.16 µs</td></tr>
+<tr><td>2²⁴</td><td>64.0 MiB</td><td>32.91 µs</td><td>20.03 µs</td><td>66.58 µs</td></tr>
+<tr><td>2²⁸</td><td>1024.0 MiB</td><td>526.60 µs</td><td>320.52 µs</td><td>1065.22 µs</td></tr>
+</table>
+
+<div class="infer">这张表是<b>带宽下界</b>，不是实测时间，也不是「能达到」的时间。它假设输入只从显存读一遍、无重复访存、无 launch 开销、带宽跑满官方峰值。真实 kernel 还要加上 launch 开销（量级为微秒，随驱动与平台变化，本机无 CUDA 工具链无法测量）、尾部 block 的不饱和、以及 grid 收尾的额外一遍。N=2²⁰ 时下界只有 1–4 µs，<b>与 launch 开销同量级</b>——所以小 N 的归约几乎总是被启动开销主导，这时候优化分歧毫无意义，该做的是<b>把它融进上游 kernel</b>（§10）。</div>
+
+<h2 id="evolve">4. 版本演进四步：从取模到前缀</h2>
+
+<p>本节是本章的骨架。四个版本算的是<b>同一件事</b>（block 内 N 个 fp32 求和），加法次数都是 blockDim−1，差别只在<b>谁在什么时候动手</b>。这条演进路线的公开出处是 NVIDIA 官方技术报告 Mark Harris《Optimizing Parallel Reduction in CUDA》（见 §13），本章的枚举、图与 demo 为原创复核。</p>
+
+<p>所有版本共用同一段载入前缀（为便于单独阅读，下面每个版本仍完整写出）：</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · 未编译未运行（本机 darwin/arm64 无 nvcc）
+// 共用载入前缀：extern __shared__ float s[]; 启动时给 blockDim.x * sizeof(float)
+int tid = threadIdx.x;
+int i   = blockIdx.x * blockDim.x + tid;
+s[tid]  = (i &lt; n) ? g_in[i] : 0.0f;   // 单位元补齐尾部
+__syncthreads();                       // 载入与树之间必须有一次全 block 屏障</code></pre>
+
+<h3>4.1 版本①：朴素相邻配对——手写展开 + 取模 + 分歧</h3>
+
+<p>最直觉的想法：让偶数线程把右邻居加进来，然后「再让一半线程动手」。第一版往往是这样手写的：</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · 版本① 朴素相邻配对（未编译未运行）
+__global__ void reduce_v1(const float* g_in, float* g_out, int n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    int i   = blockIdx.x * blockDim.x + tid;
+    s[tid]  = (i &lt; n) ? g_in[i] : 0.0f;
+    __syncthreads();
+
+    if (tid % 2 == 0) s[tid] += s[tid + 1];   // 第 1 轮：偶数线程吃右邻居
+    __syncthreads();
+    if (tid % 4 == 0) s[tid] += s[tid + 2];   // 第 2 轮：条件开始膨胀
+    __syncthreads();
+    if (tid % 8 == 0) s[tid] += s[tid + 4];   // 第 3 轮：再抄一遍……
+    __syncthreads();
+    // blockDim = 256 要手写 8 轮，每轮都是「取模 + 分支」
+    if (tid == 0) g_out[blockIdx.x] = s[0];
+}</code></pre>
+
+<p><b>三个问题，按严重程度排：</b></p>
+
+<ol>
+  <li><b>warp 内严重分歧。</b><code>tid % 2 == 0</code> 让每条 warp 的 32 个 lane 里<b>恰好 16 个走 then、16 个走 else</b>。SIMT 硬件必须把两条路径<b>串行</b>执行（第 4、6 章）：先发射 then 路径（一半 lane 被 mask 掉），再发射 else 路径。一条本来 1 个指令槽的加法，变成 2 条路径的调度开销，而<b>有效计算只占一半槽位</b>。</li>
+  <li><b>取模昂贵。</b><code>%</code> 是变量除法（<code>2*stride</code> 不是编译期常量），GPU 上整数除法/取模要展开成十几条指令。它出现在<b>每一轮、每个线程</b>上，是纯粹的浪费。</li>
+  <li><b>不可维护。</b>手写 8 轮意味着 blockDim 一变就要重写，而且极易漏掉 <code>__syncthreads()</code>。</li>
+</ol>
+
+<div class="trap">「shared memory bank conflict」常被顺手安到版本①头上，但<b>枚举下来它其实没有 conflict</b>：<code>tid % 2 == 0</code> 时活跃 lane 是 0,2,4,…,30，读 <code>s[tid]</code> 落在 bank 0,2,…,30（16 个互不相同），读 <code>s[tid+1]</code> 落在 bank 1,3,…,31（也互不相同）。版本①的病是<b>分歧 + 取模</b>，bank conflict 是下一节那个「去掉取模」的改写才引入的。把两种病混为一谈，就会改错地方。</div>
+
+<h3>4.2 版本②：交错寻址——stride 倍增，两种写法各犯一种病</h3>
+
+<p>把手写展开收进循环，stride 从 1 开始倍增。这是「交错寻址」（interleaved addressing）：活跃线程的下标是<b>等差数列</b> 0, 2s, 4s, …，在数组里<b>交错分布</b>。</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · 版本②A 交错寻址 + 取模（分歧仍在，未编译未运行）
+__global__ void reduce_v2a(const float* g_in, float* g_out, int n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    int i   = blockIdx.x * blockDim.x + tid;
+    s[tid]  = (i &lt; n) ? g_in[i] : 0.0f;
+    __syncthreads();
+
+    for (int stride = 1; stride &lt; blockDim.x; stride *= 2) {
+        if (tid % (2 * stride) == 0) {        // 活跃集合 = 等差数列，不是前缀
+            s[tid] += s[tid + stride];
+        }
+        __syncthreads();
+    }
+    if (tid == 0) g_out[blockIdx.x] = s[0];
+}
+
+// 教学简化示意 · 版本②B 去掉取模的常见改写（无分歧，但 bank conflict）
+__global__ void reduce_v2b(const float* g_in, float* g_out, int n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    int i   = blockIdx.x * blockDim.x + tid;
+    s[tid]  = (i &lt; n) ? g_in[i] : 0.0f;
+    __syncthreads();
+
+    for (int stride = 1; stride &lt; blockDim.x; stride *= 2) {
+        int index = 2 * stride * tid;         // 活跃线程变成前缀 0 .. blockDim/(2s)-1
+        if (index &lt; blockDim.x) {
+            s[index] += s[index + stride];    // 但访存下标是等差的 -> bank 撞车
+        }
+        __syncthreads();
+    }
+    if (tid == 0) g_out[blockIdx.x] = s[0];
+}</code></pre>
+
+<p><b>②A 的病：</b>分歧一点没少。stride=1 时每 warp 16/32 活跃；stride=2 时 8/32；stride=4 时 4/32……<b>活跃比例每轮减半，但每条 warp 都还有活跃 lane</b>，所以每条 warp 每轮都要走两条路径。取模也还在。</p>
+
+<p><b>②B 的病：</b>它把「谁来加」从取模改成乘法，活跃线程集合变成了<b>前缀</b>——分歧<b>确实消失了</b>。但代价转移到了访存：线程 tid 访问的下标是 <code>2*stride*tid</code>，一条 warp 内 32 个连续 tid 对应的下标是<b>等差数列</b>，落到 32 个 bank 上就会撞车。fp32 下 bank = 下标 % 32，于是：</p>
+
+<div class="formula">
+\[ \text{②B 的冲突路数} = \left\lceil \frac{L \cdot \gcd(2s,\,32)}{32} \right\rceil,\qquad L = \text{该 warp 内活跃 lane 数} \]
+</div>
+
+<p>枚举结果（fp32，32 bank，bank = 下标 % 32；「不同 bank 数」指一条 warp 的活跃 lane 实际触碰到的 bank 个数）：</p>
+
+<table>
+<tr><th>stride s</th><th>②B 活跃线程数<br>(blockDim=256)</th><th>warp 0 活跃 lane</th><th>不同 bank 数</th><th>冲突路数<br>(BD=256)</th><th>冲突路数<br>(BD=1024)</th><th>②A 冲突</th><th>③ 顺序寻址冲突</th></tr>
+<tr><td>1</td><td>128</td><td>32</td><td>16</td><td>2-way</td><td>2-way</td><td>无</td><td>无</td></tr>
+<tr><td>2</td><td>64</td><td>32</td><td>8</td><td>4-way</td><td>4-way</td><td>无</td><td>无</td></tr>
+<tr><td>4</td><td>32</td><td>32</td><td>4</td><td>8-way</td><td>8-way</td><td>无</td><td>无</td></tr>
+<tr><td>8</td><td>16</td><td>16</td><td>2</td><td>8-way</td><td>16-way</td><td>无</td><td>无</td></tr>
+<tr><td>16</td><td>8</td><td>8</td><td>1</td><td>8-way</td><td><b>32-way</b></td><td>无</td><td>无</td></tr>
+<tr><td>32</td><td>4</td><td>4</td><td>1</td><td>4-way</td><td>16-way</td><td>无</td><td>无</td></tr>
+<tr><td>64</td><td>2</td><td>2</td><td>1</td><td>2-way</td><td>8-way</td><td>无</td><td>无</td></tr>
+</table>
+
+<p>读法：blockDim=1024、s=16 时，活跃线程恰好 32 个（tid 0..31），下标 <code>32*tid</code> 全部落在 <b>bank 0</b>——一次 32-way 冲突，shared memory 访问被串行化成 32 拍。这就是「stride 大时 bank conflict 严重」的准确含义：<b>它属于②B 这种「前缀线程 + 等差下标」的写法</b>，而不是②A。bank 机制本身见 <a href="pmpp-c05-memory-locality.html">第 5 章</a>。</p>
+
+<div class="keypoint"><b>版本②的教训：</b>分歧与 bank conflict 是<b>两个独立的病</b>，分别由「线程活跃集合的形状」和「访存下标的形状」决定。②A 线程集合等差（分歧）但下标连续（无冲突）；②B 线程集合前缀（无分歧）但下标等差（冲突）。<b>要同时治好，必须让两者都连续</b>——这正是版本③。</div>
+
+<h3>4.3 版本③：顺序寻址——本章的核心改写</h3>
+
+<p>改动只有两处：stride 从 <code>blockDim/2</code> 开始<b>减半</b>（而不是从 1 倍增），活跃条件从取模改成 <code>tid &lt; stride</code>。</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · 版本③ 顺序寻址（本章核心改写，未编译未运行）
+// 要求 blockDim.x 是 2 的幂；否则 stride 减半会漏掉元素
+__global__ void reduce_v3(const float* g_in, float* g_out, int n) {
+    extern __shared__ float s[];
+    int tid = threadIdx.x;
+    int i   = blockIdx.x * blockDim.x + tid;
+    s[tid]  = (i &lt; n) ? g_in[i] : 0.0f;
+    __syncthreads();
+
+    for (int stride = blockDim.x / 2; stride &gt; 0; stride &gt;&gt;= 1) {
+        if (tid &lt; stride) {                   // 活跃集合 = 前缀 [0, stride)
+            s[tid] += s[tid + stride];        // 两个操作数下标都连续
+        }
+        __syncthreads();
+    }
+    if (tid == 0) g_out[blockIdx.x] = s[0];
+}</code></pre>
+
+<p><b>为什么这一行就消灭了分歧？</b>因为 warp 是按 tid <b>连续切分</b>的：warp w 覆盖 tid ∈ [32w, 32w+32)。活跃集合是前缀 [0, stride)，于是对任意一条 warp，只有三种可能：</p>
+
+<ul>
+  <li><code>32w + 32 ≤ stride</code> → 整条 warp <b>全活跃</b>，一条路径，32/32 槽位有效；</li>
+  <li><code>32w ≥ stride</code> → 整条 warp <b>全空闲</b>，硬件直接跳过，<b>不发射任何指令</b>；</li>
+  <li><code>32w &lt; stride &lt; 32w+32</code> → 只有<b>跨越 stride 边界的那一条</b> warp 部分活跃。</li>
+</ul>
+
+<p>第三种情况每轮<b>至多一条 warp</b>，而且只在 <code>stride &lt; 32</code> 的尾部轮次出现。换句话说：<b>stride ≥ 32 的轮次零分歧</b>；stride &lt; 32 的尾部轮次仍有 warp 内分歧，但那部分正好是版本④用 warp shuffle 接管的部分（§4.4、§7）。</p>
+
+<div class="trap">「顺序寻址 = 全程零分歧」是<b>不准确</b>的口号。准确表述是：<b>活跃线程集合前缀连续 ⇒ 分歧 warp 数从「每轮全部 warp」降到「每轮至多 1 条」，且当 stride ≥ warpSize 时为零</b>。blockDim=256 的 8 轮里，前 3 轮（stride 128/64/32）零分歧，后 5 轮各 1 条分歧 warp。把这句话记准，才不会在 blockDim=32 的小 kernel 上困惑「为什么改了还是分歧」——因为那时<b>每一轮</b> stride 都小于 32。</div>
+
+<p>同时，访存下标也治好了：活跃线程 tid ∈ [0, stride) 读 <code>s[tid]</code>（bank = tid % 32，连续 32 个 lane 覆盖 32 个不同 bank）和 <code>s[tid+stride]</code>（bank = (tid+stride) % 32，同样连续）。<b>两次访问各自无冲突</b>，对任意 stride 都成立（表见 §4.2 最后一列）。</p>
+
+<h4>N=16 手算：三轮活跃线程集合与 bank 落点</h4>
+
+<p>取教学数组 <code>x = [1,2,…,16]</code>，blockDim=16，总和 136。顺序寻址 stride = 8 → 4 → 2 → 1，共 4 轮；下面把前 3 轮逐槽写出来（第 4 轮只剩槽 0）。</p>
+
+<table>
+<tr><th>轮</th><th>stride</th><th>活跃线程集合</th><th>执行的动作</th><th>轮末前缀槽位的值</th><th>读 s[tid] 的 bank</th><th>读 s[tid+stride] 的 bank</th></tr>
+<tr><td>1</td><td>8</td><td>{0,1,2,3,4,5,6,7}</td><td>s[0]+=s[8] … s[7]+=s[15]</td><td>[10,12,14,16,18,20,22,24]</td><td>0–7</td><td>8–15</td></tr>
+<tr><td>2</td><td>4</td><td>{0,1,2,3}</td><td>s[0]+=s[4] … s[3]+=s[7]</td><td>[28,32,36,40]</td><td>0–3</td><td>4–7</td></tr>
+<tr><td>3</td><td>2</td><td>{0,1}</td><td>s[0]+=s[2], s[1]+=s[3]</td><td>[64,72]</td><td>0–1</td><td>2–3</td></tr>
+<tr><td>4</td><td>1</td><td>{0}</td><td>s[0]+=s[1]</td><td>[136]</td><td>0</td><td>1</td></tr>
+</table>
+
+<p>逐轮核对：第 1 轮 1+9=10、2+10=12、3+11=14、4+12=16、5+13=18、6+14=20、7+15=22、8+16=24，前缀和 10+12+14+16+18+20+22+24 = <b>136</b>（总量守恒）。第 2 轮 10+18=28、12+20=32、14+22=36、16+24=40，和 136。第 3 轮 28+36=64、32+40=72，和 136。第 4 轮 64+72=136。<b>bank 落点全部互不相同</b>，因为活跃集合与两个操作数下标都是连续区间。</p>
+
+<p>对照交错寻址（stride 1 → 2 → 4 → 8）：第 1 轮活跃 {0,2,4,6,8,10,12,14}，偶数槽变成 [3,7,11,15,19,23,27,31]；第 2 轮活跃 {0,4,8,12}，得 [10,26,42,58]；第 3 轮活跃 {0,8}，得 [36,100]；第 4 轮活跃 {0}，得 136。<b>最终结果相同，中间部分和的分布完全不同</b>——这就是「不变量」的差别，也是 demo 每帧要标注的东西。</p>
+
+<pre><code class="language-python">import numpy as np
+x = np.arange(1, 17, dtype=np.int64)
+def seq_tree(a):
+    s = a.copy(); n = len(s); log = []
+    while n &gt; 1:
+        n //= 2
+        s[:n] += s[n:2*n]                 # 活跃线程 = 前缀 [0, n)
+        log.append(s[:n].copy())
+    return int(s[0]), log
+def int_tree(a):
+    s = a.copy(); N = len(s); st = 1; log = []
+    while st &lt; N:
+        idx = np.arange(0, N, 2*st)       # 活跃线程 = 等差数列
+        s[idx] += s[idx+st]
+        log.append((idx.copy(), s[idx].copy())); st *= 2
+    return int(s[0]), log
+r1, l1 = seq_tree(x); r2, l2 = int_tree(x)
+print("input :", x.tolist(), "sum =", int(x.sum()))
+for i, p in enumerate(l1, 1): print(f"seq round {i}: {p.tolist()}")
+for i, (idx, p) in enumerate(l2, 1): print(f"int round {i}: slots {idx.tolist()} &lt;- {p.tolist()}")
+print("seq =", r1, "int =", r2, "equal:", r1 == r2 == 136)</code></pre>
+<p class="cap"><b>python3 / numpy 2.0.2 实际输出</b>：</p>
+<pre><code class="language-plaintext">input : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] sum = 136
+seq round 1: [10, 12, 14, 16, 18, 20, 22, 24]
+seq round 2: [28, 32, 36, 40]
+seq round 3: [64, 72]
+seq round 4: [136]
+int round 1: slots [0, 2, 4, 6, 8, 10, 12, 14] &lt;- [3, 7, 11, 15, 19, 23, 27, 31]
+int round 2: slots [0, 4, 8, 12] &lt;- [10, 26, 42, 58]
+int round 3: slots [0, 8] &lt;- [36, 100]
+int round 4: slots [0] &lt;- [136]
+seq = 136 int = 136 equal: True</code></pre>
+
+<div class="fig">
+<svg id="c10f1-svg" font-size="12" viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="N=8 归约在交错寻址与顺序寻址下的槽位演化对照">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">N=8 归约：交错寻址 vs 顺序寻址的槽位演化</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">每格 = 一个 shared memory 槽位（fp32，bank = 下标 % 32）；绿 = 本轮写入，灰 = 已失效</text>
+
+  <text x="20" y="70" font-size="13" font-weight="bold" fill="#e8862a">② 交错寻址：stride 1 → 2 → 4</text>
+  <text x="470" y="70" font-size="13" font-weight="bold" fill="#2f9e63">③ 顺序寻址：stride 4 → 2 → 1</text>
+
+  <text x="102" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t0</text>
+  <text x="148" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t1</text>
+  <text x="194" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t2</text>
+  <text x="240" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t3</text>
+  <text x="286" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t4</text>
+  <text x="332" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t5</text>
+  <text x="378" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t6</text>
+  <text x="424" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t7</text>
+  <text x="552" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t0</text>
+  <text x="598" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t1</text>
+  <text x="644" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t2</text>
+  <text x="690" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t3</text>
+  <text x="736" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t4</text>
+  <text x="782" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t5</text>
+  <text x="828" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t6</text>
+  <text x="874" y="90" font-size="11" fill="#8a91a0" text-anchor="middle">t7</text>
+
+  <text x="20" y="120" font-size="11" fill="#5a6272">初始</text>
+  <rect x="80" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="102" y="120" fill="#163a86" text-anchor="middle">1</text>
+  <rect x="126" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="148" y="120" fill="#163a86" text-anchor="middle">2</text>
+  <rect x="172" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="194" y="120" fill="#163a86" text-anchor="middle">3</text>
+  <rect x="218" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="240" y="120" fill="#163a86" text-anchor="middle">4</text>
+  <rect x="264" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="286" y="120" fill="#163a86" text-anchor="middle">5</text>
+  <rect x="310" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="332" y="120" fill="#163a86" text-anchor="middle">6</text>
+  <rect x="356" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="378" y="120" fill="#163a86" text-anchor="middle">7</text>
+  <rect x="402" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="424" y="120" fill="#163a86" text-anchor="middle">8</text>
+
+  <text x="20" y="182" font-size="11" fill="#5a6272">r1 s=1</text>
+  <rect x="80" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="102" y="182" fill="#1f7a49" text-anchor="middle">3</text>
+  <rect x="126" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="148" y="182" fill="#a8aebc" text-anchor="middle">2</text>
+  <rect x="172" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="194" y="182" fill="#1f7a49" text-anchor="middle">7</text>
+  <rect x="218" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="240" y="182" fill="#a8aebc" text-anchor="middle">4</text>
+  <rect x="264" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="286" y="182" fill="#1f7a49" text-anchor="middle">11</text>
+  <rect x="310" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="332" y="182" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="356" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="378" y="182" fill="#1f7a49" text-anchor="middle">15</text>
+  <rect x="402" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="424" y="182" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="20" y="244" font-size="11" fill="#5a6272">r2 s=2</text>
+  <rect x="80" y="224" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="102" y="244" fill="#1f7a49" text-anchor="middle">10</text>
+  <rect x="126" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="148" y="244" fill="#a8aebc" text-anchor="middle">2</text>
+  <rect x="172" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="194" y="244" fill="#a8aebc" text-anchor="middle">7</text>
+  <rect x="218" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="240" y="244" fill="#a8aebc" text-anchor="middle">4</text>
+  <rect x="264" y="224" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="286" y="244" fill="#1f7a49" text-anchor="middle">26</text>
+  <rect x="310" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="332" y="244" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="356" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="378" y="244" fill="#a8aebc" text-anchor="middle">15</text>
+  <rect x="402" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="424" y="244" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="20" y="306" font-size="11" fill="#5a6272">r3 s=4</text>
+  <rect x="80" y="286" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="102" y="306" font-size="12" font-weight="bold" fill="#1f7a49" text-anchor="middle">36</text>
+  <rect x="126" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="148" y="306" fill="#a8aebc" text-anchor="middle">2</text>
+  <rect x="172" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="194" y="306" fill="#a8aebc" text-anchor="middle">7</text>
+  <rect x="218" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="240" y="306" fill="#a8aebc" text-anchor="middle">4</text>
+  <rect x="264" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="286" y="306" fill="#a8aebc" text-anchor="middle">26</text>
+  <rect x="310" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="332" y="306" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="356" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="378" y="306" fill="#a8aebc" text-anchor="middle">15</text>
+  <rect x="402" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="424" y="306" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="552" y="120" fill="#163a86" text-anchor="middle">1</text>
+  <rect x="530" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="598" y="120" fill="#163a86" text-anchor="middle">2</text>
+  <rect x="576" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="644" y="120" fill="#163a86" text-anchor="middle">3</text>
+  <rect x="622" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="690" y="120" fill="#163a86" text-anchor="middle">4</text>
+  <rect x="668" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="736" y="120" fill="#163a86" text-anchor="middle">5</text>
+  <rect x="714" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="782" y="120" fill="#163a86" text-anchor="middle">6</text>
+  <rect x="760" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="828" y="120" fill="#163a86" text-anchor="middle">7</text>
+  <rect x="806" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="874" y="120" fill="#163a86" text-anchor="middle">8</text>
+  <rect x="852" y="100" width="44" height="30" fill="#eef3fc" stroke="#2456c4" stroke-width="1.1"/>
+  <text x="470" y="120" font-size="11" fill="#5a6272">初始</text>
+
+  <text x="470" y="182" font-size="11" fill="#5a6272">r1 s=4</text>
+  <rect x="530" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="552" y="182" fill="#1f7a49" text-anchor="middle">6</text>
+  <rect x="576" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="598" y="182" fill="#1f7a49" text-anchor="middle">8</text>
+  <rect x="622" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="644" y="182" fill="#1f7a49" text-anchor="middle">10</text>
+  <rect x="668" y="162" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="690" y="182" fill="#1f7a49" text-anchor="middle">12</text>
+  <rect x="714" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="736" y="182" fill="#a8aebc" text-anchor="middle">5</text>
+  <rect x="760" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="782" y="182" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="806" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="828" y="182" fill="#a8aebc" text-anchor="middle">7</text>
+  <rect x="852" y="162" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="874" y="182" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="470" y="244" font-size="11" fill="#5a6272">r2 s=2</text>
+  <rect x="530" y="224" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="552" y="244" fill="#1f7a49" text-anchor="middle">16</text>
+  <rect x="576" y="224" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="598" y="244" fill="#1f7a49" text-anchor="middle">20</text>
+  <rect x="622" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="644" y="244" fill="#a8aebc" text-anchor="middle">10</text>
+  <rect x="668" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="690" y="244" fill="#a8aebc" text-anchor="middle">12</text>
+  <rect x="714" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="736" y="244" fill="#a8aebc" text-anchor="middle">5</text>
+  <rect x="760" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="782" y="244" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="806" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="828" y="244" fill="#a8aebc" text-anchor="middle">7</text>
+  <rect x="852" y="224" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="874" y="244" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="470" y="306" font-size="11" fill="#5a6272">r3 s=1</text>
+  <rect x="530" y="286" width="44" height="30" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4"/>
+  <text x="552" y="306" font-size="12" font-weight="bold" fill="#1f7a49" text-anchor="middle">36</text>
+  <rect x="576" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="598" y="306" fill="#a8aebc" text-anchor="middle">20</text>
+  <rect x="622" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="644" y="306" fill="#a8aebc" text-anchor="middle">10</text>
+  <rect x="668" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="690" y="306" fill="#a8aebc" text-anchor="middle">12</text>
+  <rect x="714" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="736" y="306" fill="#a8aebc" text-anchor="middle">5</text>
+  <rect x="760" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="782" y="306" fill="#a8aebc" text-anchor="middle">6</text>
+  <rect x="806" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="828" y="306" fill="#a8aebc" text-anchor="middle">7</text>
+  <rect x="852" y="286" width="44" height="30" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="874" y="306" fill="#a8aebc" text-anchor="middle">8</text>
+
+  <text x="20" y="340" font-size="11" fill="#5a6272">活跃线程：{0,2,4,6} → {0,4} → {0}</text>
+  <text x="470" y="340" font-size="11" fill="#5a6272">活跃线程：{0..3} → {0,1} → {0}</text>
+  <text x="20" y="362" font-size="11" fill="#b3261e">等差集合：每条 warp 都有活跃与空闲 lane</text>
+  <text x="470" y="362" font-size="11" fill="#1f7a49">前缀集合：warp 要么全活跃要么全空闲</text>
+  <text x="450" y="386" font-size="11" fill="#5a6272" text-anchor="middle">绿格 = 本轮执行 s[i] += s[i+stride] 的线程；灰格 = 上一轮遗留、本轮起不再被读取的槽位</text>
+</svg>
+</div>
+<p class="cap"><b>图 10-1</b>｜N=8 的槽位演化对照（教学缩放，真实 warp 是 32 线程，见 §5）。左：交错寻址，有效部分和<b>散落在偶数槽 / 4 的倍数槽</b>，活跃线程是等差数列；右：顺序寻址，有效部分和<b>始终挤在前缀</b>，活跃线程是连续区间。两边加法次数都是 7、最终结果都是 36，差别只在「活跃集合的形状」。灰格里的数字是<b>历史残留</b>，硬件不会再读它们——这也是为什么顺序寻址的不变量可以简洁地写成「前 k 个槽各持若干元素之和」。</p>
+
+<h3>4.4 版本④：首载入即归约 + 循环展开 + warp 级收尾</h3>
+
+<p>版本③已经无分歧（stride ≥ 32 时）、无 bank conflict，但还有三笔浪费：</p>
+
+<ol>
+  <li><b>grid 太大。</b>每线程只载入 1 个元素，N=1024、blockDim=256 就要 4 个 block。而<b>载入本身就能顺手做一半的加法</b>：让每线程读 2 个元素、在寄存器里先加起来，grid 立刻减半，且这一半加法<b>完全无分歧、无同步、无 shared memory</b>。</li>
+  <li><b>尾部轮次的同步是白付的。</b>stride &lt; 32 之后，所有活跃线程都在 <b>warp 0</b> 里。warp 内是 SIMT 锁步的，<code>__syncthreads()</code>（全 block 屏障）在这几轮纯属浪费——用 warp shuffle 直接在寄存器里传值即可（§7）。</li>
+  <li><b>循环开销。</b>stride 减半的循环在编译期就能完全展开（blockDim 是模板常量），省掉循环计数、比较、分支。</li>
+</ol>
+
+<pre><code class="language-cpp">// 教学简化示意 · 版本④ 首载入即归约 + 顺序寻址 + warp shuffle 收尾
+// 未编译未运行。BD 必须是 2 的幂且 &gt;= 32；grid = ceil(n / (BD*2))
+template &lt;int BD&gt;
+__global__ void reduce_v4(const float* g_in, float* g_out, int n) {
+    __shared__ float s[BD];
+    int tid  = threadIdx.x;
+    int base = blockIdx.x * (BD * 2) + tid;
+
+    // ① 载入 global 时就把两个元素加起来：grid 直接减半，这一步在寄存器里
+    float v = 0.0f;                                  // 单位元
+    if (base &lt; n)      v  = g_in[base];
+    if (base + BD &lt; n) v += g_in[base + BD];
+    s[tid] = v;
+    __syncthreads();
+
+    // ② smem 树只做到 stride == 32；编译期展开，无循环开销
+    if (BD &gt;= 512) { if (tid &lt; 256) s[tid] += s[tid + 256]; __syncthreads(); }
+    if (BD &gt;= 256) { if (tid &lt; 128) s[tid] += s[tid + 128]; __syncthreads(); }
+    if (BD &gt;= 128) { if (tid &lt;  64) s[tid] += s[tid +  64]; __syncthreads(); }
+    if (BD &gt;=  64) { if (tid &lt;  32) s[tid] += s[tid +  32]; __syncthreads(); }
+
+    // ③ 剩下 32 个部分和全在 warp 0，用 shuffle，免 __syncthreads()
+    if (tid &lt; 32) {
+        float x = s[tid];
+        x += __shfl_down_sync(0xffffffffu, x, 16);
+        x += __shfl_down_sync(0xffffffffu, x,  8);
+        x += __shfl_down_sync(0xffffffffu, x,  4);
+        x += __shfl_down_sync(0xffffffffu, x,  2);
+        x += __shfl_down_sync(0xffffffffu, x,  1);
+        if (tid == 0) g_out[blockIdx.x] = x;
+    }
+}</code></pre>
+
+<p><b>账要算清</b>（N=1024，BD=256，每线程首载入 2 个元素）：</p>
+
+<table>
+<tr><th>阶段</th><th>版本③</th><th>版本④</th><th>说明</th></tr>
+<tr><td>grid 大小</td><td>4 block</td><td><b>2 block</b></td><td>每线程吃 2 个元素 → grid 减半</td></tr>
+<tr><td>载入阶段加法</td><td>0</td><td>512</td><td>寄存器内，无同步无分歧</td></tr>
+<tr><td>block 内树加法</td><td>4 × 255 = 1020</td><td>2 × 255 = 510</td><td>其中 smem 224 + shuffle 31（每 block）</td></tr>
+<tr><td>grid 收尾加法</td><td>3</td><td>1</td><td>部分和个数 − 1</td></tr>
+<tr><td><b>合计</b></td><td><b>1023</b></td><td><b>1023</b></td><td>= N − 1，work 一分不多</td></tr>
+<tr><td><code>__syncthreads()</code> / block</td><td>8（+1 载入）</td><td><b>3</b>（+1 载入）</td><td>stride 128/64/32 三轮；尾部 5 轮交给 shuffle</td></tr>
+</table>
+
+<div class="keypoint"><b>版本④没有减少 work，它减少的是「为同样 work 付出的调度与同步成本」。</b>grid 减半 → 少一半 block 启动与尾部收尾；载入即归约 → 一半加法搬进寄存器（零同步零分歧）；shuffle 收尾 → 8 次全 block 屏障降到 3 次。这三件事都不改变 N−1 这个 work 下界，只改变<b>每个加法有多贵</b>。</div>
+
+<div class="infer">「首载入即归约」还能推广到每线程 per 个元素（per = 4、8、16…），用<b>网格步长循环</b>（grid-stride loop）在寄存器里线性预累加。per 越大 grid 越小、launch 与收尾开销越摊薄，但每线程寄存器压力与尾部负载不均上升，且<b>线性预累加段是串行的</b>（per−1 次依赖链），per 过大反而拉长延迟。最佳 per 依赖 N、架构与是否融合上游 kernel，<b>不存在通用最优值</b>；本章 demo 与数值验证取 per=2，工程侧栏 §10 的 norm kernel 场景则常取 per = d/BD（一行一个 block）。这是经验判断，本机无 GPU 无法扫描参数空间。</div>
+
+<h2 id="diverge">5. 分歧代价的定量对照（枚举结果）</h2>
+
+<p>前面都是定性论证。现在把 blockDim=256（8 条 warp，每条 32 lane）下<b>每一轮、每条 warp</b> 的活跃 mask 枚举出来。口径定义先说清：</p>
+
+<ul>
+  <li><b>活跃 warp</b>：本轮至少有 1 个 lane 执行加法的 warp。全空闲的 warp 硬件直接跳过，<b>不发射指令</b>。</li>
+  <li><b>分歧 warp</b>：活跃 lane 数在 (0, 32) 开区间内的 warp——它必须走 then/else 两条路径。</li>
+  <li><b>有效指令槽利用率</b> = 本轮加法次数 / (活跃 warp 数 × 32)。分母是硬件<b>实际发射</b>的 lane 槽位数：一条 warp 发一条加法指令就占 32 个槽，不管其中几个 lane 被 mask 掉。</li>
+</ul>
+
+<pre><code class="language-python">BD, W = 256, 32
+def rounds(mode):
+    out = []
+    for r in range(1, 9):
+        s = 2**(r-1) if mode == "int" else BD // 2**r
+        act = [t for t in range(BD) if (t % (2*s) == 0 if mode == "int" else t &lt; s)]
+        per = [sum(1 for t in act if w*W &lt;= t &lt; (w+1)*W) for w in range(BD//W)]
+        aw = sum(c &gt; 0 for c in per); pw = sum(0 &lt; c &lt; W for c in per)
+        out.append((r, s, len(act), aw, pw, per))
+    return out
+for mode in ("int", "seq"):
+    R = rounds(mode)
+    slots = sum(aw*W for _,_,_,aw,_,_ in R)
+    adds  = sum(n for _,_,n,_,_,_ in R)
+    print(f"{mode}: adds={adds} slots={slots} util={adds/slots*100:.2f}% "
+          f"div_warp_rounds={sum(pw for *_,pw,_ in R)} active_warp_rounds={sum(aw for _,_,_,aw,_,_ in R)}")
+    for r,s,n,aw,pw,per in R:
+        print(f"  r{r} stride={s:4d} active={n:4d} active_warp={aw} divergent_warp={pw} per_warp={per}")</code></pre>
+<p class="cap"><b>python3 实际输出</b>（完整枚举，未省略）：</p>
+<pre><code class="language-plaintext">int: adds=255 slots=1504 util=16.95% div_warp_rounds=47 active_warp_rounds=47
+  r1 stride=   1 active= 128 active_warp=8 divergent_warp=8 per_warp=[16, 16, 16, 16, 16, 16, 16, 16]
+  r2 stride=   2 active=  64 active_warp=8 divergent_warp=8 per_warp=[8, 8, 8, 8, 8, 8, 8, 8]
+  r3 stride=   4 active=  32 active_warp=8 divergent_warp=8 per_warp=[4, 4, 4, 4, 4, 4, 4, 4]
+  r4 stride=   8 active=  16 active_warp=8 divergent_warp=8 per_warp=[2, 2, 2, 2, 2, 2, 2, 2]
+  r5 stride=  16 active=   8 active_warp=8 divergent_warp=8 per_warp=[1, 1, 1, 1, 1, 1, 1, 1]
+  r6 stride=  32 active=   4 active_warp=4 divergent_warp=4 per_warp=[1, 0, 1, 0, 1, 0, 1, 0]
+  r7 stride=  64 active=   2 active_warp=2 divergent_warp=2 per_warp=[1, 0, 0, 0, 1, 0, 0, 0]
+  r8 stride= 128 active=   1 active_warp=1 divergent_warp=1 per_warp=[1, 0, 0, 0, 0, 0, 0, 0]
+seq: adds=255 slots=384 util=66.41% div_warp_rounds=5 active_warp_rounds=12
+  r1 stride= 128 active= 128 active_warp=4 divergent_warp=0 per_warp=[32, 32, 32, 32, 0, 0, 0, 0]
+  r2 stride=  64 active=  64 active_warp=2 divergent_warp=0 per_warp=[32, 32, 0, 0, 0, 0, 0, 0]
+  r3 stride=  32 active=  32 active_warp=1 divergent_warp=0 per_warp=[32, 0, 0, 0, 0, 0, 0, 0]
+  r4 stride=  16 active=  16 active_warp=1 divergent_warp=1 per_warp=[16, 0, 0, 0, 0, 0, 0, 0]
+  r5 stride=   8 active=   8 active_warp=1 divergent_warp=1 per_warp=[8, 0, 0, 0, 0, 0, 0, 0]
+  r6 stride=   4 active=   4 active_warp=1 divergent_warp=1 per_warp=[4, 0, 0, 0, 0, 0, 0, 0]
+  r7 stride=   2 active=   2 active_warp=1 divergent_warp=1 per_warp=[2, 0, 0, 0, 0, 0, 0, 0]
+  r8 stride=   1 active=   1 active_warp=1 divergent_warp=1 per_warp=[1, 0, 0, 0, 0, 0, 0, 0]</code></pre>
+
+<table>
+<tr><th>轮</th><th>② 交错 stride</th><th>活跃线程</th><th>活跃 warp</th><th>分歧 warp</th><th>槽利用率</th><th>③ 顺序 stride</th><th>活跃线程</th><th>活跃 warp</th><th>分歧 warp</th><th>槽利用率</th></tr>
+<tr><td>1</td><td>1</td><td>128</td><td>8</td><td><b>8</b></td><td>50.00%</td><td>128</td><td>128</td><td>4</td><td><b>0</b></td><td><b>100.00%</b></td></tr>
+<tr><td>2</td><td>2</td><td>64</td><td>8</td><td>8</td><td>25.00%</td><td>64</td><td>64</td><td>2</td><td>0</td><td>100.00%</td></tr>
+<tr><td>3</td><td>4</td><td>32</td><td>8</td><td>8</td><td>12.50%</td><td>32</td><td>32</td><td>1</td><td>0</td><td>100.00%</td></tr>
+<tr><td>4</td><td>8</td><td>16</td><td>8</td><td>8</td><td>6.25%</td><td>16</td><td>16</td><td>1</td><td>1</td><td>50.00%</td></tr>
+<tr><td>5</td><td>16</td><td>8</td><td>8</td><td>8</td><td>3.12%</td><td>8</td><td>8</td><td>1</td><td>1</td><td>25.00%</td></tr>
+<tr><td>6</td><td>32</td><td>4</td><td>4</td><td>4</td><td>3.12%</td><td>4</td><td>4</td><td>1</td><td>1</td><td>12.50%</td></tr>
+<tr><td>7</td><td>64</td><td>2</td><td>2</td><td>2</td><td>3.12%</td><td>2</td><td>2</td><td>1</td><td>1</td><td>6.25%</td></tr>
+<tr><td>8</td><td>128</td><td>1</td><td>1</td><td>1</td><td>3.12%</td><td>1</td><td>1</td><td>1</td><td>1</td><td>3.12%</td></tr>
+<tr><td><b>合计</b></td><td>—</td><td><b>255</b></td><td><b>47</b></td><td><b>47</b></td><td><b>16.95%</b></td><td>—</td><td><b>255</b></td><td><b>12</b></td><td><b>5</b></td><td><b>66.41%</b></td></tr>
+</table>
+
+<p><b>四个必须记住的读数：</b></p>
+
+<ol>
+  <li><b>加法次数完全相同：255 = blockDim − 1。</b>两种写法都是 work-efficient 的，分歧<b>不增加 work</b>，它增加的是「为同样 work 发射的指令槽」。</li>
+  <li><b>交错版 47 个活跃 warp-轮次，47 个全部分歧（100%）。</b>没有任何一轮任何一条 warp 是「干净」的——每轮每条 warp 都有一半或更少 lane 活跃，都要走两条路径。</li>
+  <li><b>顺序版 12 个活跃 warp-轮次，只有 5 个分歧（41.7%）</b>，且全部集中在 stride &lt; 32 的尾部 5 轮；前 3 轮<b>零分歧、槽利用率 100%</b>。</li>
+  <li><b>指令槽 1504 vs 384，比值 3.92×；顺序版只占交错版的 25.5%。</b>整体槽利用率 16.95% vs 66.41%。这就是「无分歧」换来的东西——<b>不是少算，而是少发射</b>。</li>
+</ol>
+
+<div class="fig">
+<svg id="c10f2-svg" viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="blockDim=256 下交错与顺序寻址每轮的 warp 活跃 mask 矩阵与 lane 级放大">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">blockDim=256（8 条 warp）每轮的 warp 活跃 mask</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">格内 = 该 warp 本轮活跃 lane 数 / 32；绿 = 全活跃，红 = 部分活跃（分歧），灰 = 全空闲</text>
+
+  <text x="20" y="70" font-size="13" font-weight="bold" fill="#e8862a">② 交错：stride 1,2,4,…,128</text>
+  <text x="470" y="70" font-size="13" font-weight="bold" fill="#2f9e63">③ 顺序：stride 128,64,…,1</text>
+
+  <text x="86" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w0</text>
+  <text x="134" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w1</text>
+  <text x="182" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w2</text>
+  <text x="230" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w3</text>
+  <text x="278" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w4</text>
+  <text x="326" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w5</text>
+  <text x="374" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w6</text>
+  <text x="422" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w7</text>
+  <text x="536" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w0</text>
+  <text x="584" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w1</text>
+  <text x="632" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w2</text>
+  <text x="680" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w3</text>
+  <text x="728" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w4</text>
+  <text x="776" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w5</text>
+  <text x="824" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w6</text>
+  <text x="872" y="88" font-size="11" fill="#8a91a0" text-anchor="middle">w7</text>
+
+  <text x="20" y="116" font-size="11" fill="#5a6272">r1</text>
+  <rect x="64" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="86" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="112" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="134" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="160" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="182" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="208" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="230" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="256" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="278" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="304" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="326" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="352" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="374" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="400" y="98" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="422" y="116" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <text x="470" y="116" font-size="11" fill="#5a6272">r1</text>
+  <rect x="514" y="98" width="44" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="536" y="116" font-size="11" fill="#1f7a49" text-anchor="middle">32/32</text>
+  <rect x="562" y="98" width="44" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="584" y="116" font-size="11" fill="#1f7a49" text-anchor="middle">32/32</text>
+  <rect x="610" y="98" width="44" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="632" y="116" font-size="11" fill="#1f7a49" text-anchor="middle">32/32</text>
+  <rect x="658" y="98" width="44" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="680" y="116" font-size="11" fill="#1f7a49" text-anchor="middle">32/32</text>
+  <rect x="706" y="98" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="728" y="116" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="754" y="98" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="776" y="116" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="802" y="98" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="824" y="116" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="850" y="98" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="872" y="116" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+
+  <text x="20" y="156" font-size="11" fill="#5a6272">r3</text>
+  <rect x="64" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="86" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="112" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="134" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="160" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="182" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="208" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="230" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="256" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="278" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="304" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="326" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="352" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="374" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <rect x="400" y="138" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="422" y="156" font-size="11" fill="#b3261e" text-anchor="middle">4/32</text>
+  <text x="470" y="156" font-size="11" fill="#5a6272">r3</text>
+  <rect x="514" y="138" width="44" height="26" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="536" y="156" font-size="11" fill="#1f7a49" text-anchor="middle">32/32</text>
+  <rect x="562" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="584" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="610" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="632" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="658" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="680" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="706" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="728" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="754" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="776" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="802" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="824" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="850" y="138" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="872" y="156" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+
+  <text x="20" y="196" font-size="11" fill="#5a6272">r4</text>
+  <rect x="64" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="86" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="112" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="134" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="160" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="182" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="208" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="230" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="256" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="278" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="304" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="326" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="352" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="374" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <rect x="400" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="422" y="196" font-size="11" fill="#b3261e" text-anchor="middle">2/32</text>
+  <text x="470" y="196" font-size="11" fill="#5a6272">r4</text>
+  <rect x="514" y="178" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="536" y="196" font-size="11" fill="#b3261e" text-anchor="middle">16/32</text>
+  <rect x="562" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="584" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="610" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="632" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="658" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="680" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="706" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="728" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="754" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="776" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="802" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="824" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="850" y="178" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="872" y="196" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+
+  <text x="20" y="236" font-size="11" fill="#5a6272">r8</text>
+  <rect x="64" y="218" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="86" y="236" font-size="11" fill="#b3261e" text-anchor="middle">1/32</text>
+  <rect x="112" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="134" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="160" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="182" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="208" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="230" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="256" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="278" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="304" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="326" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="352" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="374" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="400" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="422" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <text x="470" y="236" font-size="11" fill="#5a6272">r8</text>
+  <rect x="514" y="218" width="44" height="26" fill="#fff2f0" stroke="#b3261e" stroke-width="1.2"/>
+  <text x="536" y="236" font-size="11" fill="#b3261e" text-anchor="middle">1/32</text>
+  <rect x="562" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="584" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="610" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="632" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="658" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="680" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="706" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="728" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="754" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="776" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="802" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="824" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+  <rect x="850" y="218" width="44" height="26" fill="#f0f1f4" stroke="#c9ced8"/>
+  <text x="872" y="236" font-size="11" fill="#8a91a0" text-anchor="middle">0/32</text>
+
+  <text x="20" y="272" font-size="12" font-weight="bold" fill="#163a86">第 4 轮 warp 0 的 32 个 lane（交错 stride=8）</text>
+  <text x="470" y="272" font-size="12" font-weight="bold" fill="#163a86">第 4 轮 warp 0 的 32 个 lane（顺序 stride=16）</text>
+  <g id="c10f2a-lanes">
+    <line x1="20" y1="291" x2="435" y2="291" stroke="#dfe3ea" stroke-width="18" stroke-dasharray="12 1"/>
+    <line x1="20" y1="291" x2="435" y2="291" stroke="#2f9e63" stroke-width="18" stroke-dasharray="12 92"/>
+  </g>
+  <g id="c10f2b-lanes">
+    <line x1="470" y1="291" x2="885" y2="291" stroke="#dfe3ea" stroke-width="18" stroke-dasharray="12 1"/>
+    <line x1="470" y1="291" x2="677" y2="291" stroke="#2f9e63" stroke-width="18" stroke-dasharray="12 1"/>
+  </g>
+  <text x="20" y="316" font-size="11" fill="#8a91a0">lane 0</text>
+  <text x="436" y="316" font-size="11" fill="#8a91a0" text-anchor="end">lane 31</text>
+  <text x="470" y="316" font-size="11" fill="#8a91a0">lane 0</text>
+  <text x="886" y="316" font-size="11" fill="#8a91a0" text-anchor="end">lane 31</text>
+  <text x="20" y="336" font-size="11" fill="#b3261e">活跃 lane = {0,8,16,24}，4/32，两条路径</text>
+  <text x="470" y="336" font-size="11" fill="#1f7a49">活跃 lane = {0..15}，16/32，前缀连续</text>
+
+  <text x="20" y="368" font-size="11" fill="#5a6272">活跃 warp-轮次 47，分歧 47（100%）</text>
+  <text x="470" y="368" font-size="11" fill="#5a6272">活跃 warp-轮次 12，分歧 5（41.7%）</text>
+  <text x="20" y="390" font-size="11" fill="#5a6272">指令槽 1504，有效 255 → 16.95%</text>
+  <text x="470" y="390" font-size="11" fill="#5a6272">指令槽 384，有效 255 → 66.41%</text>
+  <text x="450" y="418" font-size="11" fill="#5a6272" text-anchor="middle">加法次数两者相同：255 = blockDim − 1；顺序寻址的指令槽只有交错版的 25.5%</text>
+</svg>
+</div>
+<p class="cap"><b>图 10-2</b>｜warp 活跃 mask 矩阵（blockDim=256，真实 warp=32）。上：4 个代表轮次 × 8 条 warp 的活跃 lane 数；下：第 4 轮 warp 0 的 32 个 lane 逐个放大。左边<b>整片红</b>——交错版每条 warp 每轮都部分活跃；右边<b>绿块 + 灰块</b>——顺序版前 3 轮是「整条 warp 全活跃 / 整条 warp 全空闲」，只有尾部出现一条红。完整 8 轮数据见上表与 python 输出。</p>
+
+<div class="box"><span class="bt">为什么「少发射」比「少算」更值钱</span>GPU 的 SM 每时钟能发射的指令条数是<b>固定的</b>（每 SM 4 个 warp 调度器，见 <a href="pmpp-t0-overview.html#hw">表 0-1</a>）。分歧不增加加法次数，但它让<b>同样多的加法占用更多发射槽</b>，挤掉了其他 warp 的发射机会。在归约这种<b>带宽瓶颈</b> kernel 里，算力本来就用不满，分歧的代价主要体现为「指令发射与调度开销 + 尾部延迟拉长」，而不是「FLOPS 不够」。所以 §3.1 的带宽下界不会因为消除分歧而被突破——消除分歧的意义是<b>让你更接近那个下界</b>，以及在<b>融合 kernel</b>（norm/softmax，算力与带宽都紧张）里不把发射槽浪费在 mask 上。</div>
+
+<h2 id="grid">6. grid 级归约的三种收尾</h2>
+
+<p>block 内归约完，每个 block 吐出 1 个部分和，于是问题变成「G 个部分和 → 1」。G 可能是几千几万，<b>跨 block 没有 shared memory，也没有便宜的屏障</b>。三种收尾方式，各有适用规模。</p>
+
+<div class="fig">
+<svg id="c10f3-svg" viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三级归约 warp block grid 的数据流与同步点">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c10f3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2456c4"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">三级归约的数据流与同步点（N=2²⁰，BD=256，每线程首载入 2）</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">左列 = 数据规模如何收缩；右列 = 该层的加法次数与同步代价</text>
+
+  <rect x="40" y="60" width="580" height="56" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4" rx="8"/>
+  <text x="56" y="82" font-size="13" font-weight="bold" fill="#163a86">global 输入：N = 1048576 个 fp32（4 MiB）</text>
+  <text x="56" y="102" font-size="12" fill="#2a3040">grid = 2048 block × 256 thread × 2 元素 / thread</text>
+  <text x="640" y="82" font-size="11" fill="#5a6272">带宽下界（表 0-2）</text>
+  <text x="640" y="100" font-size="11" fill="#5a6272">A100 2.06 µs · H100 1.25 µs</text>
+  <line x1="330" y1="116" x2="330" y2="138" stroke="#2456c4" stroke-width="1.8" marker-end="url(#c10f3a)"/>
+
+  <rect x="40" y="142" width="580" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="56" y="164" font-size="13" font-weight="bold" fill="#1f7a49">① 首载入即归约（寄存器内，版本④）</text>
+  <text x="56" y="184" font-size="12" fill="#2a3040">每线程读 2 个元素先加 1 次 → 每 block 256 个部分和</text>
+  <text x="640" y="164" font-size="11" fill="#5a6272">加法 524288 次</text>
+  <text x="640" y="182" font-size="11" fill="#1f7a49">同步 0 次 · 分歧 0</text>
+  <line x1="330" y1="198" x2="330" y2="220" stroke="#2456c4" stroke-width="1.8" marker-end="url(#c10f3a)"/>
+
+  <rect x="40" y="224" width="580" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="56" y="246" font-size="13" font-weight="bold" fill="#1f7a49">② block 内 smem 树：stride 128 → 64 → 32</text>
+  <text x="56" y="266" font-size="12" fill="#2a3040">顺序寻址 3 轮 → 每 block 剩 32 个部分和（都在 warp 0）</text>
+  <text x="640" y="246" font-size="11" fill="#5a6272">加法 458752 次</text>
+  <text x="640" y="264" font-size="11" fill="#b3261e">__syncthreads() × 3</text>
+  <line x1="330" y1="280" x2="330" y2="302" stroke="#2456c4" stroke-width="1.8" marker-end="url(#c10f3a)"/>
+
+  <rect x="40" y="306" width="580" height="56" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="56" y="328" font-size="13" font-weight="bold" fill="#1f7a49">③ warp 0 shuffle 收尾：delta 16 → 8 → 4 → 2 → 1</text>
+  <text x="56" y="348" font-size="12" fill="#2a3040">5 轮寄存器交换 → 每 block 1 个部分和，写回 global</text>
+  <text x="640" y="328" font-size="11" fill="#5a6272">加法 63488 次</text>
+  <text x="640" y="346" font-size="11" fill="#1f7a49">同步 0 次（warp 内）</text>
+  <line x1="330" y1="362" x2="330" y2="384" stroke="#2456c4" stroke-width="1.8" marker-end="url(#c10f3a)"/>
+
+  <rect x="40" y="388" width="580" height="56" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="8"/>
+  <text x="56" y="410" font-size="13" font-weight="bold" fill="#9a5b12">④ grid 收尾：2048 个部分和 → 1（跨 block）</text>
+  <text x="56" y="430" font-size="12" fill="#2a3040">二次 launch / atomicAdd / cooperative grid.sync() 三选一</text>
+  <text x="640" y="410" font-size="11" fill="#5a6272">加法 2047 次</text>
+  <text x="640" y="428" font-size="11" fill="#b3261e">同步代价见下表</text>
+
+  <text x="450" y="462" font-size="11" fill="#5a6272" text-anchor="middle">合计 524288 + 458752 + 63488 + 2047 = 1048575 = N − 1（work 一分不多）</text>
+</svg>
+</div>
+<p class="cap"><b>图 10-3</b>｜三级归约（warp → block → grid）的数据流与同步点。绿色三层<b>全在 block 内</b>，同步靠 <code>__syncthreads()</code> 与 warp 锁步，代价可控；橙色一层<b>跨 block</b>，是三种收尾方式的分岔口，也是唯一可能需要原子操作的地方。右列的加法次数逐层相加恰好等于 N−1，与 §3 的 work 账闭合。注意同步次数：载入 1 次 + smem 树 3 次 = 每 block 4 次 <code>__syncthreads()</code>，shuffle 那 5 轮<b>一次都不需要</b>。</p>
+
+<table>
+<tr><th>收尾方式</th><th>机制</th><th>launch 次数</th><th>跨 block 同步</th><th>结果确定性</th><th>适用规模 / 限制</th></tr>
+<tr><td><b>① 两次 kernel launch</b></td><td>kernel1 写 G 个部分和到 global；kernel2 把它们再归约一次（G 大就递归）</td><td>2（或更多层）</td><td>kernel 边界即全局屏障，<b>免费且可靠</b></td><td><b>确定</b>（树形顺序固定）</td><td>通用默认。G ≤ BD×per 时第二 kernel 单 block 搞定；launch 开销微秒级，小 N 时占比高</td></tr>
+<tr><td><b>② <code>atomicAdd</code> 到 global</b></td><td>每 block 的 thread 0 直接 <code>atomicAdd(g_out, part)</code>，需先把 <code>*g_out</code> 清零</td><td>1</td><td>无屏障，靠原子性</td><td><b>浮点不确定</b>：到达顺序随调度变化，逐次运行结果可能不同</td><td>G 小（几百到几千）时最省事；G 大时同地址原子在 L2 切片上<b>序列化</b>，成为瓶颈（第 9 章）</td></tr>
+<tr><td><b>③ cooperative groups <code>grid.sync()</code></b></td><td>一次 launch，全 grid 屏障后由 block 0 收尾</td><td>1</td><td><code>grid.sync()</code>，要求<b>所有 block 同时驻留</b></td><td>确定</td><td>grid 必须 ≤ 占用率允许的同时驻留 block 数；必须用 <code>cudaLaunchCooperativeKernel</code>；占用率被压低</td></tr>
+</table>
+
+<h3>6.1 方式③的硬上限：从表 0-1 直接算</h3>
+
+<p><code>grid.sync()</code> 要求所有 block <b>同时在 SM 上驻留</b>（否则先跑的 block 等不到还没被调度的 block，死锁）。上限 = SM 数 × 每 SM 可驻留 block 数，后者 = min(⌊T_sm / BD⌋, B_sm)。取 <a href="pmpp-t0-overview.html#hw">表 0-1</a> 的 T_sm、B_sm、SM 数：</p>
+
+<table>
+<tr><th>GPU</th><th>SM 数</th><th>T_sm</th><th>B_sm</th><th>BD=256 时 blocks/SM</th><th>grid 上限</th><th>每线程 2 元素可归约的 N</th></tr>
+<tr><td>A100 SXM4</td><td>108</td><td>2048</td><td>32</td><td>min(8, 32) = 8</td><td><b>864</b></td><td>442368（0.42 Mi 个元素）</td></tr>
+<tr><td>H100 SXM5</td><td>132</td><td>2048</td><td>32</td><td>min(8, 32) = 8</td><td><b>1056</b></td><td>540672（0.52 Mi 个元素）</td></tr>
+<tr><td>RTX 4090</td><td>128</td><td>1536</td><td>24</td><td>min(6, 24) = 6</td><td><b>768</b></td><td>393216（0.38 Mi 个元素）</td></tr>
+</table>
+
+<p>读法：A100 上 cooperative 归约<b>最多一次处理 44 万个 fp32</b>（约 1.7 MiB）。超过就必须退回方式①或②，或者让每线程吃更多元素（per=8 时上限提到 177 万）。这张表是<b>纯规格推算</b>，输入全部来自表 0-1，未涉及任何实测；实际可用 grid 还要扣掉寄存器与 shared memory 造成的占用率损失，所以<b>真实上限只会更低</b>。</p>
+
+<div class="infer">方式②的「G 大时原子序列化」是<b>结构性推断</b>：同一 global 地址的原子操作必须在负责该地址的 L2 切片上排队，G 次原子就是 G 次串行往返。具体每次多少纳秒依赖架构与 L2 延迟，本机无 GPU 无法测量，本章不给数字。可以确定的是<b>次数</b>：N=2²⁰、BD=256、per=2 时是 2048 次同地址原子；N=2²⁴、per=8 时是 8192 次。而方式①在同样规模下只有 1 次最终写回。这足以支撑「G 大时优先两次 launch」的判断。</div>
+
+<div class="trap"><code>atomicAdd(float*, float)</code> 的<b>到达顺序不确定</b>，所以方式②的浮点结果<b>逐次运行可能不同</b>。这与 §2.2 的「树形 ≠ 串行」是两回事：树形归约虽然与串行不同，但<b>自身是确定可复现的</b>；原子收尾连自身都不复现。需要 bitwise 可复现的训练/回归测试<b>不能用方式②</b>。整数 <code>atomicAdd</code> 没有这个问题（整数加法可结合且无舍入）。</div>
+
+<h2 id="shuffle">7. warp shuffle 与 Volta+ 的同步口径</h2>
+
+<h3>7.1 <code>__shfl_down_sync</code> 的语义</h3>
+
+<pre><code class="language-cpp">T __shfl_down_sync(unsigned mask, T var, unsigned delta, int width = warpSize);</code></pre>
+
+<p>语义（CUDA C++ Programming Guide, Warp Shuffle Functions）：在<b>同一条 warp 内</b>，lane <i>i</i> 读取 lane <i>i + delta</i> 的 <code>var</code> 值，<b>不经过 shared memory，不经过 global</b>，直接在寄存器堆之间交换。若 <i>i + delta</i> 超出 width 范围，返回<b>自己的</b> <code>var</code>（不是 0，不是未定义）。<code>mask</code> 指定参与本次交换的 lane 集合，<b>mask 里的每个 lane 都必须执行到这条指令</b>，否则行为未定义。</p>
+
+<p>用它做归约就是「把右半边的值搬到左半边来加」：</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · warp 内 32 lane 求和，5 轮，31 次加法，0 次 __syncthreads()
+float warp_reduce_sum(float x) {
+    x += __shfl_down_sync(0xffffffffu, x, 16);   // lane i 拿 lane i+16
+    x += __shfl_down_sync(0xffffffffu, x,  8);
+    x += __shfl_down_sync(0xffffffffu, x,  4);
+    x += __shfl_down_sync(0xffffffffu, x,  2);
+    x += __shfl_down_sync(0xffffffffu, x,  1);
+    return x;                                     // 只有 lane 0 持有完整和
+}</code></pre>
+
+<p>注意最后一句：<b>只有 lane 0 的结果是完整的</b>。准确地说，5 轮之后 lane <i>i</i> 持有的是<b>后缀和</b> \(x_i + x_{i+1} + \dots + x_{31}\)。用 x = 1..32 复核（numpy，见 §8 的 <code>warp_tail</code>）：lane 0 = <b>528</b>（= 32×33/2，全长），lane 1 = <b>527</b>，lane 2 = <b>525</b>，lane 31 = <b>32</b>——正好是 528 − i(i+1)/2。若需要每条 lane 都拿到总和（例如 softmax 里每个线程都要用分母），改用 <code>__shfl_xor_sync</code> 做蝶式归约，或者最后再 <code>__shfl_sync(mask, x, 0)</code> 广播一次。</p>
+
+<table>
+<tr><th>intrinsic</th><th>lane i 拿到谁的值</th><th>归约形态</th><th>典型用途</th></tr>
+<tr><td><code>__shfl_down_sync</code></td><td>lane i + delta</td><td>树形，结果只在 lane 0</td><td>block 归约收尾（本章版本④）</td></tr>
+<tr><td><code>__shfl_up_sync</code></td><td>lane i − delta</td><td>树形，结果只在 lane 31</td><td>inclusive scan 的 warp 段（第 11 章）</td></tr>
+<tr><td><code>__shfl_xor_sync</code></td><td>lane i ^ delta</td><td>蝶式，<b>所有 lane 都拿到总和</b></td><td>softmax 分母、norm 均值广播</td></tr>
+<tr><td><code>__shfl_sync</code></td><td>指定 lane src</td><td>广播</td><td>把 lane 0 的结果发给全 warp</td></tr>
+</table>
+
+<h3>7.2 为什么最后 5 轮不需要 <code>__syncthreads()</code></h3>
+
+<p>blockDim=256 的顺序寻址有 8 轮，stride = 128, 64, 32, 16, 8, 4, 2, 1。<b>stride ≥ 32 的前 3 轮</b>活跃线程跨多条 warp，必须用 <code>__syncthreads()</code> 保证「上一轮所有写入对下一轮所有读取可见」。<b>stride &lt; 32 的后 5 轮</b>活跃线程全在 warp 0 内，而且改用 shuffle 之后<b>根本不碰 shared memory</b>——值在寄存器堆之间直接交换，连「写入是否对别的 lane 可见」这个问题都不存在了。这才是免同步的<b>根本理由</b>；「warp 内 32 个 lane 锁步发射同一条指令」只是 Volta 之前的辅助论证，Volta+ 必须靠 <code>_sync</code> 的 mask 显式保证汇合（§7.3）。所以这 5 轮的 <code>__syncthreads()</code> 成本是 <b>0</b>。</p>
+
+<p>账：每 block 的 <code>__syncthreads()</code> 从 8 次降到 3 次（另加载入后 1 次）。全 block 屏障要等<b>所有驻留 warp</b> 到达，在占用率高、warp 多的时候并不便宜；能免则免。</p>
+
+<h3>7.3 Volta+ 的隐式同步不再成立</h3>
+
+<div class="trap">Volta（sm_70）之前，warp 内 32 个 lane 严格锁步，于是老代码里流行「warp 内不用同步」的写法：<code>if (tid &lt; 32) { s[tid] += s[tid+16]; s[tid] += s[tid+8]; … }</code>，靠隐式锁步保证正确。<b>Volta 起引入独立线程调度（Independent Thread Scheduling），每条线程有自己的程序计数器与调用栈，warp 内 lane 可以在分歧后长时间不重新汇合</b>。隐式锁步<b>不再成立</b>，上面那段代码在 sm_70+ 上是<b>数据竞争</b>。正确做法只有两条：① 用带 <code>_sync</code> 后缀的 intrinsic（<code>__shfl_*_sync</code>、<code>__ballot_sync</code>、<code>__any_sync</code>…），它们自带 mask 语义与汇合保证；② 在需要的地方显式插 <code>__syncwarp(mask)</code>。<b>不带 <code>_sync</code> 的老 intrinsic（<code>__shfl_down</code> 等）已废弃，不要用</b>。</div>
+
+<p>这也解释了版本④里那个看起来多余的 <code>0xffffffffu</code>：它不是装饰，而是<b>显式声明「warp 0 的 32 条 lane 全部参与」</b>。如果外层条件是 <code>if (tid &lt; 16)</code> 却仍传 <code>0xffffffff</code>，mask 里有一半 lane 根本没执行到这条指令，行为未定义——<b>mask 必须与实际参与的 lane 集合一致</b>。这是把老代码迁到 sm_70+ 时最常见的静默错误：编译能过、偶尔跑对、压力一大就错。</p>
+
+<h2 id="kernel">8. 完整 kernel 与数值等价验证</h2>
+
+<p>把版本④装进一个可对照的完整流程：host 侧两次 launch，device 侧就是 §4.4 的 <code>reduce_v4&lt;256&gt;</code>。这里给出 host 侧与 grid 收尾的三种写法，全部为<b>教学简化示意，未编译未运行</b>。</p>
+
+<pre><code class="language-cpp">// 教学简化示意 · host 侧：方式① 两次 launch（未编译未运行）
+// n 必须是 BD*2 的整数倍；否则尾部要单独处理或补单位元
+int BD = 256, per = 2;
+int G  = (n + BD*per - 1) / (BD*per);          // 第一层 block 数
+float *d_part = nullptr, *d_out = nullptr;
+cudaMalloc(&amp;d_part, G * sizeof(float));
+cudaMalloc(&amp;d_out,  sizeof(float));
+
+reduce_v4&lt;256&gt;&lt;&lt;&lt;G, 256&gt;&gt;&gt;(d_in, d_part, n);   // 第一层：n -&gt; G 个部分和
+// G &lt;= 512 时单 block 就能吸收（每线程 2 个）；否则递归再launch一层
+reduce_v4&lt;256&gt;&lt;&lt;&lt;1, 256&gt;&gt;&gt;(d_part, d_out, G);
+cudaDeviceSynchronize();
+cudaMemcpy(&amp;h_out, d_out, sizeof(float), cudaMemcpyDeviceToHost);
+
+// 方式②：把上面第二次 launch 换成 device 侧的一行原子（需先 cudaMemset(d_out,0,4)）
+//   if (tid == 0) atomicAdd(g_out, x);
+// 方式③：cooperative groups，一次 launch
+namespace cg = cooperative_groups;
+__global__ void reduce_coop(const float* g_in, float* g_part, float* g_out, int n) {
+    cg::grid_group grid = cg::this_grid();
+    float part = block_reduce_v4(g_in, n);      // 每 block 得到 1 个部分和
+    if (threadIdx.x == 0) g_part[blockIdx.x] = part;
+    grid.sync();                                // 要求全部 block 同时驻留（§6.1 上限）
+    if (blockIdx.x == 0) {
+        float x = (threadIdx.x &lt; gridDim.x) ? g_part[threadIdx.x] : 0.0f;
+        x = warp_reduce_sum(x);                 // gridDim.x &lt;= 32 时够用
+        if (threadIdx.x == 0) *g_out = x;
+    }
+}
+// host 侧必须用 cudaLaunchCooperativeKernel，不能直接用 &lt;&lt;&lt;&gt;&gt;&gt;</code></pre>
+
+<pre><code class="language-bash"># 本机是 darwin/arm64，没有 nvcc 也没有 NVIDIA GPU。
+# 下面这条命令只是给有 CUDA 工具链的读者参考，本页从未执行过它。
+nvcc -O3 -arch=sm_80 -lineinfo reduce.cu -o reduce
+# -Xptxas -v 可查每线程寄存器用量，用于核对 §6.1 的占用率上限</code></pre>
+
+<h3>8.1 numpy 镜像：逐层模拟同一个算法</h3>
+
+<p>下面的 python 片段<b>逐层镜像</b>上面的 kernel：首载入即归约（per=2）、顺序寻址 smem 树（stride ≥ 32）、warp shuffle 收尾（delta 16/8/4/2/1）、以及「部分和个数 &gt; BD 就再 launch 一层」的 grid 收尾。它<b>不模拟</b>线程调度与内存时序，只模拟<b>数值行为与加法顺序</b>——这正是本机能独立验证的部分。</p>
+
+<pre><code class="language-python">import numpy as np
+
+def warp_tail(v):                       # 32 lane，__shfl_down_sync 5 轮
+    v = v.copy()
+    for d in (16, 8, 4, 2, 1):
+        v[:32 - d] += v[d:32]
+    return v[0]                         # 只有 lane 0 是完整和
+
+def block_reduce(seg, BD):              # 一个 block
+    per = len(seg) // BD
+    s = seg[:BD].copy()
+    for k in range(1, per):             # 首载入即归约（寄存器内）
+        s += seg[k * BD:(k + 1) * BD]
+    stride = BD // 2
+    while stride &gt;= 32:                 # smem 树：顺序寻址
+        s[:stride] += s[stride:2 * stride]
+        stride //= 2
+    return warp_tail(s[:32])            # 尾部 5 轮交给 warp 0
+
+def gpu_reduce(x, BD=256, per=2):
+    launches = 0
+    while len(x) &gt; BD:                  # 每次 launch 把规模缩小 BD*per 倍
+        G = len(x) // (BD * per)
+        x = np.array([block_reduce(x[b*BD*per:(b+1)*BD*per], BD)
+                      for b in range(G)], dtype=np.float32)
+        launches += 1
+    pad = np.zeros(BD, dtype=np.float32); pad[:len(x)] = x   # 单位元补齐
+    return block_reduce(pad, BD), launches + 1
+
+rng = np.random.default_rng(20261204)
+for N in (1024, 4096, 1 &lt;&lt; 20):
+    v = (rng.standard_normal(N) * 100).astype(np.float32)
+    r, L = gpu_reduce(v)
+    ex = float(np.sum(v, dtype=np.float64))
+    ser = np.float32(0)
+    for z in v: ser = np.float32(ser + z)
+    print(f"N={N:8d} launches={L} kernel={float(r):13.6f} fp64={ex:13.6f} "
+          f"serial_fp32={float(ser):13.6f} rel_err_kernel={abs(float(r)-ex)/abs(ex):.2e} "
+          f"rel_err_serial={abs(float(ser)-ex)/abs(ex):.2e}")
+xi = np.arange(1, 1025, dtype=np.float32)
+r, L = gpu_reduce(xi)
+print("整数校验 N=1024 x=1..1024: kernel =", float(r), "期望 =", 1024*1025//2, "launches =", L)</code></pre>
+<p class="cap"><b>python3 / numpy 2.0.2 实际输出</b>：</p>
+<pre><code class="language-plaintext">N=    1024 launches=2 kernel=  4642.114746 fp64=  4642.114656 serial_fp32=  4642.109375 rel_err_kernel=1.95e-08 rel_err_serial=1.14e-06
+N=    4096 launches=2 kernel= -1505.966309 fp64= -1505.966338 serial_fp32= -1505.965454 rel_err_kernel=1.98e-08 rel_err_serial=5.87e-07
+N= 1048576 launches=3 kernel=-54476.109375 fp64=-54476.107964 serial_fp32=-54476.316406 rel_err_kernel=2.59e-08 rel_err_serial=3.83e-06
+整数校验 N=1024 x=1..1024: kernel = 524800.0 期望 = 524800 launches = 2</code></pre>
+
+<p><b>三个结论：</b></p>
+<ol>
+  <li><b>整数情形逐位精确</b>：1..1024 求和得 524800.0，与公式 N(N+1)/2 = 524800 完全一致。幺半群成立时树形归约<b>没有任何口径问题</b>。</li>
+  <li><b>浮点情形与串行不同，但更接近 fp64 参考值</b>：N=2²⁰ 时 kernel 相对误差 2.59e-8，串行 fp32 相对误差 3.83e-6，<b>树形准约 148 倍</b>。这印证 §2.2 的 \(O(\log N)\) vs \(O(N)\) 误差界。</li>
+  <li><b>launch 层数与 §6 的账一致</b>：N=1024 → 2 层（G=2），N=4096 → 2 层（G=8），N=2²⁰ → 3 层（G=2048 → 4 → 1）。若第二层改用 per=8，N=2²⁰ 可压到 2 层。</li>
+</ol>
+
+<div class="trap">「数值等价」的正确表述是<b>代数等价 + 浮点容差内一致</b>，不是 bitwise 相等。写验收脚本时：整数/精确可表示的小数用 <code>==</code>；一般浮点用 <code>np.allclose(r, ref, rtol=1e-5, atol=1e-5)</code> 之类，参考值取 <b>fp64 累加</b>而不是 fp32 串行。把 fp32 串行当金标准，会误判一个<b>更准</b>的实现为「错」。</div>
+
+<h2 id="demo">9. 交互 demo：两种寻址并排步进</h2>
+
+<p>左边交错寻址（分歧），右边顺序寻址（无分歧）。用步进器一帧一帧推进，每帧高亮本轮参与加法的<b>线程对</b>（上方连线）、写出<b>部分和槽位</b>（中排）、画出 <b>warp lane mask</b>（下排），并标注当前<b>不变量</b>。两侧实时给出活跃线程数、活跃 warp 数、warp 内利用率、累计加法与剩余步数。</p>
+
+<div class="box"><span class="bt">教学缩放声明</span>真实 warp 恒为 <b>32</b> 线程（<a href="pmpp-t0-overview.html#notation">表 0-1</a>）。本 demo 的 N 只有 8/16/32，若直接用 32 作 warp 宽度，则整个 block 只有一条 warp，<b>两种寻址看起来完全一样</b>（都是部分活跃）——分歧的差别必须在「block 里有多条 warp」时才显现。所以 demo 默认把<b>教学 warp 宽度设为 8</b>，让 N=16 有 2 条 warp、N=32 有 4 条。把「warp 宽度」切到 32 就能亲眼看到这个退化现象。§5 的定量表用的是<b>真实 32</b>、blockDim=256，那才是工程口径。</div>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="s16">N=16 顺序</button>
+    <button type="button" data-p="i16">N=16 交错</button>
+    <button type="button" data-p="s32">N=32 顺序</button>
+    <button type="button" data-p="min8">N=8 教学最小</button>
+  </div>
+  <div class="ctl">
+    <label>元素数 N
+      <select id="c10s-n"><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select>
+      <span class="val" id="c10v-n">16</span></label>
+    <label>warp 宽度
+      <select id="c10s-warp"><option value="8" selected>8（教学缩放）</option><option value="32">32（真实硬件）</option></select>
+    </label>
+    <label>聚焦
+      <select id="c10s-focus"><option value="both" selected>并排对照</option><option value="int">只看交错</option><option value="seq">只看顺序</option></select>
+    </label>
+    <label>轮次 r <input id="c10s-step" type="range" min="0" max="4" step="1" value="0"><span class="val" id="c10v-step">0 / 4</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c10p-prev">← 上一步</button>
+    <button type="button" id="c10p-next" class="pri">下一步 →</button>
+    <button type="button" id="c10p-play">播放</button>
+    <button type="button" id="c10p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；r=0 是载入完成态</span>
+  </div>
+  <div class="out-grid" id="c10dm-out"></div>
+  <p class="dnote" id="c10dm-arr-i">交错部分和：待渲染</p>
+  <p class="dnote" id="c10dm-arr-s">顺序部分和：待渲染</p>
+  <p class="dnote" id="c10dm-note">拖动轮次或点「下一步」开始。</p>
+</div>
+
+<div class="fig">
+<svg id="c10dm-svg" viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="交错寻址与顺序寻址归约的并排步进图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c10f4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#e8862a"/>
+    </marker>
+    <marker id="c10f4b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f9e63"/>
+    </marker>
+  </defs>
+  <text x="450" y="24" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">两种寻址并排步进：线程活跃状态 / 部分和槽位 / warp lane mask</text>
+  <text x="450" y="44" font-size="11" fill="#5a6272" text-anchor="middle">输入 x = [1, 2, …, N]；上方连线 = 本轮「谁加谁」，箭头指向被写入的槽位</text>
+
+  <g id="c10dm-panel-i">
+    <text x="20" y="70" font-size="13" font-weight="bold" fill="#e8862a">② 交错寻址（分歧）</text>
+    <text id="c10dm-i-round" x="20" y="92" font-size="11" fill="#5a6272">载入完成：16 个线程各持 1 个元素</text>
+    <text x="20" y="118" font-size="11" fill="#8a91a0">线程</text>
+    <g id="c10dm-i-threads"></g>
+    <g id="c10dm-i-links"></g>
+    <text x="20" y="158" font-size="11" fill="#8a91a0">槽位</text>
+    <g id="c10dm-i-vals"></g>
+    <text x="20" y="192" font-size="11" fill="#8a91a0">mask</text>
+    <g id="c10dm-i-mask"></g>
+    <text id="c10dm-i-w0" x="72" y="208" font-size="11" fill="#8a91a0">w0</text>
+    <text id="c10dm-i-w1" x="158" y="208" font-size="11" fill="#8a91a0">w1</text>
+    <text id="c10dm-i-w2" x="244" y="208" font-size="11" fill="#8a91a0">w2</text>
+    <text id="c10dm-i-w3" x="330" y="208" font-size="11" fill="#8a91a0">w3</text>
+    <text id="c10dm-i-act" x="20" y="236" font-size="12" fill="#2a3040">活跃线程 16 · 活跃 warp 2/2 · 分歧 warp 0</text>
+    <text id="c10dm-i-util" x="20" y="258" font-size="12" fill="#2a3040">warp 内利用率 100.0% · 本轮加法 0 次</text>
+    <text id="c10dm-i-cum" x="20" y="280" font-size="12" fill="#2a3040">累计加法 0 / 15 · 剩余 4 步</text>
+    <text id="c10dm-i-inv" x="20" y="302" font-size="12" fill="#b3261e">不变量：每个槽持有 1 个元素（2^0）</text>
+  </g>
+
+  <g id="c10dm-panel-s">
+    <text x="470" y="70" font-size="13" font-weight="bold" fill="#2f9e63">③ 顺序寻址（无分歧）</text>
+    <text id="c10dm-s-round" x="470" y="92" font-size="11" fill="#5a6272">载入完成：16 个线程各持 1 个元素</text>
+    <text x="470" y="118" font-size="11" fill="#8a91a0">线程</text>
+    <g id="c10dm-s-threads"></g>
+    <g id="c10dm-s-links"></g>
+    <text x="470" y="158" font-size="11" fill="#8a91a0">槽位</text>
+    <g id="c10dm-s-vals"></g>
+    <text x="470" y="192" font-size="11" fill="#8a91a0">mask</text>
+    <g id="c10dm-s-mask"></g>
+    <text id="c10dm-s-w0" x="522" y="208" font-size="11" fill="#8a91a0">w0</text>
+    <text id="c10dm-s-w1" x="608" y="208" font-size="11" fill="#8a91a0">w1</text>
+    <text id="c10dm-s-w2" x="694" y="208" font-size="11" fill="#8a91a0">w2</text>
+    <text id="c10dm-s-w3" x="780" y="208" font-size="11" fill="#8a91a0">w3</text>
+    <text id="c10dm-s-act" x="470" y="236" font-size="12" fill="#2a3040">活跃线程 16 · 活跃 warp 2/2 · 分歧 warp 0</text>
+    <text id="c10dm-s-util" x="470" y="258" font-size="12" fill="#2a3040">warp 内利用率 100.0% · 本轮加法 0 次</text>
+    <text id="c10dm-s-cum" x="470" y="280" font-size="12" fill="#2a3040">累计加法 0 / 15 · 剩余 4 步</text>
+    <text id="c10dm-s-inv" x="470" y="302" font-size="12" fill="#1f7a49">不变量：每个槽持有 1 个元素（2^0）</text>
+  </g>
+
+  <rect x="180" y="320" width="12" height="12" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2"/>
+  <text x="198" y="330" font-size="11" fill="#5a6272">本轮执行加法的线程 / 被写入的槽</text>
+  <rect x="400" y="320" width="12" height="12" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2"/>
+  <text x="418" y="330" font-size="11" fill="#5a6272">本轮被读取的源槽位</text>
+  <rect x="580" y="320" width="12" height="12" fill="#f0f1f4" stroke="#c9ced8" stroke-width="1.2"/>
+  <text x="598" y="330" font-size="11" fill="#5a6272">已失效槽位 / 空闲 lane</text>
+  <text id="c10dm-cmp" x="450" y="356" font-size="11" fill="#5a6272" text-anchor="middle">r=0：两侧都只是载入，尚未分歧</text>
+  <text x="450" y="384" font-size="11" fill="#8a91a0" text-anchor="middle">槽位数值在 N ≤ 16 时画在格内；N = 32 时格太窄，数值见上方「部分和」文本行</text>
+</svg>
+</div>
+<p class="cap"><b>图 10-4</b>｜动态并排步进图。三排分别是：线程活跃状态（绿 = 本轮动手）、部分和槽位（绿 = 本轮写入，橙 = 本轮被读，蓝 = 仍有效但本轮未动，灰 = 已失效）、warp lane mask（按 warp 分组，绿 = 活跃 lane）。槽位上方的连线标出本轮的「谁加谁」：<b>交错版的连线是短而交错的，顺序版的连线是长而平行的</b>——这就是「等差集合 vs 前缀集合」的视觉形态。把 warp 宽度切到 32 并观察两侧 mask 变得一模一样，就能理解为什么分歧账必须在多 warp 规模上算。</p>
+
+<h3>9.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>N=16、warp 宽度 8，推到 r=1</b>：顺序版 stride=8，warp 0 全活跃（8/8）、warp 1 全空闲 → <b>分歧 warp 0，利用率 100%</b>；交错版 stride=1，两条 warp 各 4/8 活跃 → <b>分歧 warp 2，利用率 50%</b>。同一轮、同样 8 次加法，发射槽 8 vs 16。</li>
+  <li><b>N=32、warp 宽度 8，推到 r=2</b>：顺序版 stride=8，仍是「warp 0 全活跃、其余全空闲」→ 连续两轮零分歧；交错版 stride=2，4 条 warp 各 2/8 活跃 → 4 条全分歧。</li>
+  <li><b>累计加法两侧永远相等</b>（N−1）。把滑块从头拉到尾，看「累计加法」卡片：任何一帧都相同。分歧不改变 work，只改变槽位。</li>
+  <li><b>不变量的形状不同</b>：顺序版是「前 k 个槽各持 2ʳ 个<b>连续</b>元素之和」，交错版是「槽 k·2ʳ 持有从 k·2ʳ 起的 2ʳ 个元素之和」。前者让「有效数据始终在前缀」成为循环不变量，这正是 <code>tid &lt; stride</code> 能成立的原因。</li>
+  <li><b>warp 宽度切到 32</b>：N ≤ 32 时只有一条 warp，两侧每轮都部分活跃，利用率完全相同。<b>不是顺序寻址失效了，而是规模不足以体现它的优势</b>——真实 kernel 的 blockDim 是 256/512，见 §5。</li>
+</ol>
+
+<h2 id="eng">10. 工程侧栏：softmax / norm / CUB / Tensor Core</h2>
+
+<div class="eng">
+
+<h3>10.1 softmax 的两次归约，与 FlashAttention 的融合</h3>
+
+<p>数值稳定的 softmax 需要<b>两次归约</b>：先 <code>max</code>（防 exp 溢出），再 <code>sum</code>（做分母）。朴素实现是三遍遍历：① 求 max；② 算 exp(x−max) 并求 sum；③ 除以 sum。每遍都要把整行读一次，访存量 3d。</p>
+
+<p><b>online softmax</b> 把前两次归约融进<b>一遍</b>：维护 running 的 (m, l) = (当前最大值, 当前指数和)，每读入一个新块就更新 m 并<b>按 exp(m_old − m_new) 重缩放</b> l。这在代数上成立，是因为 (max, sum-of-exp) 构成一个幺半群——合并两个块的结果只需要这两个标量，不需要原始数据。FlashAttention 正是把这个 online softmax 与 attention 的 GEMM 融合，让 softmax 的归约<b>不再单独读写一遍 HBM</b>。详见 <a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4 报告</a> 与 <a href="pmpp-c18-deep-learning.html">第 18 章</a>。</p>
+
+<table>
+<tr><th>行长度 d</th><th>朴素三遍读（fp32）</th><th>online 一遍读</th><th>省下的访存</th></tr>
+<tr><td>128</td><td>1536 B/行</td><td>512 B/行</td><td>66.7%</td></tr>
+<tr><td>1024</td><td>12288 B/行</td><td>4096 B/行</td><td>66.7%</td></tr>
+<tr><td>8192</td><td>98304 B/行</td><td>32768 B/行</td><td>66.7%</td></tr>
+</table>
+
+<div class="infer">「省 66.7%」是<b>只算输入读取遍数</b>的账（3 遍 → 1 遍），不含输出写回、不含 mask/因果分支、也不含 tiling 后数据可能已在 shared memory 或 L2 里的事实。真实收益取决于融合程度与缓存命中，<b>不能直接当成 kernel 加速比</b>。这里给的是「访存遍数」这个可精确计数的量，不是时间。</div>
+
+<h3>10.2 LayerNorm / RMSNorm：批量小归约，且必然 memory bound</h3>
+
+<p>LLM 里的归约绝大多数<b>不是</b>「一个巨大数组求一个和」，而是「<b>很多行，每行求一两个和</b>」：LayerNorm 要 mean 与 variance（两次归约，或用 E[x] 与 E[x²] 一趟算完），RMSNorm 只要 sum of squares（一次归约）。grid = 行数 M，每个 block 负责一行、归约长度 = 隐藏维 d。</p>
+
+<p>用 <a href="pmpp-t0-overview.html#hw">表 0-1 / 0-2</a> 的 H100 数字算一笔（M=4096 token，d=8192，bf16，输入输出各一遍）：</p>
+
+<table>
+<tr><th>量</th><th>LayerNorm</th><th>RMSNorm</th><th>输入 / 出处</th></tr>
+<tr><td>访存量（输入+输出）</td><td>128 MiB</td><td>128 MiB</td><td>2 × M × d × 2 B</td></tr>
+<tr><td>FLOPs（约）</td><td>6·M·d = 201326592</td><td>4·M·d = 134217728</td><td>均值/方差/缩放/平移的逐元素运算计数</td></tr>
+<tr><td>算术强度 AI</td><td><b>1.50 FLOP/B</b></td><td><b>1.00 FLOP/B</b></td><td>FLOPs / 访存量</td></tr>
+<tr><td>带宽下界（3350 GB/s）</td><td><b>40.06 µs</b></td><td>40.06 µs</td><td>表 0-2</td></tr>
+<tr><td>算力下界（FP32 67 TFLOPS）</td><td>3.00 µs</td><td>2.00 µs</td><td>表 0-1</td></tr>
+<tr><td>距 FP32 脊点 20.0</td><td>低 <b>13.3×</b></td><td>低 <b>20.0×</b></td><td>表 0-1 / §4.4</td></tr>
+</table>
+
+<p><b>带宽下界是算力下界的 13.3 倍</b>——norm kernel 深深落在带宽瓶颈区。所以优化它们的正确方向不是「让归约更快」，而是「<b>让归约不单独发生</b>」：把 norm 融进上游的 GEMM epilogue 或下游的激活，让数据在寄存器/shared memory 里就被归约掉，省掉一整遍 HBM 往返。架构层面的演化（Pre-LN、RMSNorm 取代 LayerNorm、DeepNorm 等）见 <a href="../misc/llm-arch-evolution.html">LLM 架构演化报告</a>；RMSNorm 少一次 mean 归约、少一组参数，正是这个方向的产物。</p>
+
+<div class="trap">用 <code>var = E[x²] − E[x]²</code> 一趟算方差会<b>灾难性抵消</b>。fp32 下取 x = [10000, 10001, 10002, 10003]：E[x] = 10001.5，E[x²] = 100030000.0，两者相减得 <b>0.0</b>，而 fp64 真值是 <b>1.25</b>。原因是 E[x²] 与 E[x]² 量级相同、有效位几乎全部抵消。工业实现要么用 <b>Welford</b> 在线算法（可结合，能塞进树形归约），要么<b>先减均值再平方</b>（两遍但数值稳定），要么把累加器升到 fp32/fp64。这是「幺半群选择」直接影响数值正确性的典型案例。</div>
+
+<h3>10.3 工业实现：CUB 与 cooperative groups</h3>
+
+<p>生产代码<b>不该手写归约</b>。CCCL/CUB 提供 <code>cub::BlockReduce&lt;T, BD&gt;</code> 与 <code>cub::WarpReduce&lt;T&gt;</code>，内部已经做好顺序寻址、warp shuffle 收尾、bank conflict 规避、以及多种算法策略（<code>BLOCK_REDUCE_RAKING</code> / <code>WARP_REDUCE</code>）的编译期选择；cooperative groups 提供 <code>cg::reduce(tile, val, cg::plus&lt;float&gt;())</code>，把 tile 级归约抽象成一行。源码可直接读：<a href="https://github.com/NVIDIA/cccl/blob/main/cub/cub/block/block_reduce.cuh">block_reduce.cuh</a>、<a href="https://github.com/NVIDIA/cccl/blob/main/cub/cub/warp/warp_reduce.cuh">warp_reduce.cuh</a>（文档入口 <a href="https://nvidia.github.io/cccl/">nvidia.github.io/cccl</a>）。</p>
+
+<p><b>那手写归约的价值在哪？</b>在于本章讲的两件事是<b>读库源码的前提</b>：不知道「活跃集合前缀连续 ⇒ warp 全活跃或全空闲」，就看不懂 CUB 为什么要把 raking 阶段安排成连续线程；不知道 bank = 下标 % 32，就看不懂它为什么要对 shared memory 布局做 padding/swizzle。库帮你写对，但<b>调优与排错需要你知道它为什么对</b>。另外，融合 kernel（norm+激活、attention 的 online softmax）里的归约往往<b>不能直接调库</b>——数据在寄存器里、tile 形状特殊、还要和 GEMM 共享 shared memory，这时本章的骨架就是你自己实现的起点。</p>
+
+<h3>10.4 Tensor Core 时代的归约新形态</h3>
+
+<p>两条值得知道的硬件演进：</p>
+
+<ol>
+  <li><b><code>redux.sync</code>：一条指令完成 warp 级归约。</b>PTX 提供 <code>redux.sync.op.type</code>（op = add/min/max/and/or/xor，type = u32/s32），把 32 个 lane 的值在硬件里归约成一个，<b>不需要 5 轮 shuffle</b>。它自 <b>sm_80（Ampere）</b>起可用，并非 Hopper 独有；浮点操作数的支持随 PTX ISA 版本扩展，用到时必须查对应版本的 <a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html">PTX ISA</a> 文档确认。</li>
+  <li><b>mma 累加器本身就是寄存器内归约。</b><code>mma.sync</code> / Hopper 的 <code>wgmma.mma_async</code> 计算 D = A·B + C，其中 A·B 的 K 维点积<b>在 Tensor Core 内部完成</b>，结果直接累加进分布在 warp（或 warpgroup）寄存器里的累加器片段。也就是说，GEMM 的「沿 K 归约」这一步<b>根本不经过 shared memory，也不经过 shuffle</b>——它是硬件数据通路的一部分。第 23 章会展开累加器片段布局。</li>
+</ol>
+
+<pre><code class="language-plaintext">// PTX 教学示意（未汇编未运行）：一条指令做完 32 lane 的整数求和
+redux.sync.add.u32  %r1, %r0, 0xffffffff;
+// 对比版本④的 shuffle 收尾：5 条 shfl.down.sync + 5 条 add.f32
+// 注意 redux.sync 的整数语义是精确的；浮点归约仍受 §2.2 的结合律口径约束</code></pre>
+
+<div class="infer">「Tensor Core 内部是一棵硬件归约树」是<b>结构性推断</b>：公开文档只保证 D = A·B + C 的数值语义与累加器布局，<b>不公开内部电路如何组织点积</b>。可以确定的是「K 维归约发生在 Tensor Core 数据通路内、不占用 CUDA core 的发射槽」，这一点从 mma 指令的语义与吞吐规格即可推出；具体树形结构、中间精度与舍入位置属于未公开实现细节，不同架构可能不同。因此<b>不要假设 mma 的累加顺序与手写树形归约一致</b>，跨实现的 bitwise 比对没有意义。</div>
+
+<h3>10.5 接续阅读</h3>
+
+<p><a href="pmpp-c11-scan.html">第 11 章 Prefix sum</a> 是归约的「保留全部前缀」版本：同一棵树上，归约只取根，scan 要取<b>每个节点的前缀</b>，于是 work/step 的取舍才真正出现（§3 已给出 HS 与 Blelloch 的对照数字）。<a href="pmpp-c18-deep-learning.html">第 18 章</a>把本章骨架装进 attention 与 norm；<a href="pmpp-c19-multi-gpu.html">第 19 章</a>把幺半群归约推广到多卡 All-Reduce（对接 <a href="../misc/collective-communication.html">集合通信指南</a>）；<a href="pmpp-c23-advanced-matmul.html">第 23 章</a>讲 mma 累加器与三级 tiling。推理侧的归约成本可对照 <a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a> 与 <a href="../misc/mla-training-inference.html">MLA 训练与推理报告</a>。</p>
+
+</div>
+
+<h2 id="check">11. 自查清单</h2>
+
+<ul class="checklist">
+  <li>归约为什么要求幺半群？两条要求分别解决什么问题？<span class="ans">→ 结合律保证「先加谁」不改结果，从而树形重排是改执行顺序而非改算法；单位元用于补齐尾部线程、空区间与归约初值（加法 0、max −∞）。见 §2.1。</span></li>
+  <li>浮点并行归约与串行 for 循环结果不同，是 bug 吗？fp32 下 [1e8,1,−1e8,1] 串行/树形/精确各是多少？<span class="ans">→ 不是 bug，是口径（IEEE-754 每次加法都舍入）。串行 1.0、树形 0.0、精确 2.0，两个都错但错法不同。见 §2.2 的 numpy 输出。</span></li>
+  <li>N 个元素归约的 work 与 step 各是多少？N=8、1024、2²⁰ 具体值？<span class="ans">→ work = N−1 次加法，step = log₂N。N=8 → 7 次 3 步；1024 → 1023 次 10 步；2²⁰ → 1048575 次 20 步。与 scripts/pmpp_checks.py 的 sec_scan 一致（§3）。</span></li>
+  <li>为什么说归约天然 work-efficient 而 Hillis-Steele scan 不一定？N=8 时两者 work 各是多少？<span class="ans">→ 归约每轮丢弃一半槽位，work 恰好 N−1，与串行同阶；HS scan 每轮每个元素都加，work = N·log₂N−(N−1)。N=8：归约 7，HS 17（2.43×）。Blelloch 用 2(N−1)=14 换回 work-efficient，代价是步数翻倍到 6（§3）。</span></li>
+  <li>版本③把哪个表达式改成什么，就消灭了分歧？准确的「零分歧」条件是什么？<span class="ans">→ 活跃条件从 <code>tid % (2*stride) == 0</code> 改成 <code>tid &lt; stride</code>，stride 从 blockDim/2 减半。活跃集合变成前缀连续 ⇒ 每条 warp 要么全活跃要么全空闲；<b>stride ≥ 32 时零分歧</b>，stride &lt; 32 的尾部每轮至多 1 条分歧 warp（§4.3）。</span></li>
+  <li>blockDim=256 下，交错版与顺序版的加法次数、活跃 warp-轮次、分歧 warp-轮次、指令槽各是多少？<span class="ans">→ 加法都是 255；活跃 warp-轮次 47 vs 12；分歧 47（100%）vs 5（41.7%）；指令槽 1504 vs 384（3.92×），整体槽利用率 16.95% vs 66.41%（§5 枚举）。</span></li>
+  <li>版本②的两种写法各犯什么病？为什么不能笼统说「交错寻址有 bank conflict」？<span class="ans">→ ②A（取模）线程集合等差 → 分歧，但下标连续 → 无 conflict；②B（index=2*s*tid）线程集合前缀 → 无分歧，但下标等差 → conflict，路数 = ⌈L·gcd(2s,32)/32⌉，BD=1024、s=16 时达 32-way。两种病由「线程集合形状」与「下标形状」分别决定（§4.2）。</span></li>
+  <li>为什么最后 5 轮不需要 <code>__syncthreads()</code>？Volta+ 上还能靠 warp 隐式锁步吗？<span class="ans">→ stride&lt;32 后活跃线程全在 warp 0，且 shuffle 不碰 shared memory，值在寄存器间直接交换。Volta 起独立线程调度让隐式锁步失效，必须用 <code>_sync</code> intrinsic 或显式 <code>__syncwarp()</code>，且 mask 必须与实际参与 lane 一致（§7.2、§7.3）。</span></li>
+  <li>grid 级三种收尾各自的 launch 次数、确定性、规模限制？<span class="ans">→ ①两次 launch：2 次、确定、通用；②atomicAdd：1 次、<b>浮点逐次不可复现</b>、G 大时同地址原子序列化；③grid.sync()：1 次、确定、grid ≤ 同时驻留上限（A100 BD=256 时 864 block，约 44 万元素）。见 §6 与 §6.1。</span></li>
+  <li>归约的算术强度是多少？为什么优化分歧不能突破性能下界？<span class="ans">→ AI = (N−1)/(4N) → 0.25 FLOP/B，比 FP32 脊点低 38.2×（A100）/80×（H100）/327.6×（4090）。下界由带宽决定；消除分歧减少的是发射槽与调度开销，让你<b>更接近</b>下界，而非突破它（§3.1、§5 末 box）。</span></li>
+</ul>
+
+<h2 id="ex">12. 习题</h2>
+
+<ol>
+  <li><b>work / step 账。</b>N=4096。(a) 树形归约的 work 与 step；(b) Hillis-Steele inclusive scan 的 work，以及它是归约的多少倍；(c) Blelloch scan 的 work 与 step；(d) 若把「求总和」改成「求全部前缀和」，为什么 work 必然上升？用「丢弃 vs 保留」解释。</li>
+  <li><b>分歧枚举。</b>blockDim=512（16 条 warp），N=512（每线程 1 个元素）。(a) 顺序寻址共几轮？哪些轮零分歧？(b) 枚举两种写法的总加法、活跃 warp-轮次、分歧 warp-轮次、指令槽与整体槽利用率。(c) 顺序版的分歧 warp-轮次占活跃 warp-轮次的百分比是多少？(d) 若把 blockDim 改成 32，结论会怎样变化？</li>
+  <li><b>bank conflict。</b>版本②B（<code>index = 2*stride*tid</code>），fp32、32 bank。(a) blockDim=512、stride=8 时活跃线程数、warp 0 的活跃 lane 数、触碰到的不同 bank 数、冲突路数各是多少？(b) 为什么 blockDim=1024、stride=16 时是 32-way 而 blockDim=512 时不是？(c) 写出冲突路数的一般公式并解释 gcd 的来源。(d) 版本③在同样 stride 下为什么无冲突？</li>
+  <li><b>浮点口径。</b>(a) fp32 数组 [1e8, 1, −1e8, 1]，从左到右串行、两两配对树形、fp64 精确值各是多少？解释为什么 1 会被吃掉。(b) 16 个 0.1 的 fp32 累加，串行与树形的绝对误差各是多少？比值？(c) 给出两种缓解手段并说明各自的代价与限制。(d) 为什么「树形更准」不能写成定理？</li>
+  <li><b>grid 收尾选型。</b>N=2²⁴ 个 fp32，BD=256，每线程首载入 8 个元素。(a) grid 有多少 block？(b) 三种收尾各自的同地址原子次数 / launch 次数 / 是否受常驻上限约束？(c) A100 上 cooperative groups 能否一次 launch 覆盖这个 grid？给出推算输入。(d) 用表 0-2 算 A100 的带宽下界，并与「微秒级 launch 开销」比较，说明这个规模下该选哪种收尾。</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) work = 4096−1 = <b>4095</b> 次加法，step = log₂4096 = <b>12</b>。(b) HS work = 4096×12 − 4095 = 49152 − 4095 = <b>45057</b>，是归约的 45057/4095 = <b>11.00×</b>。(c) Blelloch work = 2×(4096−1) = <b>8190</b>，step = 2×12 = <b>24</b>（up-sweep 12 + down-sweep 12）。(d) 归约每轮<b>丢弃</b>一半槽位（它们不再被读），所以第 r 轮只做 N/2ʳ 次加法，几何级数求和恰为 N−1；scan 必须<b>保留</b>全部 N 个前缀，HS 的每轮每个元素都要更新，work 恒为 N 每轮，累计 N·log₂N−(N−1)。「保留」是 work 上升的根本原因，不是实现不够聪明——Blelloch 通过「先归约再下发」把重复计算消掉，代价是两遍、步数翻倍。</li>
+  <li>(a) 9 轮，stride = 256,128,64,32,16,8,4,2,1。<b>前 4 轮</b>（stride ≥ 32）零分歧。(b) 枚举结果：两种写法总加法都是 <b>511</b>。交错版活跃 warp-轮次 <b>95</b>、分歧 <b>95</b>（100%）、指令槽 <b>3040</b>、利用率 511/3040 = <b>16.81%</b>；顺序版活跃 warp-轮次 <b>20</b>、分歧 <b>5</b>、指令槽 <b>640</b>、利用率 511/640 = <b>79.84%</b>。槽数比 3040/640 = <b>4.75×</b>。(c) 5/20 = <b>25%</b>。(d) blockDim=32 时只有 1 条 warp，stride 从 16 开始就小于 32，<b>每一轮都部分活跃</b>，两种写法的分歧 warp 数都是 1、利用率都是 (32/2ʳ)/32，<b>完全看不出差别</b>。这正是 demo 里「warp 宽度切到 32」的退化现象，也说明分歧账必须在多 warp 规模上算。</li>
+  <li>(a) 活跃线程 = 512/(2×8) = <b>32</b>；warp 0 活跃 lane = <b>32</b>；下标 = 16·tid，bank = (16·tid) % 32 ∈ {0,16} → 不同 bank 数 <b>2</b>；冲突路数 32/2 = <b>16-way</b>。(b) blockDim=1024、stride=16 时活跃线程 = 1024/32 = <b>32</b>，下标 = 32·tid，bank 全为 <b>0</b> → 不同 bank 数 1 → <b>32-way</b>。blockDim=512、stride=16 时活跃线程只有 512/32 = <b>16</b>，一条 warp 里只有 16 个 lane 参与，即使全撞 bank 0 也只有 <b>16-way</b>——<b>冲突路数被活跃 lane 数封顶</b>。(c) 一般公式：路数 = ⌈L·gcd(2s,32)/32⌉，L = 该 warp 内活跃 lane 数。gcd 的来源：下标序列 2s·tid 模 32 的<b>周期</b>是 32/gcd(2s,32)，周期内每个 bank 恰好出现一次，L 个 lane 覆盖 L/周期 个完整周期，故每个 bank 被撞 ⌈L/周期⌉ 次。(d) 版本③活跃线程是前缀 [0,stride)，读 <code>s[tid]</code> 的 bank = tid%32、读 <code>s[tid+stride]</code> 的 bank = (tid+stride)%32，<b>连续 32 个 tid 覆盖 32 个互不相同的 bank</b>，两次访问各自无冲突，对任意 stride 成立。</li>
+  <li>(a) 串行 <b>1.0</b>、树形 <b>0.0</b>、fp64 精确 <b>2.0</b>。fp32 在 1e8 附近的相邻可表示数间隔是 8，<code>1e8+1</code> 舍入回 1e8，那个 1 被整个吃掉；串行只剩最后一个 1，树形里两个 1 分别被 ±1e8 吃掉。(b) 串行 1.600000262260437，误差 <b>2.6226e-7</b>；树形 1.600000023841858，误差 <b>2.3842e-8</b>；比值 <b>11.0×</b>。(c) ① fp64 累加器：寄存器翻倍、消费卡 fp64 吞吐极低；② Kahan/Neumaier 补偿：每元素 4 次运算而非 1 次，且<b>补偿本身破坏结合律</b>，不能直接塞进树形 shuffle，只能用在每线程的线性预累加段（分块补偿）；③ 不改算法改验收口径：用相对容差 + fp64 参考值。(d) 因为 O(log N) vs O(N) 是<b>误差界</b>层面的结论，不是逐点保证；可以构造输入让树形更差。§8 的随机数据观察（树形 2.59e-8 vs 串行 3.83e-6）只是该组数据上的倾向。</li>
+  <li>(a) grid = 2²⁴/(256×8) = 16777216/2048 = <b>8192</b> block。(b) ①两次 launch：第一层 8192 block，第二层要归约 8192 个部分和，若第二层仍用 BD=256、per=8 则需 8192/2048 = <b>4</b> block，还得再一层收尾 → 共 <b>3 次 launch</b>，同地址原子 <b>0</b> 次；②atomicAdd：<b>1 次 launch</b>、<b>8192 次</b>同地址浮点原子，结果<b>逐次不可复现</b>；③grid.sync()：<b>1 次 launch</b>，但受常驻上限约束。(c) <b>不能</b>。推算输入全部取自表 0-1：A100 SM 数 108、T_sm=2048、B_sm=32，BD=256 → blocks/SM = min(2048/256, 32) = 8 → grid 上限 108×8 = <b>864</b> ≪ 8192。即使 per 再大也不行，因为上限是 block 数而非元素数。(d) 带宽下界 = 4×2²⁴ B / 2039 GB/s = 67108864/2039e9 = <b>32.91 µs</b>（H100 20.03 µs、4090 66.58 µs）。微秒级 launch 开销相对 33 µs 的计算本体<b>占比小</b>，所以这个规模下三种收尾都可行；优先选<b>①两次 launch</b>（确定可复现、无原子序列化），若下游还要复用部分和或需要 bitwise 复现则<b>必须</b>选①。只有当 N 小到带宽下界与 launch 开销同量级（如 §3.1 的 N=2²⁰，2.06 µs）时，才值得考虑②省一次 launch，或用融合 kernel 干脆不单独 launch。</li>
+</ol>
+</details>
+
+<h2 id="refs">13. 参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 10 章 Reduction</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学，不标页码、不摘逐字引文、不编小节号）。</li>
+  <li>Mark Harris (NVIDIA). <i>Optimizing Parallel Reduction in CUDA</i>. NVIDIA 官方技术报告 — 本章「版本演进」路线的公开出处（交错寻址 → 顺序寻址 → 首载入即归约 → 展开与 warp 收尾）。<a href="https://developer.download.nvidia.com/assets/cuda/files/reduction.pdf">developer.download.nvidia.com/assets/cuda/files/reduction.pdf</a>。本章的枚举表、bank 冲突公式、图与 demo 为原创复核，非该报告内容的复制。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Warp Shuffle Functions（<code>__shfl_*_sync</code> 语义与 mask 要求）、Cooperative Groups（<code>grid.sync()</code>、<code>cg::reduce</code>）、Memory Fence Functions（<code>__syncwarp</code>）、Independent Thread Scheduling（Volta+）。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>PTX ISA</i> — <code>redux.sync</code>（warp 级归约指令，sm_80 起）、<code>shfl.sync</code>、<code>mma</code> / <code>wgmma</code> 累加器语义。<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html">docs.nvidia.com/cuda/parallel-thread-execution</a>。</li>
+  <li>NVIDIA CCCL / CUB 源码与文档 — <code>cub::BlockReduce</code>、<code>cub::WarpReduce</code>：<a href="https://github.com/NVIDIA/cccl/blob/main/cub/cub/block/block_reduce.cuh">block_reduce.cuh</a>、<a href="https://github.com/NVIDIA/cccl/blob/main/cub/cub/warp/warp_reduce.cuh">warp_reduce.cuh</a>、<a href="https://nvidia.github.io/cccl/">文档入口</a>。</li>
+  <li>IEEE 754-2019 浮点算术标准 — 舍入语义与「加法不满足结合律」的根据；Kahan, W. <i>Further remarks on reducing truncation errors</i>, CACM 1965（补偿求和）。</li>
+  <li>本仓库 <a href="pmpp-t0-overview.html#hw">第 0 篇 §4 硬件常数表</a>（表 0-1 / 0-2，本章所有硬件数字的唯一来源）、<a href="pmpp-c05-memory-locality.html">第 5 章</a>（bank 机制）、<a href="pmpp-c06-performance.html">第 6 章</a>（控制分歧与合并访存）、<a href="pmpp-c09-histogram.html">第 9 章</a>（输出冲突与原子）、<a href="pmpp-c11-scan.html">第 11 章</a>（work/step 取舍）。</li>
+  <li>本仓库工程侧栏接续：<a href="../misc/flash-attention-v1-to-v4.html">FlashAttention v1→v4</a>、<a href="../misc/llm-arch-evolution.html">LLM 架构演化</a>、<a href="../misc/collective-communication.html">集合通信零基础指南</a>、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>、<a href="../misc/mla-training-inference.html">MLA 训练与推理</a>。</li>
+  <li>复算脚本 <code>scripts/pmpp_checks.py</code> 的 <code>sec_scan()</code> — 本章 §3 的 work/step 表与之逐项一致（N=8 归约 7 / HS 17 / Blelloch 14）。§4.2 的 bank 冲突表、§5 的 warp mask 枚举、§6.1 的常驻上限、§8 的 numpy 镜像与 §10 的 norm roofline 账均由本章内联 python3/numpy 片段独立复核，输出已原样贴在片段下方。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c11-scan.html">第 11 章 Prefix sum (scan)</a>——同一棵树，归约只取根，scan 要取<b>每个节点的前缀</b>。于是本章那个「work 恰好 N−1」的好运消失了：Hillis-Steele 的 work 是 N·log₂N−(N−1)，Blelloch 用 up-sweep + down-sweep 把 work 拉回 2(N−1) 却让 step 翻倍。配一个两种 scan 并排步进的 demo，并把本章的幺半群语言直接搬过去——Mamba/SSD 的 chunkwise 递推正是建立在同一个代数结构上。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 10 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var LOG = { 8: 3, 16: 4, 32: 5 };
+  var N = 16, W = 8, focus = 'both', step = 0, timer = null;
+  var MI = null, MS = null;
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function build(n, mode) {
+    var s = [], i, r, k;
+    for (i = 0; i < n; i++) s.push(i + 1);
+    var R = LOG[n], nw = Math.ceil(n / W), rounds = [], cum = 0, divCum = 0, slotCum = 0;
+    for (r = 1; r <= R; r++) {
+      var stride = (mode === 'seq') ? n / Math.pow(2, r) : Math.pow(2, r - 1);
+      var dst = [], src = [];
+      for (i = 0; i < n; i++) {
+        var on = (mode === 'seq') ? (i < stride) : (i % (2 * stride) === 0);
+        if (on) { dst.push(i); src.push(i + stride); }
+      }
+      for (k = 0; k < dst.length; k++) s[dst[k]] += s[src[k]];
+      cum += dst.length;
+      var aw = 0, fw = 0, pw = 0, w;
+      for (w = 0; w < nw; w++) {
+        var lo = w * W, hi = Math.min((w + 1) * W, n), c = 0;
+        for (i = 0; i < dst.length; i++) if (dst[i] >= lo && dst[i] < hi) c++;
+        if (c > 0) aw++;
+        if (c === hi - lo) fw++;
+        if (c > 0 && c < hi - lo) pw++;
+      }
+      divCum += pw; slotCum += aw * W;
+      rounds.push({ r: r, stride: stride, dst: dst, src: src, vals: s.slice(0),
+        adds: dst.length, cum: cum, aw: aw, fw: fw, pw: pw, nw: nw,
+        util: aw ? dst.length / (aw * W) * 100 : 0, divCum: divCum, slotCum: slotCum });
+    }
+    return { rounds: rounds, total: cum, R: R, nw: nw };
+  }
+
+  function rebuild() { MI = build(N, 'int'); MS = build(N, 'seq'); }
+
+  function validSlots(mode, r) {
+    var out = [], i, pitch = Math.pow(2, r);
+    if (mode === 'seq') { for (i = 0; i < N / pitch; i++) out.push(i); }
+    else { for (i = 0; i < N; i += pitch) out.push(i); }
+    return out;
+  }
+
+  function drawPanel(pfx, model, mode, px) {
+    var R = model.R, rr = step > 0 ? model.rounds[step - 1] : null;
+    var cellW = 368 / N, cw = cellW - 2, showTxt = cw >= 20;
+    var dst = rr ? rr.dst : [], src = rr ? rr.src : [];
+    var valid = validSlots(mode, step), i, k, x;
+    var isDst = {}, isSrc = {}, isVal = {};
+    for (i = 0; i < dst.length; i++) isDst[dst[i]] = 1;
+    for (i = 0; i < src.length; i++) isSrc[src[i]] = 1;
+    for (i = 0; i < valid.length; i++) isVal[valid[i]] = 1;
+
+    var h = '';
+    for (i = 0; i < N; i++) {
+      x = px + 52 + i * cellW;
+      var on = step === 0 ? 1 : (isDst[i] ? 1 : 0);
+      h += '<rect x="' + x.toFixed(1) + '" y="102" width="' + cw.toFixed(1) + '" height="22" rx="3" fill="' +
+        (on ? '#d9f0e2' : '#f0f1f4') + '" stroke="' + (on ? '#2f9e63' : '#c9ced8') + '" stroke-width="' + (on ? 1.4 : 1) + '"/>';
+      if (showTxt) h += '<text x="' + (x + cw / 2).toFixed(1) + '" y="118" font-size="11" text-anchor="middle" fill="' + (on ? '#1f7a49' : '#a8aebc') + '">' + i + '</text>';
+    }
+    g(pfx + 'threads').innerHTML = h;
+
+    h = '';
+    for (i = 0; i < N; i++) {
+      x = px + 52 + i * cellW;
+      var fill = '#f0f1f4', stroke = '#c9ced8', tcol = '#a8aebc', sw = 1;
+      if (isDst[i]) { fill = '#d9f0e2'; stroke = '#2f9e63'; tcol = '#1f7a49'; sw = 1.5; }
+      else if (isSrc[i]) { fill = '#fbe3cc'; stroke = '#e8862a'; tcol = '#9a5b12'; sw = 1.4; }
+      else if (isVal[i]) { fill = '#eef3fc'; stroke = '#2456c4'; tcol = '#163a86'; sw = 1.1; }
+      h += '<rect x="' + x.toFixed(1) + '" y="140" width="' + cw.toFixed(1) + '" height="26" rx="3" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>';
+      if (showTxt) h += '<text x="' + (x + cw / 2).toFixed(1) + '" y="158" font-size="11" text-anchor="middle" fill="' + tcol + '">' + (step > 0 ? rr.vals[i] : i + 1) + '</text>';
+    }
+    g(pfx + 'vals').innerHTML = h;
+
+    h = '';
+    if (rr) {
+      for (k = 0; k < dst.length; k++) {
+        var xd = px + 52 + dst[k] * cellW + cw / 2, xs = px + 52 + src[k] * cellW + cw / 2;
+        var yy = 130 + (k % 3) * 3;
+        h += '<line x1="' + xs.toFixed(1) + '" y1="' + yy + '" x2="' + xd.toFixed(1) + '" y2="' + yy + '" stroke="' + (mode === 'seq' ? '#2f9e63' : '#e8862a') + '" stroke-width="1.5" marker-end="url(#' + (mode === 'seq' ? 'c10f4b' : 'c10f4a') + ')"/>';
+      }
+    }
+    g(pfx + 'links').innerHTML = h;
+
+    var nw = model.nw, mw = 10, pitch = W * mw + 6;
+    h = '';
+    for (var w = 0; w < nw; w++) {
+      for (var l = 0; l < W; l++) {
+        var tid = w * W + l;
+        x = px + 52 + w * pitch + l * mw;
+        var exists = tid < N, act = exists && (step === 0 ? true : !!isDst[tid]);
+        h += '<rect x="' + x.toFixed(1) + '" y="180" width="' + (mw - 1) + '" height="14" fill="' +
+          (!exists ? '#fafbfd' : (act ? '#d9f0e2' : '#f0f1f4')) + '" stroke="' +
+          (!exists ? '#e3e7ee' : (act ? '#2f9e63' : '#c9ced8')) + '" stroke-width="1"' +
+          (!exists ? ' stroke-dasharray="2,2"' : '') + '/>';
+      }
+      var lx = px + 52 + w * pitch;
+      set(pfx + 'w' + w, 'x', lx.toFixed(1));
+      txt(pfx + 'w' + w, 'w' + w);
+      set(pfx + 'w' + w, 'display', 'inline');
+    }
+    for (var q = nw; q < 4; q++) set(pfx + 'w' + q, 'display', 'none');
+    g(pfx + 'mask').innerHTML = h;
+
+    var act = step === 0 ? N : rr.adds;
+    var aw = step === 0 ? nw : rr.aw, pw = step === 0 ? 0 : rr.pw;
+    var util = aw ? act / (aw * W) * 100 : 0;
+    txt(pfx + 'round', step === 0
+      ? '载入完成：' + N + ' 个线程各持 1 个元素'
+      : '第 ' + step + ' 轮 / 共 ' + R + ' 轮 · stride = ' + rr.stride);
+    txt(pfx + 'act', '活跃线程 ' + act + ' · 活跃 warp ' + aw + '/' + nw + ' · 分歧 warp ' + pw);
+    txt(pfx + 'util', 'warp 内利用率 ' + util.toFixed(1) + '% · 本轮加法 ' + (step === 0 ? 0 : rr.adds) + ' 次');
+    txt(pfx + 'cum', '累计加法 ' + (step === 0 ? 0 : rr.cum) + ' / ' + (N - 1) + ' · 剩余 ' + (R - step) + ' 步');
+    var inv;
+    if (step === 0) inv = '不变量：每个槽持有 1 个元素（2^0）';
+    else if (step === R) inv = '不变量：槽 0 持有全部 ' + N + ' 个元素之和 = ' + rr.vals[0];
+    else if (mode === 'seq') inv = '不变量：前 ' + (N / Math.pow(2, step)) + ' 槽各持 ' + Math.pow(2, step) + ' 个连续元素之和';
+    else inv = '不变量：槽 k·' + Math.pow(2, step) + ' 持有从 k·' + Math.pow(2, step) + ' 起的 ' + Math.pow(2, step) + ' 个元素之和';
+    txt(pfx + 'inv', inv);
+
+    var arr = [];
+    for (i = 0; i < N; i++) arr.push(isVal[i] ? String(step > 0 ? rr.vals[i] : i + 1) : '·');
+    txt(pfx === 'c10dm-i-' ? 'c10dm-arr-i' : 'c10dm-arr-s',
+      (mode === 'seq' ? '顺序' : '交错') + '部分和（· = 已失效）：[' + arr.join(', ') + ']');
+  }
+
+  function render() {
+    txt('c10v-n', String(N));
+    txt('c10v-step', step + ' / ' + LOG[N]);
+    set('c10s-step', 'max', LOG[N]);
+    g('c10s-step').value = step;
+    set('c10dm-panel-i', 'opacity', focus === 'seq' ? '0.28' : '1');
+    set('c10dm-panel-s', 'opacity', focus === 'int' ? '0.28' : '1');
+    drawPanel('c10dm-i-', MI, 'int', 20);
+    drawPanel('c10dm-s-', MS, 'seq', 470);
+
+    var ri = step > 0 ? MI.rounds[step - 1] : null;
+    var rs = step > 0 ? MS.rounds[step - 1] : null;
+    var ai = step === 0 ? N : ri.adds, as = step === 0 ? N : rs.adds;
+    var wi = step === 0 ? MI.nw : ri.aw, ws = step === 0 ? MS.nw : rs.aw;
+    var ui = wi ? ai / (wi * W) * 100 : 0, us = ws ? as / (ws * W) * 100 : 0;
+    var html = '';
+    html += card('本轮活跃线程（交错 / 顺序）', ai + ' / ' + as, '两者恒等：每轮都做 N/2^r 次加法');
+    html += card('活跃 warp 数（交错 / 顺序）', wi + ' / ' + ws, '共 ' + MI.nw + ' 条 warp（宽度 ' + W + '）', wi > ws ? 'warnv' : 'okv');
+    html += card('warp 内利用率（交错 / 顺序）', ui.toFixed(1) + '% / ' + us.toFixed(1) + '%', '有效加法 / (活跃 warp × ' + W + ')', us > ui ? 'okv' : '');
+    html += card('累计加法次数', (step === 0 ? 0 : ri.cum) + ' / ' + (N - 1), '两侧永远相同 = work-efficient');
+    html += card('分歧 warp-轮次累计', (step === 0 ? 0 : ri.divCum) + ' / ' + (step === 0 ? 0 : rs.divCum), '交错 vs 顺序，越低越好', (step > 0 && ri.divCum > rs.divCum) ? 'warnv' : 'okv');
+    html += card('剩余步数', (LOG[N] - step) + ' / ' + LOG[N], 'step = log2(N)，与寻址方式无关');
+    g('c10dm-out').innerHTML = html;
+
+    if (step === 0) txt('c10dm-cmp', 'r=0：两侧都只是载入，尚未分歧');
+    else txt('c10dm-cmp', '第 ' + step + ' 轮：交错 ' + ri.pw + ' 条 warp 分歧 / 顺序 ' + rs.pw + ' 条 · 发射槽 ' + (ri.aw * W) + ' vs ' + (rs.aw * W));
+
+    var note;
+    if (W === 32 && N <= 32) note = 'warp 宽度 = 32 且 N ≤ 32：整个 block 只有一条 warp，两种寻址每轮都部分活跃，利用率完全相同。这不是顺序寻址失效，而是规模不足以体现优势——真实 kernel 的 blockDim 是 256/512，见 §5 的枚举表。';
+    else if (step === 0) note = '起点：N 个线程各持 1 个元素，所有槽位有效。点「下一步」看第 1 轮谁动手。';
+    else if (step === LOG[N]) note = '完成：槽 0 = ' + MS.rounds[LOG[N] - 1].vals[0] + ' = N(N+1)/2。累计加法 ' + (N - 1) + ' 次、' + LOG[N] + ' 步，两侧完全一致；差别全在发射槽（' + MI.rounds[LOG[N] - 1].slotCum + ' vs ' + MS.rounds[LOG[N] - 1].slotCum + '）与分歧 warp-轮次（' + MI.rounds[LOG[N] - 1].divCum + ' vs ' + MS.rounds[LOG[N] - 1].divCum + '）。';
+    else note = '顺序寻址的活跃集合是前缀 [0, stride)，所以 warp 要么全活跃要么全空闲；交错寻址的活跃集合是等差数列，每条 warp 都被切成两半。把「warp 宽度」在 8 与 32 之间切换，对比 mask 排的形状变化。';
+    txt('c10dm-note', note);
+  }
+
+  function go(d) { step = Math.max(0, Math.min(LOG[N], step + d)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c10p-play').textContent = '播放'; } }
+
+  g('c10p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c10p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c10p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c10p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= LOG[N]) step = 0;
+    g('c10p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= LOG[N]) { stop(); } else { go(1); } }, 700);
+  });
+  g('c10s-n').addEventListener('change', function () {
+    N = parseInt(this.value, 10); if (step > LOG[N]) step = LOG[N];
+    rebuild(); stop(); render();
+  });
+  g('c10s-warp').addEventListener('change', function () {
+    W = parseInt(this.value, 10); rebuild(); stop(); render();
+  });
+  g('c10s-focus').addEventListener('change', function () { focus = this.value; render(); });
+  g('c10s-step').addEventListener('input', function () {
+    stop(); step = parseInt(this.value, 10); render();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var PRE = { s16: [16, 8, 'seq'], i16: [16, 8, 'int'], s32: [32, 8, 'seq'], min8: [8, 8, 'both'] };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      N = v[0]; W = v[1]; focus = v[2];
+      g('c10s-n').value = String(N); g('c10s-warp').value = String(W); g('c10s-focus').value = focus;
+      rebuild(); stop(); step = 0; render();
+    });
+  }
+  rebuild();
+  render();
+})();
+</script>
+</body>
+</html>

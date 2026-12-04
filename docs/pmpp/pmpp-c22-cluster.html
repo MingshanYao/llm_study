@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPU 并行编程 25 章 · 第 22 章：Heterogeneous cluster——streams 怎样重叠搬运与计算，重叠的口径怎么算</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --c0: #2456c4; --c1: #e8862a; --c2: #2f9e63; --c3: #163a86;
+    --c0s: #eef3fc; --c1s: #fbe3cc; --c2s: #d9f0e2; --c3s: #dfe6f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .series-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; font-size: 0.86em; }
+  .series-nav a {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 11px; color: var(--accent);
+  }
+  .series-nav a.here { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .series-nav a:hover { text-decoration: none; border-color: var(--accent); }
+  .box {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 18px; margin: 14px 0;
+  }
+  .box .bt { font-weight: 700; color: var(--accent); margin-right: 8px; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  /* 工程侧栏：灰底左边线，与主线讲解视觉分开 */
+  .eng {
+    background: #f7f8fa; border-left: 4px solid var(--muted);
+    border-radius: 0 10px 10px 0; padding: 2px 20px 14px; margin: 14px 0 20px;
+  }
+  .eng h3 { color: var(--ink); }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .trap { background: #fff2f0; border: 1px dashed #b3261e; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .trap::before { content: "口径陷阱"; font-weight: 700; color: #b3261e; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  details {
+    border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; margin: 14px 0;
+    background: #fff;
+  }
+  details summary { cursor: pointer; font-weight: 600; padding: 10px 0; color: var(--accent); }
+  details[open] summary { border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
+  details.snav { margin: 0 0 14px; font-size: 0.92em; }
+  details.snav summary { font-size: 0.9em; padding: 8px 0; }
+  .snav-pt { display: block; font-size: 0.78em; color: var(--muted); margin: 10px 0 2px; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .checklist li { margin: 8px 0; }
+  .ans { color: var(--muted); font-size: 0.94em; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  /* 交互 demo：步进器控件与滑块控件 */
+  .simctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+  .simctl button {
+    font-family: inherit; font-size: 0.86em; padding: 4px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .simctl button:hover { border-color: var(--accent); color: var(--accent); }
+  .simctl button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .simctl button.pri:hover { color: #fff; opacity: 0.9; }
+  .simctl .hint { font-size: 0.8em; color: var(--muted); }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 2px; font-size: 0.88em; }
+  .ctl label { display: flex; align-items: center; gap: 8px; }
+  .ctl input[type=range] { width: 132px; accent-color: var(--accent); }
+  .ctl select {
+    font-family: inherit; font-size: 0.95em; padding: 2px 6px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  .ctl .val {
+    font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--accent);
+    min-width: 46px; text-align: right;
+  }
+  .dnote { font-size: 0.85em; color: var(--muted); margin: 8px 0 0; }
+  /* 计算器：输入区与输出卡片 */
+  .calc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .calc-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+  .calc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }
+  .calc legend { font-size: 0.86em; color: var(--muted); padding: 0 6px; }
+  .calc label { font-size: 0.82em; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .calc input, .calc select {
+    font-size: 0.88em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    width: 88px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  .calc select { width: auto; }
+  .calc .field { display: inline-flex; flex-direction: column; gap: 2px; }
+  .out-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .out-card { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .out-card .k { font-size: 0.78em; color: var(--muted); }
+  .out-card .v { font-size: 1.02em; font-weight: 600; }
+  .out-card .s { font-size: 0.76em; color: var(--muted); }
+  .warnv { color: #b3261e; }
+  .okv { color: #1f7a49; }
+  .presetbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .presetbar button {
+    font-family: inherit; font-size: 0.78em; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  }
+  .presetbar button:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>GPU 并行编程 25 章 · 第 22 章：Heterogeneous cluster——streams 怎样重叠搬运与计算，重叠的口径怎么算</h1>
+
+<div class="series-nav">
+  <a href="pmpp-c21-thinking.html">← 21 计算思维</a>
+  <a class="here">22 异构集群</a>
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM →</a>
+  <a href="../hub/gpu.html">GPU 主题</a>
+</div>
+<details class="snav">
+<summary>全部 26 篇目录（本系列自拟分组）</summary>
+<span class="snav-pt">开篇</span>
+<div class="series-nav">
+  <a href="pmpp-t0-overview.html">0 全景图</a>
+</div>
+<span class="snav-pt">A 基础与架构（1–6）：先把「为什么这样写 kernel」讲清楚</span>
+<div class="series-nav">
+  <a href="pmpp-c01-introduction.html">1 引言</a>
+  <a href="pmpp-c02-heterogeneous.html">2 异构并行</a>
+  <a href="pmpp-c03-grids-data.html">3 网格与数据</a>
+  <a href="pmpp-c04-arch-scheduling.html">4 架构与调度</a>
+  <a href="pmpp-c05-memory-locality.html">5 内存·tiling</a>
+  <a href="pmpp-c06-performance.html">6 性能</a>
+</div>
+<span class="snav-pt">B 并行模式（7–17）：一个模式一章，每章一套可复用的骨架</span>
+<div class="series-nav">
+  <a href="pmpp-c07-convolution.html">7 卷积</a>
+  <a href="pmpp-c08-stencil.html">8 模板</a>
+  <a href="pmpp-c09-histogram.html">9 直方图</a>
+  <a href="pmpp-c10-reduction.html">10 归约</a>
+  <a href="pmpp-c11-scan.html">11 前缀和</a>
+  <a href="pmpp-c12-merge.html">12 归并</a>
+  <a href="pmpp-c13-sorting.html">13 排序</a>
+  <a href="pmpp-c14-filtering.html">14 过滤</a>
+  <a href="pmpp-c15-sparse.html">15 稀疏矩阵</a>
+  <a href="pmpp-c16-wavefront.html">16 波前</a>
+  <a href="pmpp-c17-graph-traversal.html">17 图遍历</a>
+</div>
+<span class="snav-pt">C 应用与系统（18–22）：把模式装进真实负载</span>
+<div class="series-nav">
+  <a href="pmpp-c18-deep-learning.html">18 深度学习</a>
+  <a href="pmpp-c19-multi-gpu.html">19 多GPU API</a>
+  <a href="pmpp-c20-electrostatic.html">20 静电势</a>
+  <a href="pmpp-c21-thinking.html">21 计算思维</a>
+  <a class="here">22 异构集群</a>
+</div>
+<span class="snav-pt">D 进阶与收尾（23–25）：GEMM 深水区与下一步</span>
+<div class="series-nav">
+  <a href="pmpp-c23-advanced-matmul.html">23 高级GEMM</a>
+  <a href="pmpp-c24-advanced-practices.html">24 进阶实践</a>
+  <a href="pmpp-c25-conclusion.html">25 结语</a>
+</div>
+</details>
+
+<div class="meta">
+  <p style="margin:4px 0"><b>系列：</b>GPU 并行编程 25 章（本篇为第 22 章）</p>
+  <p style="margin:4px 0"><b>对应章节：</b>PMPP 第 5 版 <b>第 22 章 Heterogeneous cluster</b>（仅目录级对应，原书正文未获取；本篇小节划分为本系列自拟）</p>
+  <p style="margin:4px 0"><b>前置：</b><a href="pmpp-t0-overview.html">第 0 篇</a> §4 硬件常数表（表 0-1 / 0-2，本章所有硬件数字的唯一来源）；<a href="pmpp-c01-introduction.html">第 1 章</a>的 PCIe 搬运账；<a href="pmpp-c02-heterogeneous.html">第 2 章</a>的 cudaMemcpy / kernel 启动流程。建议先读 <a href="pmpp-c19-multi-gpu.html">第 19 章</a>（单机多 GPU），本章的跨机部分以它为地基。</p>
+  <p style="margin:4px 0"><b>本章地位：</b>回答核心问题：<b>streams 怎么让搬运与计算重叠，重叠的口径是什么？</b>把「重叠」变成三样可算的东西：流水线 makespan（离散事件模拟）、重叠效率（相对完全串行的节省）、「通信能否被完全隐藏」的判据；再往上一层是多节点 PP 的 bubble 账与 MPI + CUDA 混合。承诺范围：CUDA streams、MPI 混合、异步重叠。</p>
+</div>
+
+<div class="tldr">
+<p><b>本章目标：</b>① 立起异构集群的<b>三个层次</b>（CPU↔GPU / 单机多 GPU / 跨机多节点），说清本章管哪两层；② 讲透 stream 语义与重叠的<b>三个硬件前提</b>（pinned 内存、独立 copy engine、不同 stream），退化行为逐条列表；③ 用 K=4、阶段 2/3/2 的小整数例子<b>手算 + 离散事件模拟</b>流水线 makespan（答案 16，不是拍脑袋的 18），定义重叠效率并拆穿口径陷阱；④ 用第 1 章 vecadd 与 4096³ GEMM 证明<b>重叠不是万能药</b>——PCIe 下几乎所有单次 kernel 都是搬运主导，真正的解法是数据常驻；⑤ 步进器 demo：三阶段流水甘特图 + PP micro-batch 模式；⑥ 工程侧栏对接 vLLM/DeepInfer、NCCL 重叠与 Megatron 1F1B。</p>
+</div>
+
+<div class="toc">
+<b>本章目录</b>
+<ol>
+  <li><a href="#levels">异构集群的三个层次：本章管 ① 和 ③</a></li>
+  <li><a href="#streams">CUDA stream 的语义：内部串行，之间并发</a></li>
+  <li><a href="#prereq">重叠的三个硬件前提：缺一不可</a></li>
+  <li><a href="#pipeline">流水线分块：手算 + 离散事件模拟（本章核心定量对象）</a></li>
+  <li><a href="#cases">两个真实尺度的账：重叠不是万能药</a></li>
+  <li><a href="#resident">数据常驻与多 kernel 复用：真正的解法</a></li>
+  <li><a href="#graph">Events 与 CUDA Graph：跨 stream 依赖与 launch 开销</a></li>
+  <li><a href="#mpi">MPI + CUDA 混合与 GPUDirect 家族</a></li>
+  <li><a href="#pp">多节点流水并行：bubble 的账</a></li>
+  <li><a href="#demo">交互 demo：三阶段流水步进器（含 PP 模式）</a></li>
+  <li><a href="#eng">工程侧栏：调度、重叠与 bubble 的工业实践</a></li>
+  <li><a href="#check">自查清单</a> · <a href="#ex">习题与参考答案</a></li>
+</ol>
+</div>
+
+<h2 id="levels">1. 异构集群的三个层次：本章管 ① 和 ③</h2>
+
+<p>为什么需要「集群」这一章？单张 GPU 的显存装不下大模型（70B 参数 bf16 权重就要 140 GB，表 0-1 里最大显存是 80 GB），单机算力也喂不饱大负载。数据必须分布到多个设备上，<b>设备间的通路</b>于是成了程序结构的一部分。异构集群不是模糊的「很多机器」，它有三个性质完全不同的层次：</p>
+
+<table>
+<tr><th>层次</th><th>通路</th><th>带宽量级（出处）</th><th>编程接口</th><th>哪章管</th></tr>
+<tr><td>① 单机内 CPU ↔ GPU</td><td>PCIe；NVLink-C2C（Grace Hopper 类超级芯片）</td><td>PCIe Gen4 ×16 ≈ 32 GB/s、Gen5 ×16 ≈ 64 GB/s 单向（<a href="pmpp-t0-overview.html#hw">表 0-2</a>）；NVLink-C2C 900 GB/s（NVIDIA 公布口径）</td><td><code>cudaMemcpyAsync</code> + streams、pinned 内存</td><td><b>本章 §2–§7</b></td></tr>
+<tr><td>② 单机内 GPU ↔ GPU</td><td>NVLink / NVSwitch；无 NVLink 时走 PCIe P2P</td><td>A100 600 GB/s、H100 900 GB/s 双向总带宽（<a href="pmpp-t0-overview.html#hw">表 0-2</a>）；RTX 4090 无 NVLink</td><td><code>cudaMemcpyPeer</code>、NCCL、NVSHMEM</td><td><a href="pmpp-c19-multi-gpu.html">第 19 章</a></td></tr>
+<tr><td>③ 跨机节点 ↔ 节点</td><td>InfiniBand / RoCE（以太网上的 RDMA）</td><td>IB NDR 400 Gb/s = 50 GB/s 单向（常见量级，见 §8 推断标注）</td><td>MPI、NCCL（底层走 GPUDirect RDMA）</td><td><b>本章 §8–§9</b></td></tr>
+</table>
+<p class="cap"><b>表 22-1</b>｜异构集群的三个层次。注意带宽的跨度：从 ① 的 32 GB/s 到 ② 的 900 GB/s 差 28 倍，到 ③ 的 50 GB/s 又掉回去。<b>每一层的「重叠」与「流水」策略都由这一层的带宽决定</b>，不能把 ② 的经验直接搬到 ③。硬件数字一律取自第 0 篇表 0-1 / 0-2，本章不重复声明。</p>
+
+<p>三个层次共享同一个抽象：<b>把计算图切开放到不同设备上，让搬运与计算在时间上错开重叠</b>。层次 ① 的工具是 CUDA stream，层次 ③ 是 MPI + 流水并行。层次 ② 的集合通信原语与通信量推导已在第 19 章与仓库的<a href="../misc/collective-communication.html">集合通信零基础指南</a>讲透，本章只引用不重复。</p>
+
+<div class="keypoint"><b>本章的一句话地图：</b>层次 ① 用 <b>stream + 分块流水</b>把 PCIe 搬运藏到 kernel 背后（§2–§4），但藏不动时就<b>让数据常驻</b>（§5–§6）；层次 ③ 用 <b>MPI + micro-batch 流水</b>把跨机通信藏到别的 micro-batch 的计算背后（§8–§9）。两层的数学是同一套：<b>流水线的收益 = 被重叠掉的时间，上限 = 较短的那一侧</b>。</div>
+
+<h2 id="streams">2. CUDA stream 的语义：内部串行，之间并发</h2>
+
+<p>为什么需要 stream？因为第 2 章的写法——<code>cudaMemcpy</code> → kernel → <code>cudaMemcpy</code>——每一步都等上一步彻底完成，GPU 的计算单元在搬运时闲着，DMA 引擎在计算时闲着。stream 是 CUDA 暴露给用户的<b>操作队列</b>：你把操作提交进队列，队列之间允许硬件并发执行。语义只有两条，但每条都有陷阱：</p>
+
+<ol>
+  <li><b>同一 stream 内的操作按提交顺序串行执行。</b>前一个操作没完成，后一个绝不开始。这是你表达「chunk i 的 kernel 必须等 chunk i 的 H2D」这类依赖的方式——不需要任何显式同步原语，放进同一个 stream 就行。</li>
+  <li><b>不同 stream 之间的操作可以并发</b>（硬件资源允许时）。注意是「可以」不是「一定」：并发需要 §3 的三个硬件前提，且受 copy engine 数量、SM 资源限制。</li>
+</ol>
+
+<div class="trap"><b>legacy 默认 stream 有隐式全局同步语义。</b>不显式指定 stream 时，操作进入默认 stream（NULL stream）。在 legacy 语义下，默认 stream 里的操作会<b>等所有其他「blocking」stream 的已提交操作完成</b>才开始，它提交后其他 blocking stream 也要等它。也就是说：只要你混用了一次默认 stream，精心设计的并发就被拦腰截断。两条出路：① 编译时加 <code>--default-stream per-thread</code>，让默认 stream 变成每线程一条普通 stream；② 所有并发 stream 都用 <code>cudaStreamNonBlocking</code> 标志创建——这样它们<b>不与 legacy 默认 stream 发生隐式同步</b>。本章代码一律走 ②。</div>
+
+<pre><code class="language-cpp">// 教学简化示意：本机无 CUDA 工具链，未编译未运行。
+// 创建 3 条 non-blocking stream 的标准骨架。
+cudaStream_t s[3];
+for (int i = 0; i &lt; 3; ++i)
+    cudaStreamCreateWithFlags(&amp;s[i], cudaStreamNonBlocking);
+
+// 把操作提交进不同 stream：stream 内串行，stream 间可并发
+// cudaMemcpyAsync(..., s[0]); kernel&lt;&lt;&lt;..., s[1]&gt;&gt;&gt;(...); ...
+
+for (int i = 0; i &lt; 3; ++i) cudaStreamSynchronize(s[i]);  // host 等各自完成
+for (int i = 0; i &lt; 3; ++i) cudaStreamDestroy(s[i]);</code></pre>
+<p class="cap"><b>代码 22-1</b>｜non-blocking stream 骨架。三个要点：<code>cudaStreamCreateWithFlags</code> 而非 <code>cudaStreamCreate</code>（后者创建的是 blocking stream，会与 legacy 默认 stream 隐式同步）；<code>cudaStreamSynchronize</code> 只阻塞 host 线程、不影响其他 stream 的 GPU 执行；真实代码每步都要查返回码，此处为聚焦语义省略。</p>
+
+<p>注意<b>「提交顺序」是 host 侧的顺序</b>：<code>cudaMemcpyAsync</code> 与 kernel launch 都异步提交，host 调用立刻返回，操作在 GPU 上排队。重叠的第一推动力是 <b>host 不等 GPU、持续喂料</b>，让队列里始终有活干；若每次提交后都 <code>cudaDeviceSynchronize</code>，开多少 stream 都退化成串行。</p>
+
+<h2 id="prereq">3. 重叠的三个硬件前提：缺一不可</h2>
+
+<p>为什么「开了 stream 还是看不到重叠」是最常见的问题？因为 stream 只是<b>许可</b>，真正执行重叠的是硬件。三个前提缺任何一个，重叠都会以各自的方式退化：</p>
+
+<h3>3.1 前提 ①：pinned（page-locked）host 内存</h3>
+
+<p>DMA 引擎搬数据绕过 CPU，直接按<b>物理地址</b>读写 host 内存。普通 <code>malloc</code> 的 pageable 内存可能被换页、物理地址会变，DMA 不能安全使用，驱动只能先把数据同步拷进内部 pinned 中转缓冲再 DMA——host 被阻塞，异步名存实亡。解法是显式分配 pinned 内存：</p>
+
+<pre><code class="language-cpp">// 教学简化示意。两种等价 API：
+float* h_buf;
+cudaHostAlloc(&amp;h_buf, bytes, cudaHostAllocDefault);  // 或 cudaMallocHost(&amp;h_buf, bytes);
+// ... 用 h_buf 做 cudaMemcpyAsync 的 host 端 ...
+cudaFreeHost(h_buf);</code></pre>
+
+<div class="trap"><code>cudaMemcpyAsync</code> 配 <b>pageable</b> host 内存时<b>退化为同步拷贝</b>（相对 host 而言）：函数要等数据进入中转缓冲才返回，重叠窗口直接消失。这是「我明明用了 Async 为什么没重叠」的第一大原因。pinned 内存的代价是锁住物理页、分配慢、挤占系统可换页内存——<b>只给需要频繁搬运的缓冲用</b>，不要全程序 malloc 替换。</div>
+
+<h3>3.2 前提 ②：独立的 copy engine（DMA 引擎）</h3>
+
+<p>kernel 跑在 SM 上，拷贝跑在 copy engine 上——两套独立硬件天然可同时工作。现代数据中心 GPU 有 <b>2~3 个 copy engine</b>（<code>cudaDeviceProp.asyncEngineCount</code> 可查），即 <b>H2D 与 D2H 可同时进行</b>，各占一个引擎。只有 1 个引擎时两个方向必须排队，双向重叠不存在（但「单向拷贝 + kernel」仍可重叠）。本章流水线模型（§4）按<b>双引擎</b>建模：H2D 引擎、SM、D2H 引擎是三种独立资源。</p>
+
+<h3>3.3 前提 ③：kernel 与 copy 在不同 stream</h3>
+
+<p>同一 stream 内严格串行（§2），所以「chunk i 的 H2D」和「chunk i−1 的 kernel」要重叠，必须分属不同 stream。经典做法是 <b>S 条 stream 轮转</b>：chunk i 提交到 stream i mod S。S 至少为 2 才有任何重叠；S=3 才能让三阶段流水达到稳态（§4 会算给你看 S=2 差在哪）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="重叠的三个硬件前提：pinned 内存、双 copy engine、不同 stream">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <defs>
+    <marker id="c22f2a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#5a6272"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">重叠的三个硬件前提</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">pinned host 内存 + 独立 copy engine + 不同 stream——缺一不可</text>
+
+  <rect x="40" y="70" width="190" height="130" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.4" rx="8"/>
+  <text x="135" y="92" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">Host 内存</text>
+  <rect x="55" y="104" width="160" height="34" fill="#ffffff" stroke="#e3e7ee" rx="4"/>
+  <text x="135" y="126" font-size="11" fill="#b3261e" text-anchor="middle">pageable ✗ 退化同步</text>
+  <rect x="55" y="146" width="160" height="34" fill="#d9f0e2" stroke="#2f9e63" rx="4"/>
+  <text x="135" y="168" font-size="11" fill="#1f7a49" text-anchor="middle">pinned ✓ DMA 直达</text>
+
+  <rect x="340" y="70" width="200" height="130" fill="#eef3fc" stroke="#2456c4" stroke-width="1.4" rx="8"/>
+  <text x="440" y="92" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">DMA copy engines</text>
+  <rect x="355" y="104" width="170" height="34" fill="#ffffff" stroke="#e3e7ee" rx="4"/>
+  <text x="440" y="126" font-size="11" fill="#2a3040" text-anchor="middle">H2D 引擎（host→device）</text>
+  <rect x="355" y="146" width="170" height="34" fill="#ffffff" stroke="#e3e7ee" rx="4"/>
+  <text x="440" y="168" font-size="11" fill="#2a3040" text-anchor="middle">D2H 引擎（device→host）</text>
+
+  <rect x="650" y="70" width="210" height="130" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.4" rx="8"/>
+  <text x="755" y="92" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">SM 阵列（计算）</text>
+  <text x="755" y="126" font-size="11" fill="#2a3040" text-anchor="middle">kernel 在这里执行</text>
+  <text x="755" y="152" font-size="11" fill="#2a3040" text-anchor="middle">与拷贝并行不悖</text>
+  <text x="755" y="178" font-size="11" fill="#5a6272" text-anchor="middle">asyncEngineCount ≥ 2</text>
+
+  <line x1="230" y1="135" x2="336" y2="135" stroke="#5a6272" stroke-width="1.6" marker-end="url(#c22f2a)"/>
+  <text x="285" y="124" font-size="11" fill="#5a6272" text-anchor="middle">异步拷贝</text>
+  <line x1="540" y1="135" x2="646" y2="135" stroke="#5a6272" stroke-width="1.6" marker-end="url(#c22f2a)"/>
+  <text x="595" y="124" font-size="11" fill="#5a6272" text-anchor="middle">启动 kernel</text>
+
+  <text x="60" y="240" font-size="12" fill="#2a3040">stream 0：H2D(c0) → kernel(c0) → D2H(c0)</text>
+  <text x="60" y="268" font-size="12" fill="#2a3040">stream 1：H2D(c1) → kernel(c1) → D2H(c1)</text>
+  <text x="60" y="296" font-size="12" fill="#2a3040">stream 2：H2D(c2) → kernel(c2) → D2H(c2)</text>
+  <text x="430" y="240" font-size="12" font-weight="bold" fill="#163a86">同一 stream：按提交顺序严格串行</text>
+  <text x="430" y="268" font-size="12" fill="#2a3040">不同 stream：可以并发执行</text>
+  <text x="430" y="296" font-size="12" fill="#2a3040">legacy 默认 stream：隐式全局同步</text>
+  <text x="450" y="348" font-size="11" fill="#5a6272" text-anchor="middle">缺任何一条，重叠都会退化——逐条退化行为见表 22-2</text>
+</svg>
+</div>
+<p class="cap"><b>图 22-2</b>｜重叠的三个硬件前提。上排是数据通路的三站：pinned host 内存 →（异步拷贝）→ 双 DMA 引擎 →（启动 kernel）→ SM 阵列。下排是提交结构：chunk 按 i mod 3 轮转进三条 stream，stream 内三阶段串行、stream 间错开。注意「H2D 引擎」与「D2H 引擎」是两个独立资源——这是 §4 双引擎模型的依据，也是「通信完全隐藏」判据出现两套口径的原因（§4.3）。</p>
+
+<table>
+<tr><th>缺了哪条</th><th>退化行为</th><th>还剩什么重叠</th></tr>
+<tr><td>① host 内存是 pageable</td><td><code>cudaMemcpyAsync</code> 经驱动中转缓冲，相对 host 退化为同步；提交节奏被拷贝卡死</td><td>GPU 侧队列里已排队的操作仍可并发，但 host 无法持续喂料，稳态流水建立不起来</td></tr>
+<tr><td>② 只有 1 个 copy engine</td><td>H2D 与 D2H 共用一个引擎，必须排队</td><td>「单向拷贝 + kernel」仍可重叠；双向拷贝互斥，三阶段流水的稳态周期变成 max(t<sub>h2d</sub>+t<sub>d2h</sub>, t<sub>kernel</sub>)</td></tr>
+<tr><td>③ 全在同一 stream / 混用 legacy 默认 stream</td><td>操作按提交顺序串行；默认 stream 还会与其他 blocking stream 互相隐式同步</td><td>零重叠。makespan = 完全串行时间（§4 的 S=1 行）</td></tr>
+</table>
+<p class="cap"><b>表 22-2</b>｜三个前提缺一时的退化行为。排查「没有重叠」时按 ①→③ 顺序检查：先看 host 缓冲是不是 <code>cudaHostAlloc</code> 出来的，再查 <code>asyncEngineCount</code>，最后看 stream 创建标志与是否混用了默认 stream。三者都满足后，用 profiler 的时间线确认——本系列无 GPU，不做实测声明。</p>
+
+<h2 id="pipeline">4. 流水线分块：手算 + 离散事件模拟（本章核心定量对象）</h2>
+
+<p>为什么分块能重叠？整块数据的「H2D → kernel → D2H」是串行链，但<b>不同 chunk 之间没有依赖</b>：chunk i 的 kernel 可以和 chunk i+1 的 H2D 同时进行。本节用能在纸上算完的小整数例子把 makespan 算清楚，再用离散事件模拟验证（<b>不凭公式猜</b>）。</p>
+
+<h3>4.1 模型与手算</h3>
+
+<p><b>模型</b>（与 §3 的双引擎硬件对应）：三种独立资源——H2D 引擎、SM（kernel）、D2H 引擎，每种同一时刻最多服务一个操作。K 个 chunk，chunk i 提交到 stream i mod S；同一 stream 内三阶段严格串行（即 chunk i 的 H2D 要等 chunk i−S 的 D2H 完成）。每个 chunk 的阶段时间：H2D = 2、kernel = 3、D2H = 2（教学构造的抽象时间单位，不是 ms）。</p>
+
+<p><b>串行基线</b>：不分块或单 stream 时，每个 chunk 走完整条链 2+3+2 = 7 单位，K=4 总时间 <b>7×4 = 28</b>。</p>
+
+<p><b>三 stream 流水的手算</b>：按「每个操作在其依赖（前序阶段、同 stream 前序 chunk、资源空闲）都满足时立刻开始」贪心排布：</p>
+
+<table>
+<tr><th>chunk</th><th>stream</th><th>H2D</th><th>kernel</th><th>D2H</th><th>关键依赖</th></tr>
+<tr><td>c0</td><td>0</td><td>[0, 2]</td><td>[2, 5]</td><td>[5, 7]</td><td>无，首发</td></tr>
+<tr><td>c1</td><td>1</td><td>[2, 4]</td><td>[5, 8]</td><td>[8, 10]</td><td>H2D 等引擎（c0 用完）；kernel 等 SM 到 t=5</td></tr>
+<tr><td>c2</td><td>2</td><td>[4, 6]</td><td>[8, 11]</td><td>[11, 13]</td><td>同上，稳态周期 = 3（kernel 是瓶颈）</td></tr>
+<tr><td>c3</td><td>0</td><td>[7, 9]</td><td>[11, 14]</td><td>[14, 16]</td><td>H2D 要等<b>同 stream</b> 的 c0 D2H 完成（t=7）</td></tr>
+</table>
+<p class="cap"><b>表 22-3</b>｜K=4、阶段 2/3/2、S=3 的逐 chunk 排布，全部为小整数区间，可纸笔复核。makespan = 最后一个 D2H 的结束时刻 = <b>16</b>。注意 c3 的 H2D 被 stream 0 的串行语义推迟到 t=7（而不是引擎空闲的 t=6）——但它没拖慢 kernel：SM 反正要到 t=11 才轮得到它。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="K=4 三阶段流水：单 stream 串行 28 单位对比 3-stream 流水 16 单位的甘特图">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">单 stream 串行 vs 3-stream 流水（K=4，H2D=2 / kernel=3 / D2H=2）</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">两面板同一时间比例：1 单位 = 25 px；橙=H2D，绿=kernel，蓝=D2H</text>
+
+  <text x="150" y="72" font-size="12" font-weight="bold" fill="#163a86">① 单 stream 串行：每 chunk 2+3+2=7，共 28 单位</text>
+  <text x="140" y="101" font-size="11" fill="#5a6272" text-anchor="end">stream 0</text>
+  <rect x="150" y="82" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="175" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c0·H2D</text>
+  <rect x="200" y="82" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="237" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c0·kernel</text>
+  <rect x="275" y="82" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="300" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c0·D2H</text>
+  <rect x="325" y="82" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="350" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c1·H2D</text>
+  <rect x="375" y="82" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="412" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c1·kernel</text>
+  <rect x="450" y="82" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="475" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c1·D2H</text>
+  <rect x="500" y="82" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="525" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c2·H2D</text>
+  <rect x="550" y="82" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="587" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c2·kernel</text>
+  <rect x="625" y="82" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="650" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c2·D2H</text>
+  <rect x="675" y="82" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="700" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c3·H2D</text>
+  <rect x="725" y="82" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="762" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c3·kernel</text>
+  <rect x="800" y="82" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="825" y="101" font-size="11" fill="#2a3040" text-anchor="middle">c3·D2H</text>
+  <line x1="850" y1="76" x2="850" y2="116" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text x="848" y="132" font-size="11" fill="#b3261e" text-anchor="end">t=28</text>
+
+  <text x="150" y="166" font-size="12" font-weight="bold" fill="#163a86">② 3-stream 流水：稳态每 3 单位出一个 chunk，共 16 单位</text>
+  <text x="140" y="195" font-size="11" fill="#5a6272" text-anchor="end">stream 0</text>
+  <rect x="150" y="176" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="175" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c0·H2D</text>
+  <rect x="200" y="176" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="237" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c0·kernel</text>
+  <rect x="275" y="176" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="300" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c0·D2H</text>
+  <rect x="325" y="176" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="350" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c3·H2D</text>
+  <rect x="425" y="176" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="462" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c3·kernel</text>
+  <rect x="500" y="176" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="525" y="195" font-size="11" fill="#2a3040" text-anchor="middle">c3·D2H</text>
+  <text x="140" y="233" font-size="11" fill="#5a6272" text-anchor="end">stream 1</text>
+  <rect x="200" y="214" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="225" y="233" font-size="11" fill="#2a3040" text-anchor="middle">c1·H2D</text>
+  <rect x="275" y="214" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="312" y="233" font-size="11" fill="#2a3040" text-anchor="middle">c1·kernel</text>
+  <rect x="350" y="214" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="375" y="233" font-size="11" fill="#2a3040" text-anchor="middle">c1·D2H</text>
+  <text x="140" y="271" font-size="11" fill="#5a6272" text-anchor="end">stream 2</text>
+  <rect x="250" y="252" width="50" height="28" fill="#fbe3cc" stroke="#e8862a" stroke-width="1.2" rx="3"/>
+  <text x="275" y="271" font-size="11" fill="#2a3040" text-anchor="middle">c2·H2D</text>
+  <rect x="350" y="252" width="75" height="28" fill="#d9f0e2" stroke="#2f9e63" stroke-width="1.2" rx="3"/>
+  <text x="387" y="271" font-size="11" fill="#2a3040" text-anchor="middle">c2·kernel</text>
+  <rect x="425" y="252" width="50" height="28" fill="#dfe6f6" stroke="#2456c4" stroke-width="1.2" rx="3"/>
+  <text x="450" y="271" font-size="11" fill="#2a3040" text-anchor="middle">c2·D2H</text>
+  <line x1="550" y1="170" x2="550" y2="290" stroke="#b3261e" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text x="550" y="306" font-size="11" fill="#b3261e" text-anchor="middle">t=16</text>
+  <text x="700" y="292" font-size="11" fill="#1f7a49" text-anchor="middle">节省 12 单位 = 42.9%</text>
+
+  <line x1="150" y1="330" x2="850" y2="330" stroke="#5a6272" stroke-width="1.1"/>
+  <line x1="150" y1="330" x2="150" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="150" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">0</text>
+  <line x1="250" y1="330" x2="250" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="250" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">4</text>
+  <line x1="350" y1="330" x2="350" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="350" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">8</text>
+  <line x1="450" y1="330" x2="450" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="450" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">12</text>
+  <line x1="550" y1="330" x2="550" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="550" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">16</text>
+  <line x1="650" y1="330" x2="650" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="650" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">20</text>
+  <line x1="750" y1="330" x2="750" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="750" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">24</text>
+  <line x1="850" y1="330" x2="850" y2="336" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="850" y="352" font-size="11" fill="#8a91a0" text-anchor="middle">28</text>
+  <text x="450" y="376" font-size="11" fill="#5a6272" text-anchor="middle">时间（单位）。流水面板在 t=16 结束，串行面板在 t=28 结束——差值就是重叠收益</text>
+
+  <rect x="150" y="394" width="14" height="14" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="170" y="405" font-size="11" fill="#2a3040">H2D（copy engine 0）</text>
+  <rect x="330" y="394" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="350" y="405" font-size="11" fill="#2a3040">kernel（SM）</text>
+  <rect x="490" y="394" width="14" height="14" fill="#dfe6f6" stroke="#2456c4"/>
+  <text x="510" y="405" font-size="11" fill="#2a3040">D2H（copy engine 1）</text>
+</svg>
+</div>
+<p class="cap"><b>图 22-1</b>｜K=4、阶段 2/3/2 的甘特图，两面板同一比例。上：单 stream 串行 28 单位。下：3-stream 流水 16 单位——注意三件事：① kernel（绿）从 t=2 到 t=14 <b>无缝连续</b>，SM 利用率拉满；② stream 0 上 c0·D2H 与 c3·H2D 之间没有空隙，但 c3·H2D 结束后到 c3·kernel 之间有一段等待（SM 还在忙 c2）；③ 头部填充 2 单位（首个 H2D）与尾部排空 2 单位（末个 D2H）永远省不掉。数字与表 22-3 逐格一致，经 python3 模拟复核（下方片段）。</p>
+
+<h3>4.2 python3 镜像：离散事件模拟，不凭公式猜</h3>
+
+<p>为什么必须模拟？流传的公式「makespan = (K+2)·max(阶段)」<b>只在各阶段等长且 stream 数足够时成立</b>。本例阶段不等长（2/3/2），套 (4+2)×3 = 18 就错了——模拟的精确值是 <b>16</b>。下面的贪心模拟与 demo 的 JS 实现逐式对应（33 组随机配置对拍全部一致）：</p>
+
+<pre><code class="language-python">def sim_pipe(K, th, tk, td, S):
+    h_free = k_free = d_free = 0
+    stream_done = [0] * S
+    ops = []
+    for i in range(K):
+        s = i % S
+        h0 = max(stream_done[s], h_free); h1 = h0 + th
+        k0 = max(h1, k_free);             k1 = k0 + tk
+        d0 = max(k1, d_free);             d1 = d0 + td
+        h_free, k_free, d_free = h1, k1, d1
+        stream_done[s] = d1
+        ops.append((i, s, h0, h1, k0, k1, d0, d1))
+    return max(o[7] for o in ops), ops
+
+for S in (1, 2, 3):
+    T, ops = sim_pipe(4, 2, 3, 2, S)
+    print(f"S={S}: makespan={T}, serial=28, speedup={28/T:.4f}, overlap_eff={1-T/28:.2%}")
+T, ops = sim_pipe(4, 2, 3, 2, 3)
+for o in ops: print(o)</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；S=2 的 17 与 S=3 的 16 都是模拟值，不是公式值）：</p>
+<pre><code class="language-plaintext">S=1: makespan=28, serial=28, speedup=1.0000, overlap_eff=0.00%
+S=2: makespan=17, serial=28, speedup=1.6471, overlap_eff=39.29%
+S=3: makespan=16, serial=28, speedup=1.7500, overlap_eff=42.86%
+(0, 0, 0, 2, 2, 5, 5, 7)
+(1, 1, 2, 4, 5, 8, 8, 10)
+(2, 2, 4, 6, 8, 11, 11, 13)
+(3, 0, 7, 9, 11, 14, 14, 16)</code></pre>
+
+<p>三行输出就是本章最重要的对照表：<b>S=1 → 28（零重叠），S=2 → 17，S=3 → 16</b>。S=2 为什么差 1 单位？因为 chunk 2 回到 stream 0 时，必须等 c0 的 D2H 在 t=7 完成，而两条 stream 的「往返周期」是 2×3=6 &lt; 一个 chunk 的链长 7，stream 内串行语义开始拖后腿。S=3 时往返周期 9 ≥ 7，约束解除。等长阶段（3/3/3）的对照更明显：S=3 时 makespan = 18 = (K+2)×3，公式恰好成立；S=2 时是 21，S=1 时是 36——<b>公式 (K+2)·max 隐含「S ≥ 阶段数 3」的前提</b>。</p>
+
+<p>不等长时有没有可用的闭式？有，但要带条件。模拟验证（437 组随机配置零反例）：<b>当 kernel 是唯一最长阶段（t<sub>k</sub> &gt; t<sub>h</sub>, t<sub>d</sub>）且 (S−1)·t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub> 时</b>，</p>
+<div class="formula">
+\[ T_{\text{pipe}} = t_h + K\cdot t_k + t_d \]
+</div>
+<p>即「头部填充 + K 个瓶颈阶段 + 尾部排空」。本例：2 + 4×3 + 2 = 16 ✓。条件 (S−1)·t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub> 的含义是：等 chunk i−S 整条链走完时，瓶颈引擎早已轮到 chunk i，stream 约束不构成额外延迟。<b>条件不满足时一律以模拟为准</b>——这正是 demo 里内置模拟器的原因。</p>
+
+<h3>4.3 重叠效率的口径：它不是「通信被隐藏的比例」</h3>
+
+<p>定义（本章统一口径）：</p>
+<div class="formula">
+\[ \text{overlap\_eff} = 1 - \frac{T_{\text{pipe}}}{K\cdot(t_h + t_k + t_d)} \]
+</div>
+<p>本例 = 1 − 16/28 = <b>42.86%</b>。它的含义是<b>相对完全串行的时间节省</b>，仅此而已。两个必须拆穿的误读：</p>
+
+<div class="trap"><b>overlap_eff ≠ 通信被隐藏的比例。</b>本例总通信时间 = K×(2+2) = 16 单位，其中只有首 H2D（2）与末 D2H（2）共 4 单位暴露在关键路径上，被隐藏的是 12/16 = <b>75%</b>——与 42.86% 完全是两个数。前者以「通信总量」为分母，后者以「串行总时间」为分母。汇报「重叠收益」时必须写明分母，否则数字可以随意打扮。</div>
+
+<p>那「通信能否被<b>完全</b>隐藏」的判据是什么？这里有两套口径，取决于你把拷贝当一种资源还是两种：</p>
+
+<table>
+<tr><th>口径</th><th>资源模型</th><th>稳态周期（每 chunk）</th><th>完全隐藏判据</th><th>不满足时每 chunk 暴露</th></tr>
+<tr><td>A 保守口径</td><td>H2D+D2H 合计为一段通信（单 copy engine，或按「每 chunk 通信总量」计）</td><td>max(t<sub>h</sub>+t<sub>d</sub>, t<sub>k</sub>)</td><td><b>t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub></b></td><td>(t<sub>h</sub>+t<sub>d</sub>) − t<sub>k</sub></td></tr>
+<tr><td>B 双引擎口径（本章模拟采用）</td><td>H2D、D2H 各占独立引擎</td><td>max(t<sub>h</sub>, t<sub>k</sub>, t<sub>d</sub>)</td><td>t<sub>k</sub> ≥ max(t<sub>h</sub>, t<sub>d</sub>) 且 stream 数足够</td><td>瓶颈引擎决定；kernel 瓶颈时仅首尾填充暴露</td></tr>
+</table>
+<p class="cap"><b>表 22-4</b>｜「完全隐藏」的两套口径。A 是保守的充分条件：t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub> 时无论单双引擎都能完全隐藏（稳态下 kernel 永远追得上拷贝）。B 是现代双引擎 GPU 的实际行为：本例 2/3/2 不满足 A（3 &lt; 4），但满足 B（3 ≥ 2 且 (S−1)×3=6 ≥ 4），所以模拟里 kernel 引擎从 t=2 到 t=14 连续运转，稳态零暴露——暴露的只有首尾 4 单位。<b>demo 的判定卡片同时给出两套口径</b>，避免混淆。</p>
+
+<div class="keypoint"><b>重叠的收益上限 = 较短一侧的总时间。</b>搬运与计算重叠，省掉的是 min(总搬运, 总计算) 中被盖住的部分；谁长谁就留在关键路径上。所以重叠之前先算 §5 的账：<b>如果搬运是计算的 100 倍，重叠最多省 1%，不值得为它复杂化代码</b>。</div>
+
+<h3>4.4 完整 host 代码：3-stream 分块流水</h3>
+
+<p>把 §2–§4 拼起来就是下面这份可对照阅读的 host 代码（教学简化示意，本机无 CUDA 工具链，未编译未运行；数值行为由上面的 python3 模拟独立验证）。为对齐手算模型，每个 chunk 的两次 H2D（a、b 两个输入）合并视为一个 H2D 阶段：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：pinned 内存 + 3 条 non-blocking stream 的分块 vecadd 流水。
+// 省略错误检查与头文件细节；N 假设能被 K 整除。
+__global__ void vecadd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; n) c[i] = a[i] + b[i];
+}
+
+int main() {
+    const int N = 1 &lt;&lt; 24, K = 4, S = 3;
+    const int chunk = N / K;
+    const size_t bytes = N * sizeof(float);
+
+    // 前提①：pinned host 内存（否则 Async 退化同步，表 22-2）
+    float *ha, *hb, *hc;
+    cudaHostAlloc(&amp;ha, bytes, cudaHostAllocDefault);
+    cudaHostAlloc(&amp;hb, bytes, cudaHostAllocDefault);
+    cudaHostAlloc(&amp;hc, bytes, cudaHostAllocDefault);
+    // ... 在 ha/hb 中填入输入数据 ...
+
+    float *da, *db, *dc;
+    cudaMalloc(&amp;da, bytes); cudaMalloc(&amp;db, bytes); cudaMalloc(&amp;dc, bytes);
+
+    // 前提③：S 条 non-blocking stream，chunk 轮转提交
+    cudaStream_t st[S];
+    for (int i = 0; i &lt; S; ++i)
+        cudaStreamCreateWithFlags(&amp;st[i], cudaStreamNonBlocking);
+
+    for (int k = 0; k &lt; K; ++k) {
+        int off = k * chunk;
+        cudaStream_t s = st[k % S];
+        size_t cb = chunk * sizeof(float);
+        // stream 内串行：H2D -> kernel -> D2H 的依赖由提交顺序保证
+        cudaMemcpyAsync(da + off, ha + off, cb, cudaMemcpyHostToDevice, s);
+        cudaMemcpyAsync(db + off, hb + off, cb, cudaMemcpyHostToDevice, s);
+        vecadd&lt;&lt;&lt;(chunk + 255) / 256, 256, 0, s&gt;&gt;&gt;(da + off, db + off, dc + off, chunk);
+        cudaMemcpyAsync(hc + off, dc + off, cb, cudaMemcpyDeviceToHost, s);
+    }
+    // host 只在最后等一次；期间 GPU 上三条 stream 错开重叠（前提②由硬件提供）
+    for (int i = 0; i &lt; S; ++i) cudaStreamSynchronize(st[i]);
+
+    cudaFree(da); cudaFree(db); cudaFree(dc);
+    cudaFreeHost(ha); cudaFreeHost(hb); cudaFreeHost(hc);
+    for (int i = 0; i &lt; S; ++i) cudaStreamDestroy(st[i]);
+    return 0;
+}</code></pre>
+<p class="cap"><b>代码 22-2</b>｜本章的完整骨架。对照模型：两次 <code>cudaMemcpyAsync</code> H2D 合计对应 t<sub>h</sub>，kernel 对应 t<sub>k</sub>，D2H 对应 t<sub>d</sub>；<code>st[k % S]</code> 就是模拟里的 <code>s = i % S</code>。真实工程还会加：每 chunk 一对 event 做细粒度计时（§7）、chunk 数 K 远大于 S 以摊薄首尾填充、以及双缓冲（device 缓冲只需 2~S 份而非全量 N——本例为可读性分配了全量）。</p>
+
+<h2 id="cases">5. 两个真实尺度的账：重叠不是万能药</h2>
+
+<p>为什么要算真实尺度？因为 2/3/2 是<b>教学构造</b>，真实阶段比值由表 0-1 / 0-2 决定，而且几乎总是残酷的。以下数字全部来自公布峰值与理论带宽（PCIe 实测通常打七到八折，表 0-2 备注）：</p>
+
+<h3>5.1 案例一：第 1 章的 vecadd（N = 2²⁴，fp32）</h3>
+
+<p>搬运字节 B = 3×4×2²⁴ = 201.3 MB（读 a、b，写 c）。H100 的 PCIe 是 Gen5，但第 1 章案例与大量现役集群是 Gen4 ×16，这里按 Gen4 算（Gen5 的对照见习题 2 思路）。kernel 是纯带宽负载：时间下界 = B / 显存带宽。</p>
+
+<div class="infer"><b>口径差异必须说清楚：本章用 32 GB/s 理论链路速率，<a href="pmpp-c01-introduction.html">第 1 章 §7.3</a> 与<a href="pmpp-c02-heterogeneous.html">第 2 章 §9.1</a> 用 25 GB/s 保守有效值（31.5 GB/s 再打八折）。</b>同一个 vecadd 因此得到两个总时长：本章 4.194 + 2.097 ms + 60.10 µs ≈ <b>6.35 ms</b>（kernel 占 0.95%），第 1/2 章 5.37 + 2.68 ms + 60.1 µs ≈ <b>8.11 ms</b>（kernel 占 0.74%）。两者都不错——本章取的是<b>搬运时间的乐观下界</b>（链路跑满），第 1/2 章取的是<b>工程保守值</b>。差 1.28 倍，但「搬运占 99% 以上、重叠几乎无用」的结论在两个口径下完全一致。本章后续所有 PCIe 数字一律按 32 GB/s，读的时候不要与第 1/2 章的 8.11 ms 混用。</div>
+
+<h3>5.2 案例二：4096³ GEMM（bf16，Tensor Core）</h3>
+
+<p>计算量 F = 2×4096³ = 137.4 GFLOP，H100 bf16 稠密峰值 989 TFLOPS（表 0-1）→ kernel 下界 139 µs。搬运 A、B、C 三个矩阵 = 3×2×4096² = 100.7 MB → 3.15 ms。这已经是<b>计算最密集</b>的常规 kernel 了，结果仍然搬运主导。</p>
+
+<pre><code class="language-python">N = 2**24
+B = 3*4*N
+pcie, hbm = 32e9, 3350e9
+t_h2d, t_d2h, t_k = 2*4*N/pcie, 4*N/pcie, B/hbm
+print(f"N={N}, B={B/1e6:.1f} MB")
+print(f"H2D={t_h2d*1e3:.3f} ms  D2H={t_d2h*1e3:.3f} ms  kernel={t_k*1e6:.2f} us")
+print(f"copy/kernel={(t_h2d+t_d2h)/t_k:.1f}x  kernel share={t_k/(t_h2d+t_d2h+t_k):.2%}")
+n = 4096; F = 2*n**3; Bg = 3*2*n*n
+t_g, t_c = F/989e12, Bg/pcie
+print(f"GEMM: F={F/1e9:.1f} GFLOP -&gt; {t_g*1e6:.1f} us; copy {Bg/1e6:.1f} MB -&gt; {t_c*1e3:.3f} ms; copy/kernel={t_c/t_g:.1f}x")</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；全部为「字节数 / 公布带宽」的下界推算，不是实测）：</p>
+<pre><code class="language-plaintext">N=16777216, B=201.3 MB
+H2D=4.194 ms  D2H=2.097 ms  kernel=60.10 us
+copy/kernel=104.7x  kernel share=0.95%
+GEMM: F=137.4 GFLOP -&gt; 139.0 us; copy 100.7 MB -&gt; 3.146 ms; copy/kernel=22.6x</code></pre>
+
+<table>
+<tr><th>案例</th><th>H2D</th><th>kernel</th><th>D2H</th><th>搬运/计算</th><th>完美重叠最多省</th></tr>
+<tr><td>vecadd 2²⁴ fp32（第 1 章）</td><td>4.194 ms</td><td>60.10 µs</td><td>2.097 ms</td><td><b>104.7×</b></td><td>60.1 µs ≈ 总时间的 0.95%</td></tr>
+<tr><td>GEMM 4096³ bf16</td><td colspan="2">搬运合计 3.146 ms</td><td>kernel 139.0 µs</td><td><b>22.6×</b></td><td>139 µs ≈ 总时间的 4.2%</td></tr>
+</table>
+<p class="cap"><b>表 22-5</b>｜两个案例的重叠收益上限。vecadd 的 t<sub>kernel</sub> ≪ t<sub>copy</sub>，把 kernel 完全藏进搬运也只省 0.95%——<b>瓶颈是 PCIe，重叠几乎无用</b>。GEMM 好一些但也只有 4.2%。注意 GEMM 行假设三个矩阵都要过 PCIe；若权重/输入已常驻显存（§6），搬运项直接消失，这才是数量级的改变。</p>
+
+<div class="keypoint"><b>结论：PCIe Gen4 之下，几乎所有「单次 kernel + 往返搬运」的负载都是搬运主导。</b>判据就是脊点思想（第 0 篇 §4.4）的搬运版：要让计算盖过搬运，需要 AI ≥ 峰值算力/PCIe 带宽 = 989e12/32e9 ≈ 30906 FLOP/B（bf16 GEMM 的 AI ≈ n/3，4096³ 才 1365）。单次搬运的负载达不到这个门槛，出路只有两条：<b>数据常驻 GPU + 多 kernel 复用</b>（§6），或换更粗的管子（NVLink-C2C，900 GB/s，把门槛降 28 倍）。</div>
+
+<div class="trap">上表的「kernel 时间」是<b>带宽/算力下界</b>：vecadd 用 B/3350 GB/s，GEMM 用 F/989 TFLOPS。真实 kernel 达不到峰值（occupancy、tile 效率、launch 开销），只会更慢——但即便更慢一个数量级，也改变不了「搬运主导」的结论。方向性结论对下界推算稳健，具体加速比则必须实测，本系列不做实测声明。</div>
+
+<h2 id="resident">6. 数据常驻与多 kernel 复用：真正的解法</h2>
+
+<p>为什么重叠救不了 vecadd，而 LLM 推理能在 PCIe 机器上跑得好？因为 LLM 推理<b>根本不做每步往返搬运</b>。真正的解法不是把单次搬运藏起来，而是<b>让数据留在 GPU 上跑多个 kernel</b>，把一次性搬运摊薄到可忽略：</p>
+
+<ul>
+  <li><b>权重常驻</b>：70B 模型 bf16 权重 140 GB，加载一次走 PCIe 需 140e9/32e9 = <b>4.375 s</b>（python3 复核）。之后成千上万个 decode step 反复读它，读的是 3350 GB/s 的 HBM，不再过 PCIe。</li>
+  <li><b>KV cache 常驻</b>：每步新生成的 K/V 直接写显存（第 18 章、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>），历史 KV 从不回 host。</li>
+  <li><b>每步只搬 token id</b>：batch=256 的 int32 token id 共 1024 B，PCIe 时间 1024/32e9 = <b>32 ns</b>——相对每步几十 ms 的计算完全可忽略。输出 logits 若需在 host 采样，也只是 batch×词表的一小段，且可用 pinned + async 与下一步重叠。</li>
+</ul>
+
+<p>把「摊薄」写成账：设数据 B 字节加载一次，之后被 R 个 kernel 复用，每个 kernel 的显存读写量也是 B 字节（带宽瓶颈）。要求加载时间 ≤ 计算总时间的 10%：</p>
+<div class="formula">
+\[ \frac{B}{32\,\text{GB/s}} \le 0.1\times R\times\frac{B}{3350\,\text{GB/s}} \;\Rightarrow\; R \ge \frac{3350}{0.1\times 32} = 1046.9 \;\Rightarrow\; R \ge 1047 \]
+</div>
+<p>即<b>复用约一千次，一次性加载就摊薄到 10% 以下</b>（python3 复核：R=1047 时加载/计算 = 9.999%）。LLM 推理的权重矩阵每步都被读，几千步下来 R 轻松过万——这就是「数据常驻」的定量含义。反过来，一次性小计算（R=1）永远不该为它单独搬数据，第 1 章 §7.3 的盈亏平衡分析已判过死刑。</p>
+
+<div class="keypoint"><b>优先级排序：先消灭搬运（常驻、融合、复用），再重叠搬运（streams），最后才加速搬运（换硬件）。</b>重叠是第二优先级的工具——它处理的是「消灭不掉的残余搬运」，比如每步的 token id、流水线阶段间的激活、梯度同步。把 streams 用在 R=1 的负载上是拿手术刀砍柴。接续阅读：<a href="pmpp-c18-deep-learning.html">第 18 章</a>、<a href="../hub/inference.html">推理主题页</a>。</div>
+
+<h2 id="graph">7. Events 与 CUDA Graph：跨 stream 依赖与 launch 开销</h2>
+
+<h3>7.1 cudaEvent：跨 stream 依赖的最小原语</h3>
+
+<p>为什么需要 event？stream 只能表达「队列内串行」，但真实依赖图不是若干条独立队列：chunk i 的 kernel 可能要等<b>另一条 stream</b> 的某个操作完成。<code>cudaEventRecord</code> 在 stream 里打标记，<code>cudaStreamWaitEvent</code> 让另一条 stream 等它——<b>等待发生在 GPU 侧，host 不阻塞</b>：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：s1 生产 -> s2 消费，跨 stream 依赖用 event 表达
+cudaEvent_t ev;
+cudaEventCreate(&amp;ev);
+kernel_produce&lt;&lt;&lt;grid, block, 0, s1&gt;&gt;&gt;(buf);
+cudaEventRecord(ev, s1);            // ev 记录「s1 到此为止的操作全部完成」
+cudaStreamWaitEvent(s2, ev, 0);     // s2 后续操作等 ev；host 立即返回
+kernel_consume&lt;&lt;&lt;grid, block, 0, s2&gt;&gt;&gt;(buf);</code></pre>
+<p class="cap"><b>代码 22-3</b>｜event 骨架。event 还兼任计时器：<code>cudaEventElapsedTime</code> 测两个 event 之间的 GPU 时间，是 profiler 之外最轻量的分段计时手段。§4.4 的流水代码若要逐 chunk 计时，就在每 chunk 首尾各 record 一个 event。</p>
+
+<h3>7.2 CUDA Graph：把整个 DAG 一次性提交</h3>
+
+<p>为什么需要 graph？每次 kernel launch 都有 host 侧开销（驱动校验参数、写命令缓冲），量级约 <b>3~10 µs/次</b>。当 kernel 本身只有几 µs（LLM decode 的小算子链），launch 开销就成了主角。CUDA Graph 把整张操作 DAG 预先实例化，之后<b>一次 launch 提交整张图</b>，N 次 launch 开销压成 1 次：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：stream capture 方式建图（CUDA 12 签名）
+cudaGraph_t graph; cudaGraphExec_t exec;
+cudaStreamBeginCapture(s, cudaStreamCaptureModeGlobal);
+for (int i = 0; i &lt; 1000; ++i)
+    tiny_kernel&lt;&lt;&lt;grid, block, 0, s&gt;&gt;&gt;(args);   // 捕获，不执行
+cudaStreamEndCapture(s, &amp;graph);
+cudaGraphInstantiate(&amp;exec, graph, 0);
+cudaGraphLaunch(exec, s);                      // 1000 个 kernel 一次提交
+cudaStreamSynchronize(s);</code></pre>
+
+<div class="infer">launch 开销「3~10 µs/次」与下面账本采用的「5 µs/次、graph 单次 launch 10 µs」都是<b>经验量级假设</b>，随驱动版本、CPU、参数个数变化，本机无 GPU 不能实测。账本的意义在于展示<b>结构</b>：收益是否存在取决于 t<sub>kernel</sub> 与 t<sub>launch</sub> 的比值，而不是绝对数字。真实数字请用 nsight systems 在自己的机器上量。</div>
+
+<pre><code class="language-python">launch, graph_launch, nk = 5e-6, 10e-6, 1000
+for tk_us in (3, 20):
+    tk = tk_us*1e-6
+    wall = nk*max(launch, tk)
+    gwall = graph_launch + nk*tk
+    print(f"kernel={tk_us}us: no-graph~{wall*1e3:.2f} ms, graph~{gwall*1e3:.3f} ms, saving={(wall-gwall)*1e3:.3f} ms ({(wall-gwall)/wall:.1%})")</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；wall = N×max(launch, kernel) 假设 launch 与上一个 kernel 的执行重叠——CPU 与 GPU 各干各的，谁慢谁决定节奏）：</p>
+<pre><code class="language-plaintext">kernel=3us: no-graph~5.00 ms, graph~3.010 ms, saving=1.990 ms (39.8%)
+kernel=20us: no-graph~20.00 ms, graph~20.010 ms, saving=-0.010 ms (-0.0%)</code></pre>
+
+<p>账本的结构一目了然：<b>kernel 3 µs &lt; launch 5 µs 时 CPU 喂不饱 GPU</b>，墙钟被 launch 钉在 5 ms，graph 把它解放到 3.01 ms（省 39.8%）；kernel 20 µs 时 launch 早已被 GPU 执行掩盖，graph 反而多付 10 µs 实例 launch（−0.0%）。判据：</p>
+<div class="formula">
+\[ t_{\text{kernel}} \lesssim t_{\text{launch}} \;\Rightarrow\; \text{graph 显著收益};\qquad t_{\text{kernel}} \gg t_{\text{launch}} \;\Rightarrow\; \text{收益} \approx 0 \]
+</div>
+
+<div class="trap">graph 不是免费午餐：捕获的图<b>形状与指针固定</b>，batch size、序列长度变了就要重新实例化或走 <code>cudaGraphExecUpdate</code>。LLM 推理的 decode 每步形状都在变，工程上靠「固定 batch 桶 + padding」或按形状缓存多张图来适配（§11 工程侧栏）。另外 graph 消除的是 <b>launch 开销</b>，不消除 kernel 执行时间，也不消除 PCIe 搬运——别指望它救 §5 的 vecadd。</div>
+
+<h2 id="mpi">8. MPI + CUDA 混合与 GPUDirect 家族</h2>
+
+<h3>8.1 每 rank 绑一 GPU</h3>
+
+<p>为什么跨机要引入 MPI？层次 ③ 的通路（IB/RoCE）不在 CUDA runtime 管辖内，节点间通信的事实标准是 MPI（或构建在其上的 NCCL）。混合编程骨架极简：<b>每个 MPI rank 绑定一张 GPU</b>，rank 内用 CUDA，rank 间用 MPI：</p>
+
+<pre><code class="language-cpp">// 教学简化示意：CUDA-aware MPI（需 MVAPICH2 / Open MPI 等带 CUDA 支持的构建）
+MPI_Init(&amp;argc, &amp;argv);
+MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+int ngpu; cudaGetDeviceCount(&amp;ngpu);
+cudaSetDevice(rank % ngpu);              // 每 rank 绑一 GPU（单机多卡时按 local rank 绑更严谨）
+
+float *d_send, *d_recv;
+cudaMalloc(&amp;d_send, bytes); cudaMalloc(&amp;d_recv, bytes);
+// ... kernel 填充 d_send（可与通信重叠：把通信放独立 stream）...
+
+// 直接传 device 指针：底层走 GPUDirect RDMA，NIC 直读显存，不经 host 中转
+MPI_Sendrecv(d_send, n, MPI_FLOAT, right, 0,
+             d_recv, n, MPI_FLOAT, left,  0,
+             MPI_COMM_WORLD, MPI_STATUS_IGNORE);</code></pre>
+<p class="cap"><b>代码 22-4</b>｜MPI + CUDA 骨架。两个要点：① <code>cudaSetDevice</code> 必须在任何 CUDA 调用之前，绑错卡会导致跨卡拷贝走 PCIe 绕路；② MPI 调用本身是 host 侧阻塞的（Sendrecv 语义），要让它与计算重叠，需配合非阻塞 <code>MPI_Isend/Irecv</code> + 独立 CUDA stream + <code>MPI_Wait</code>，结构与 §4 的流水完全同构——只是「H2D/D2H」换成了「跨机发送/接收」。</p>
+
+<div class="trap"><b>CUDA-aware MPI 要求两件事同时成立：指针是 device 指针，且 MPI 实现编译时带了 CUDA 支持。</b>任一不满足时，多数实现不会报错，而是<b>静默走 host 中转</b>（device→host→NIC→host→device），带宽掉一个量级、延迟翻倍，还额外占用 PCIe。排查方法：确认 MPI 构建配置（如 Open MPI 的 <code>--with-cuda</code>），并用 profiler 看通信期间有没有意外的 D2H/H2D。这是跨机程序「性能莫名差一个量级」的头号嫌疑。</div>
+
+<h3>8.2 GPUDirect 家族：让 NIC/存储/对端 GPU 直读显存</h3>
+
+<p>为什么需要 GPUDirect？因为「显存 → host 内存 → 外设」的中转每多一跳，就多一次 PCIe 往返和一次 host 内存带宽消耗。GPUDirect 是一组让外设<b>绕过 host 直接访问显存</b>的技术：</p>
+
+<table>
+<tr><th>成员</th><th>通路</th><th>带宽量级</th><th>适用场景</th></tr>
+<tr><td>GPUDirect P2P</td><td>同机 GPU ↔ GPU（NVLink 或 PCIe）</td><td>NVLink：A100 600 / H100 900 GB/s 双向（<a href="pmpp-t0-overview.html#hw">表 0-2</a>）；PCIe P2P ≈ 32 GB/s</td><td>单机多卡 TP/PP，第 19 章的主角</td></tr>
+<tr><td>GPUDirect RDMA</td><td>跨机 GPU ↔ NIC（IB/RoCE）</td><td>IB NDR 400 Gb/s = 50 GB/s 单向（常见量级，推断标注见下）</td><td>跨节点 DP 梯度同步、PP 激活传递、CUDA-aware MPI / NCCL 的底层</td></tr>
+<tr><td>GPUDirect Storage</td><td>GPU ↔ NVMe SSD</td><td>单盘 PCIe Gen4 ×4 ≈ 7 GB/s（推断量级）</td><td>checkpoint 读写、大数据集直载显存，绕开 host bounce buffer</td></tr>
+</table>
+<p class="cap"><b>表 22-6</b>｜GPUDirect 三成员。NVLink/PCIe 数字取自表 0-2；IB 与 NVMe 的数字不在表 0-2 内，单独标注来源性质。</p>
+
+<div class="infer">IB「NDR 400 Gb/s = 50 GB/s」是常见部署量级：400÷8 = 50 GB/s 是线速换算，实际有效带宽受编码、协议头与拥塞控制影响通常打八到九折；集群里也大量存在 HDR 200 Gb/s（25 GB/s）与更老的 EDR 100 Gb/s（12.5 GB/s）。NVMe Gen4 ×4 的 7 GB/s 是消费/企业级 SSD 的常见顺序读量级。两者都<b>不是表 0-2 的常数</b>，随集群配置变化，引用时须注明具体互连型号。</div>
+
+<p>对齐三个层次：② 的重叠靠 P2P + NCCL（第 19 章），③ 靠 RDMA + 非阻塞 MPI/NCCL。八原语的通信量推导见<a href="../misc/collective-communication.html">集合通信零基础指南</a>，真实负载里的组合见<a href="../misc/multi-gpu-attention-moe.html">多卡 attention/MoE 部署</a>——本章补的是时间维度。</p>
+
+<h2 id="pp">9. 多节点流水并行：bubble 的账</h2>
+
+<p>为什么跨机训练要用流水并行（PP）？模型太深，单卡装不下所有层（第 21 章的分解策略之一）。PP 把 L 层切成 P 段（stage），每段放一张卡/一个节点，数据切成 M 个 micro-batch 依次流过。<b>stage 间传递激活的通信</b>与<b>别的 micro-batch 的计算</b>重叠——正是 §4 三阶段流水在跨机尺度的推广：chunk 换成 micro-batch，H2D/D2H 换成跨机 Send/Recv。</p>
+
+<h3>9.1 bubble 公式与推导</h3>
+
+<p>设每个 stage 处理一个 micro-batch 的前向时间 t<sub>f</sub>、反向时间 t<sub>b</sub>（各 stage 均衡）。最简单的调度是「全前向再全反向」（GPipe 式）：前向波填满流水线要 (M+P−1) 个 t<sub>f</sub>，反向波同理。总时间与理想时间之比给出 bubble：</p>
+<div class="formula">
+\[ T = (M+P-1)(t_f+t_b),\qquad T_{\text{ideal}} = M(t_f+t_b),\qquad \text{bubble} = \frac{T-T_{\text{ideal}}}{T} = \frac{P-1}{M+P-1} \]
+</div>
+
+<pre><code class="language-python">import math
+def bubble(P, M): return (P-1)/(M+P-1)
+for P, M in ((8,8),(8,64),(4,4)):
+    print(f"P={P}, M={M}: bubble={P-1}/{M+P-1}={bubble(P,M):.2%}, makespan={(M+P-1)*2}, ideal={2*M}")
+P, target = 8, 0.05
+M = math.ceil((P-1)*(1/target - 1))
+print(f"P=8 bubble&lt;=5% needs M&gt;={M}, check: {bubble(8,M):.2%}")</code></pre>
+<p class="cap"><b>验证输出</b>（python3，本机实跑，逐字粘贴；makespan/ideal 以 t<sub>f</sub>=t<sub>b</sub>=1 单位计）：</p>
+<pre><code class="language-plaintext">P=8, M=8: bubble=7/15=46.67%, makespan=30, ideal=16
+P=8, M=64: bubble=7/71=9.86%, makespan=142, ideal=128
+P=4, M=4: bubble=3/7=42.86%, makespan=14, ideal=8
+P=8 bubble&lt;=5% needs M&gt;=133, check: 5.00%</code></pre>
+
+<p>P=8、M=8 时 <b>46.7% 的时间在空转</b>——几乎一半的集群算力被浪费；M=64 时降到 9.9%；要压到 5% 以下需要 M ≥ 133。注意 bubble 与每 stage 的绝对速度无关，只由 P 和 M 的比值决定。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="P=4 M=4 的 PP micro-batch 流水甘特图，灰色为 bubble">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">PP micro-batch 流水（P=4 stage，M=4 微批，先全前向再全后向）</text>
+  <text x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">每格 = 1 stage × 1 时间单位；绿=前向，橙=反向，灰=bubble（空闲）</text>
+
+  <rect x="150" y="70" width="700" height="32" fill="#f0f1f4" stroke="#e3e7ee"/>
+  <text x="140" y="91" font-size="11" fill="#5a6272" text-anchor="end">stage 0</text>
+  <rect x="150" y="70" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="175" y="91" font-size="11" fill="#1f7a49" text-anchor="middle">F0</text>
+  <rect x="200" y="70" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="225" y="91" font-size="11" fill="#1f7a49" text-anchor="middle">F1</text>
+  <rect x="250" y="70" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="275" y="91" font-size="11" fill="#1f7a49" text-anchor="middle">F2</text>
+  <rect x="300" y="70" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="325" y="91" font-size="11" fill="#1f7a49" text-anchor="middle">F3</text>
+  <rect x="650" y="70" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="675" y="91" font-size="11" fill="#9a5b12" text-anchor="middle">B0</text>
+  <rect x="700" y="70" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="725" y="91" font-size="11" fill="#9a5b12" text-anchor="middle">B1</text>
+  <rect x="750" y="70" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="775" y="91" font-size="11" fill="#9a5b12" text-anchor="middle">B2</text>
+  <rect x="800" y="70" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="825" y="91" font-size="11" fill="#9a5b12" text-anchor="middle">B3</text>
+
+  <rect x="150" y="115" width="700" height="32" fill="#f0f1f4" stroke="#e3e7ee"/>
+  <text x="140" y="136" font-size="11" fill="#5a6272" text-anchor="end">stage 1</text>
+  <rect x="200" y="115" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="225" y="136" font-size="11" fill="#1f7a49" text-anchor="middle">F0</text>
+  <rect x="250" y="115" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="275" y="136" font-size="11" fill="#1f7a49" text-anchor="middle">F1</text>
+  <rect x="300" y="115" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="325" y="136" font-size="11" fill="#1f7a49" text-anchor="middle">F2</text>
+  <rect x="350" y="115" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="375" y="136" font-size="11" fill="#1f7a49" text-anchor="middle">F3</text>
+  <rect x="600" y="115" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="625" y="136" font-size="11" fill="#9a5b12" text-anchor="middle">B0</text>
+  <rect x="650" y="115" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="675" y="136" font-size="11" fill="#9a5b12" text-anchor="middle">B1</text>
+  <rect x="700" y="115" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="725" y="136" font-size="11" fill="#9a5b12" text-anchor="middle">B2</text>
+  <rect x="750" y="115" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="775" y="136" font-size="11" fill="#9a5b12" text-anchor="middle">B3</text>
+
+  <rect x="150" y="160" width="700" height="32" fill="#f0f1f4" stroke="#e3e7ee"/>
+  <text x="140" y="181" font-size="11" fill="#5a6272" text-anchor="end">stage 2</text>
+  <rect x="250" y="160" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="275" y="181" font-size="11" fill="#1f7a49" text-anchor="middle">F0</text>
+  <rect x="300" y="160" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="325" y="181" font-size="11" fill="#1f7a49" text-anchor="middle">F1</text>
+  <rect x="350" y="160" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="375" y="181" font-size="11" fill="#1f7a49" text-anchor="middle">F2</text>
+  <rect x="400" y="160" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="425" y="181" font-size="11" fill="#1f7a49" text-anchor="middle">F3</text>
+  <rect x="550" y="160" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="575" y="181" font-size="11" fill="#9a5b12" text-anchor="middle">B0</text>
+  <rect x="600" y="160" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="625" y="181" font-size="11" fill="#9a5b12" text-anchor="middle">B1</text>
+  <rect x="650" y="160" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="675" y="181" font-size="11" fill="#9a5b12" text-anchor="middle">B2</text>
+  <rect x="700" y="160" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="725" y="181" font-size="11" fill="#9a5b12" text-anchor="middle">B3</text>
+
+  <rect x="150" y="205" width="700" height="32" fill="#f0f1f4" stroke="#e3e7ee"/>
+  <text x="140" y="226" font-size="11" fill="#5a6272" text-anchor="end">stage 3</text>
+  <rect x="300" y="205" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="325" y="226" font-size="11" fill="#1f7a49" text-anchor="middle">F0</text>
+  <rect x="350" y="205" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="375" y="226" font-size="11" fill="#1f7a49" text-anchor="middle">F1</text>
+  <rect x="400" y="205" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="425" y="226" font-size="11" fill="#1f7a49" text-anchor="middle">F2</text>
+  <rect x="450" y="205" width="50" height="32" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="475" y="226" font-size="11" fill="#1f7a49" text-anchor="middle">F3</text>
+  <rect x="500" y="205" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="525" y="226" font-size="11" fill="#9a5b12" text-anchor="middle">B0</text>
+  <rect x="550" y="205" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="575" y="226" font-size="11" fill="#9a5b12" text-anchor="middle">B1</text>
+  <rect x="600" y="205" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="625" y="226" font-size="11" fill="#9a5b12" text-anchor="middle">B2</text>
+  <rect x="650" y="205" width="50" height="32" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="675" y="226" font-size="11" fill="#9a5b12" text-anchor="middle">B3</text>
+
+  <line x1="500" y1="64" x2="500" y2="243" stroke="#5a6272" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="500" y="258" font-size="11" fill="#5a6272" text-anchor="middle">全前向完成 t=7</text>
+  <line x1="850" y1="64" x2="850" y2="243" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="850" y="258" font-size="11" fill="#b3261e" text-anchor="end">t=14</text>
+
+  <line x1="150" y1="280" x2="850" y2="280" stroke="#5a6272" stroke-width="1.1"/>
+  <text x="150" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">0</text>
+  <text x="250" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">2</text>
+  <text x="350" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">4</text>
+  <text x="450" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">6</text>
+  <text x="550" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">8</text>
+  <text x="650" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">10</text>
+  <text x="750" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">12</text>
+  <text x="850" y="298" font-size="11" fill="#8a91a0" text-anchor="middle">14</text>
+
+  <rect x="150" y="316" width="14" height="14" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="170" y="327" font-size="11" fill="#2a3040">前向 F</text>
+  <rect x="260" y="316" width="14" height="14" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="280" y="327" font-size="11" fill="#2a3040">反向 B</text>
+  <rect x="370" y="316" width="14" height="14" fill="#f0f1f4" stroke="#e3e7ee"/>
+  <text x="390" y="327" font-size="11" fill="#2a3040">bubble（stage 空闲）</text>
+  <text x="450" y="366" font-size="11" fill="#5a6272" text-anchor="middle">每 stage 空闲 6/14 单位：bubble 比例 = (P−1)/(M+P−1) = 3/7 = 42.9%</text>
+</svg>
+</div>
+<p class="cap"><b>图 22-3</b>｜P=4、M=4 的 PP 甘特图（t<sub>f</sub>=t<sub>b</sub>=1 单位，先全前向再全反向）。F<b>m</b> = micro-batch m 的前向，B<b>m</b> = 反向。灰色是 bubble：stage 0 在 t∈[4,10] 空等（它的活干完了，别的 stage 还在忙），stage 3 在开头 t∈[0,3] 空等（第一个 micro-batch 还没流到它）。每 stage 空闲 2(P−1)=6 单位，占 makespan 14 的 42.9%。把 M 想象成横向拉长：灰色段宽度不变（只由 P 决定），绿色橙色段随 M 线性变长——bubble 比例被稀释。这就是 demo PP 模式要展示的几何。</p>
+
+<div class="keypoint"><b>micro-batch 数 M 是消 bubble 的唯一旋钮。</b>P 由模型深度与单卡显存决定，不能随便减；t<sub>f</sub>/t<sub>b</sub> 由硬件决定。公式 (P−1)/(M+P−1) 里你能动的只有 M：P=8 时 M 从 8 → 64 → 133，bubble 从 46.7% → 9.9% → 5.0%。代价是 M 越大，全局 batch = M×micro-batch-size 越大，可能影响收敛——这是第 21 章「分解策略受算法约束」的又一个实例。工业调度（1F1B、interleaved）在不改变这个量级关系的前提下优化内存与常数，见 §11。</div>
+
+<p>与第 19 章的关系：PP 的 stage 间通信是点对点 Send/Recv（激活与梯度），通信量远小于 TP 的每层 All-Reduce——所以<b>跨机优先 PP、机内优先 TP</b> 是常见组合（通信量对比见第 19 章与<a href="../misc/collective-communication.html">集合通信指南</a>）。与第 21 章的关系：PP 是「流水线分解」的标准案例，bubble 就是它的 Amdahl 串行项。</p>
+
+<h2 id="demo">10. 交互 demo：三阶段流水步进器（含 PP 模式）</h2>
+
+<p>下面把 §4 的模拟器做成可步进的甘特图。拖滑块改 K、三阶段时间、stream 数；「下一步」一帧推进一个时间单位，<b>红粗边框</b>标出正在执行的阶段。卡片实时给出 makespan（模拟值）、完全串行时间、重叠效率、暴露通信与「能否完全隐藏」判定。切到「PP micro-batch」模式，同一套步进器展示 §9 的流水与 bubble。</p>
+
+<div class="calc">
+  <div class="presetbar">
+    <button type="button" data-p="compute">计算密集（可完全隐藏）</button>
+    <button type="button" data-p="copy">搬运密集（第 1 章案例，隐藏不了）</button>
+    <button type="button" data-p="equal">等长三阶段</button>
+    <button type="button" data-p="k1">K=1 无流水</button>
+    <button type="button" data-p="s1">单 stream 退化</button>
+    <button type="button" data-p="pp88">PP P=8 M=8 大 bubble</button>
+    <button type="button" data-p="pp864">PP P=8 M=64 小 bubble</button>
+  </div>
+  <div class="ctl">
+    <label>模式 <select id="c22s-mode"><option value="pipe">分块流水</option><option value="pp">PP micro-batch</option></select></label>
+  </div>
+  <div class="ctl" id="c22dm-pipectl">
+    <label>chunk 数 K <input id="c22s-k" type="range" min="1" max="8" step="1" value="4"><span class="val" id="c22v-k">4</span></label>
+    <label>H2D 时间 <input id="c22s-th" type="range" min="1" max="10" step="1" value="2"><span class="val" id="c22v-th">2</span></label>
+    <label>kernel 时间 <input id="c22s-tk" type="range" min="1" max="10" step="1" value="3"><span class="val" id="c22v-tk">3</span></label>
+    <label>D2H 时间 <input id="c22s-td" type="range" min="1" max="10" step="1" value="2"><span class="val" id="c22v-td">2</span></label>
+    <label>stream 数 S <input id="c22s-s" type="range" min="1" max="3" step="1" value="3"><span class="val" id="c22v-s">3</span></label>
+  </div>
+  <div class="ctl" id="c22dm-ppctl" style="display:none">
+    <label>stage 数 P <input id="c22s-p" type="range" min="1" max="8" step="1" value="4"><span class="val" id="c22v-p">4</span></label>
+    <label>micro-batch 数 M <input id="c22s-m" type="range" min="1" max="64" step="1" value="4"><span class="val" id="c22v-m">4</span></label>
+  </div>
+  <div class="simctl">
+    <button type="button" id="c22p-prev">← 上一步</button>
+    <button type="button" id="c22p-next" class="pri">下一步 →</button>
+    <button type="button" id="c22p-play">播放</button>
+    <button type="button" id="c22p-reset">重置</button>
+    <span class="hint">支持键盘 ← / →；每步推进 1 时间单位（PP 模式前向/反向各 1 单位）</span>
+  </div>
+  <div class="out-grid" id="c22dm-out"></div>
+  <p class="dnote" id="c22dm-note">t=0：chunk 0 的 H2D 首先开始。</p>
+</div>
+
+<div class="fig">
+<svg id="c22dm-svg" viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="可步进的三阶段流水甘特图，含 PP micro-batch 模式">
+  <style>text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }</style>
+  <text id="c22dm-title" x="450" y="26" font-size="15" font-weight="bold" fill="#1a1f2e" text-anchor="middle">分块流水甘特图（K=4，H2D=2 / kernel=3 / D2H=2，S=3）</text>
+  <text id="c22dm-sub" x="450" y="46" font-size="11" fill="#5a6272" text-anchor="middle">横轴正比于时间；红色游标 = 当前时刻；红粗边框 = 正在执行的阶段</text>
+  <g id="c22dm-lanes"></g>
+  <line id="c22dm-cursor" x1="170" y1="60" x2="170" y2="336" stroke="#b3261e" stroke-width="2"/>
+  <circle id="c22dm-cursordot" cx="170" cy="60" r="4" fill="#b3261e"/>
+  <text id="c22dm-cursortxt" x="176" y="58" font-size="11" font-weight="bold" fill="#b3261e">t=0</text>
+  <line x1="170" y1="356" x2="860" y2="356" stroke="#5a6272" stroke-width="1.1"/>
+  <g id="c22dm-ticks"></g>
+  <text id="c22dm-axend" x="856" y="374" font-size="11" fill="#8a91a0" text-anchor="end">t=16</text>
+  <text id="c22dm-legend" x="450" y="404" font-size="11" fill="#5a6272" text-anchor="middle">橙=H2D · 绿=kernel · 蓝=D2H · 灰=空闲</text>
+</svg>
+</div>
+<p class="cap"><b>图 22-4</b>｜动态甘特图（demo 本体）。分块流水模式：每条泳道是一条 stream，色块是 chunk 的三个阶段，块内标注 c<i>·阶段</i>；游标停在整数时刻，红粗边框 = 该时刻正在执行。PP 模式：每条泳道是一个 stage，绿=前向、橙=反向、灰底=bubble。makespan 卡片是<b>离散事件模拟值</b>（与 §4.2 python3 同源），不是公式近似——把 S 拖到 2、阶段拖成等长，亲眼看看公式 (K+2)·max 什么时候失效。</p>
+
+<h3>10.1 从 demo 里该看出什么</h3>
+
+<ol>
+  <li><b>预置「计算密集」（K=6，2/8/2，S=3）</b>：kernel 绿色段无缝连成一条，makespan = 2+6×8+2 = 52，完全隐藏判定为「能」（8 ≥ 2+2）。重叠效率只有 27.8%——因为串行基线里通信本来就只占小头，<b>可完全隐藏 ≠ 高重叠效率</b>，两个口径别混。</li>
+  <li><b>预置「搬运密集」（K=4，4/1/2，S=3）</b>：这是第 1 章 vecadd 的比例缩影（H2D 4.19 ms : kernel 0.06 ms : D2H 2.10 ms 取整近似）。kernel 绿块又窄又散，H2D 引擎才是瓶颈（max(4,1,2)=4），makespan 19 对串行 28 只省 32%——而且真实比例下 kernel 占比不到 1%，省得更少。</li>
+  <li><b>预置「K=1」</b>：makespan = 7 = 串行，重叠效率 0%。<b>流水需要至少两个 chunk 才有东西可错开</b>——这就是「小负载不值得分块」的几何解释。</li>
+  <li><b>把 S 从 3 拖到 2 再到 1</b>（默认 2/3/2，K=4）：makespan 16 → 17 → 28。S=1 时所有色块挤进一条泳道首尾相接，与图 22-1 上面板完全一致。</li>
+  <li><b>PP 模式预置 P=8 M=8 → M=64</b>：灰色 bubble 段的<b>绝对宽度不变</b>（只由 P 决定），但占比从 46.7% 掉到 9.9%。盯住任意一条泳道：它忙的时间 = 2M 单位，空的时间 = 2(P−1) 单位——M 是唯一能稀释灰色的旋钮。</li>
+</ol>
+
+<h2 id="eng">11. 工程侧栏：调度、重叠与 bubble 的工业实践</h2>
+
+<div class="eng">
+
+<h3>11.1 vLLM / DeepInfer 的调度：continuous batching + CUDA Graph</h3>
+<p>LLM 推理服务把本章的两件武器用到极致：<b>数据常驻</b>（§6：权重与 KV cache 永不回 host，每步只进 token id）与 <b>CUDA Graph</b>（§7：decode 每步几十个 µs 级小 kernel，launch 占比高，正落在 graph 收益区）。vLLM 的 continuous batching 把不同请求的 decode step 拼进同一 batch，配合按 batch 桶捕获的 graph，拿到 §7 账本里「kernel 3 µs」那一行的 39.8% 结构收益。调度细节见 <a href="../misc/deepinfer.html">DeepInfer 框架报告</a>与<a href="../hub/inference.html">推理主题页</a>；形状变化的适配见 §7 陷阱框。</p>
+
+<h3>11.2 NCCL 与计算重叠：gradient bucketing</h3>
+<p>数据并行的梯度 All-Reduce 不必等整个反向做完：框架把梯度按 ~25 MB 量级分桶（bucket），<b>一桶凑齐就发起异步 All-Reduce</b>，与后面层的反向计算重叠——这是 §4 流水思想在「通信 vs 计算」上的直接应用，通信走 NVLink/RDMA（表 0-2、表 22-6），计算走 SM，两套硬件互不占用。第 19 章给出原语通信量，<a href="../misc/collective-communication.html">集合通信指南</a>给出 ring/tree 的带宽账。</p>
+<div class="trap">重叠不消除通信，只把它藏起来。All-Reduce 的总字节数一个不少，占用的 NVLink/IB 带宽一分不省——如果通信本来就比计算长（小集群跑大模型、跨机带宽弱），藏无可藏，关键路径还是通信。判断方法与 §4.3 完全相同：先比两侧总时间，再谈重叠。</div>
+
+<h3>11.3 Megatron PP：1F1B 与 interleaved schedule</h3>
+<p>§9 的「全前向再全反向」调度有个内存问题：stage 0 要同时保存 M 个 micro-batch 的激活。<b>1F1B</b>（PipeDream，SOSP 2019）让每个 stage 尽早交替做前向/反向，在制品数压到 ≤ P，激活内存大幅下降，<b>bubble 比例不变</b>（仍是 (P−1)/(M+P−1)）。<b>interleaved 1F1B</b>（Megatron-LM，SC 2021）把每卡的层再切成 v 个不连续的 model chunk，用更细的流水粒度换 bubble。</p>
+<div class="infer">interleaved 调度的 bubble 时间约缩小到非 interleaved 的 1/v，代价是 stage 间通信次数约放大 v 倍——这是 Megatron-LM 论文（arXiv:2104.04473）给出的权衡的定性转述，精确公式依赖调度细节与 t<sub>f</sub>/t<sub>b</sub> 假设，此处不引用逐字结论。工程含义：跨机带宽弱（表 22-6 的 IB 量级）时，v 不能开大，否则省下的 bubble 被多出的通信吃回去——又回到「先比两侧总时间」的本章主线。</div>
+
+<h3>11.4 CUDA Graph 在推理里的实际收益：判据</h3>
+<p>§7 账本的判据落到负载上：<b>decode</b>（batch 小、kernel 碎、每步几十个小算子）是 graph 的主场；<b>prefill</b>（大 GEMM 为主，单 kernel 几百 µs 到 ms）几乎无收益，还白付捕获与实例化成本——所以推理框架普遍只对 decode 路径开 graph。另一个隐藏收益：graph 把 host 从「每步几十次 launch」中解放出来，CPU 去干调度、采样、请求管理，continuous batching 的调度开销才有地方放。</p>
+
+<h3>11.5 接续阅读</h3>
+<p>本章的四个锚点：<a href="pmpp-c01-introduction.html">第 1 章</a>（吞吐/延迟与 PCIe 账的出发点）、<a href="pmpp-c02-heterogeneous.html">第 2 章</a>（cudaMemcpy/kernel 的基本流程，本章在其上加 stream 维度）、<a href="pmpp-c19-multi-gpu.html">第 19 章</a>（层次 ② 的原语与通信量）、<a href="pmpp-c21-thinking.html">第 21 章</a>（分解策略与 Amdahl——bubble 就是流水分解的串行项）。跨系列：<a href="../misc/collective-communication.html">集合通信零基础指南</a>、<a href="../misc/deepinfer.html">DeepInfer</a>、<a href="../hub/gpu.html">GPU 主题页</a>。</p>
+
+</div>
+
+<h2 id="check">12. 自查清单</h2>
+
+<ul class="checklist">
+  <li>异构集群的三个层次分别是什么？本章管哪两层，哪层交给第 19 章？<span class="ans">→ ① 单机 CPU↔GPU（PCIe/NVLink-C2C）、② 单机多 GPU（NVLink/NVSwitch）、③ 跨机（IB/RoCE+MPI）；本章管 ①③，② 见第 19 章（表 22-1）。</span></li>
+  <li>同一 stream 内与不同 stream 间的执行语义各是什么？legacy 默认 stream 有什么坑，两条出路？<span class="ans">→ 内部按提交顺序串行，之间可并发；legacy 默认 stream 与其他 blocking stream 隐式互相同步；出路：<code>--default-stream per-thread</code> 或 <code>cudaStreamNonBlocking</code> 创建（§2）。</span></li>
+  <li>重叠的三个硬件前提？各缺一条时的退化行为？<span class="ans">→ pinned host 内存（缺：Async 退化同步）、独立 copy engine（缺：H2D/D2H 互斥）、kernel 与 copy 不同 stream（缺：零重叠）；逐条见表 22-2。</span></li>
+  <li>K=4、阶段 2/3/2、S=3 的 makespan 是多少？为什么不是 (K+2)×3=18？<span class="ans">→ 16（模拟值，表 22-3 可纸笔复核）；(K+2)·max 只对各阶段等长且 S≥3 成立，不等长时若 kernel 唯一最长且 (S−1)t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub>，则 T = t<sub>h</sub>+K·t<sub>k</sub>+t<sub>d</sub> = 2+12+2 = 16（§4.2）。</span></li>
+  <li>overlap_eff 的定义与分母是什么？它不等于什么？<span class="ans">→ 1 − T<sub>pipe</sub>/(K·Σt)，分母是完全串行时间，含义是相对串行的节省；不等于「通信被隐藏的比例」（后者本例是 75%，前者 42.86%），也不等于加速比（1.75）（§4.3）。</span></li>
+  <li>「通信被完全隐藏」的保守判据？为什么第 1 章的 vecadd 重叠几乎无用？<span class="ans">→ t<sub>kernel</sub> ≥ t<sub>h2d</sub>+t<sub>d2h</sub>（单引擎/保守口径；双引擎口径更弱，见表 22-4）；vecadd 搬运 6.291 ms vs kernel 60.10 µs，比值 104.7×，完美重叠也只省 0.95%，瓶颈是 PCIe（§5）。</span></li>
+  <li>CUDA Graph 消除的是什么开销？什么时候收益 ≈ 0？<span class="ans">→ 逐 kernel 的 host launch 开销（约 3~10 µs/次，推断量级）；当 t<sub>kernel</sub> ≫ t<sub>launch</sub> 时 launch 已被 GPU 执行掩盖，收益 ≈ 0（1000×20 µs 的账：−0.0%）；它不消除执行与搬运时间（§7）。</span></li>
+  <li>CUDA-aware MPI 直接传 device 指针的两个前提？不满足会怎样？<span class="ans">→ 指针是 device 指针 + MPI 实现带 CUDA 支持；否则静默走 host 中转，带宽掉一个量级（§8 陷阱框）。</span></li>
+  <li>PP bubble 公式？P=8、M=8 与 M=64 各是多少？消 bubble 的唯一旋钮？<span class="ans">→ (P−1)/(M+P−1)；46.67% 与 9.86%；旋钮是 M（P 受模型/显存约束），P=8 要压到 5% 需 M≥133（§9）。</span></li>
+</ul>
+
+<h2 id="ex">13. 习题</h2>
+
+<ol>
+  <li><b>流水手算 + 模拟。</b>K=6，阶段时间 H2D=1、kernel=4、D2H=1。(a) 手算 S=3 的 makespan（提示：先验证闭式条件）。(b) S=2 呢？用「stream 往返周期 vs 链长」解释为什么 S=2 已经够。(c) 求加速比与 overlap_eff。(d) 通信能被完全隐藏吗（两套口径分别回答）？</li>
+  <li><b>常驻摊薄账。</b>PCIe Gen4 32 GB/s、H100 显存 3350 GB/s（表 0-2）。数据 B 字节加载一次后被 R 个带宽瓶颈 kernel 复用，每个 kernel 显存读写量也是 B。(a) 求「加载时间 ≤ 计算总时间 10%」的最小整数 R。(b) 若换成 Gen5 64 GB/s，R 变成多少？(c) 用 (a)(b) 解释为什么「换更粗的管子」不如「多复用」对 R 的要求影响大。</li>
+  <li><b>PP bubble 设计。</b>P=16 个 stage。(a) M=64 时 bubble 是多少？(b) 要把 bubble 压到 ≤5%，M 至少多少？(c) 若 micro-batch 的激活内存使得 M 最大只能开到 32，给出两条不增加 M 的降 bubble 思路，并说明各自的代价。</li>
+  <li><b>Graph 判据应用。</b>launch 开销按 5 µs、graph 单次 launch 按 10 µs（均为 §7 的推断量级）。1000 个 kernel，单个执行时间分别为 (a) 2 µs、(b) 8 µs。用 wall = N×max(launch, kernel) 模型算两种情况 graph 前后的墙钟与节省比例，并总结判据。</li>
+  <li><b>口径辨析。</b>回到 K=4、2/3/2、S=3 的案例。(a) overlap_eff = 42.86%，但「被隐藏的通信比例」是 75%，两个分母各是什么？(b) 保守口径说「每 chunk 暴露通信 (2+2)−3 = 1 单位」，可模拟里 kernel 引擎从 t=2 到 t=14 连续运转、makespan = 2+4×3+2 = 16，稳态似乎零暴露——矛盾吗？用表 22-4 的两套资源模型解释。(c) 如果这台 GPU 只有 1 个 copy engine，你预期 makespan 的下界是多少（用资源总量论证，不必精确模拟）？</li>
+</ol>
+
+<details>
+<summary>参考答案</summary>
+<ol>
+  <li>(a) kernel 唯一最长（4 &gt; 1），条件 (S−1)·t<sub>k</sub> = 2×4 = 8 ≥ t<sub>h</sub>+t<sub>d</sub> = 2 成立 → T = 1 + 6×4 + 1 = <b>26</b>。(b) S=2 同样是 <b>26</b>（python3 复核：S=1→36、S=2→26、S=3→26）。判据：stream 往返周期 S·t<sub>k</sub> = 2×4 = 8 ≥ 链长 t<sub>h</sub>+t<sub>k</sub>+t<sub>d</sub> = 6——chunk i 回到同一条 stream 时，该 stream 上一个 chunk 早已整条走完，stream 约束不构成额外延迟（等价写法 (S−1)t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub>：4 ≥ 2）。对照正文 2/3/2 的 S=2：往返周期 6 &lt; 链长 7，才差出那 1 单位（17 vs 16）。(c) 串行 = 6×6 = 36，加速比 36/26 = <b>1.3846</b>，overlap_eff = 1−26/36 = <b>27.78%</b>。(d) 保守口径：t<sub>k</sub>=4 ≥ 1+1=2，<b>能</b>；双引擎口径：4 ≥ max(1,1) 且 stream 条件成立，<b>能</b>。稳态 kernel 连续，暴露的只有首尾 1+1=2 单位。</li>
+  <li>(a) B/32 ≤ 0.1×R×B/3350 → R ≥ 3350/(0.1×32) = 1046.9 → <b>R = 1047</b>（复核：R=1047 时加载/计算 = 31.25/312.537 = 9.999%）。(b) Gen5：R ≥ 3350/(0.1×64) = 523.4 → <b>R = 524</b>。(c) 带宽翻倍只把门槛减半（1047→524），而复用次数 R 是负载侧的自由变量：LLM 推理一个权重矩阵每步都读，R 轻松上万，两个门槛都远被跨过。<b>结论：常驻复用是数量级的解，换管子只是常数倍的解</b>——与 §6 的优先级排序一致。</li>
+  <li>(a) 15/79 = <b>18.99%</b>。(b) (P−1)/(M+P−1) ≤ 0.05 → M ≥ (P−1)(1/0.05 − 1) = 15×19 = <b>285</b>（复核：15/300 = 5.00%）。(c) 思路一：<b>interleaved 调度</b>，每卡层切成 v 个 chunk，bubble 时间约缩到 1/v（§11.3，推断标注），代价是跨机通信次数 ×v，IB 带宽弱时得不偿失。思路二：<b>减小 P</b>（每 stage 多放层，用激活重计算/更激进的显存优化换），bubble 分子 P−1 直接变小，代价是单卡显存压力与重计算开销。两条都不动 M，但都在别的资源上付账——没有免费午餐。</li>
+  <li>(a) kernel 2 µs &lt; launch 5 µs：wall = 1000×5 µs = 5.00 ms；graph 后 = 10 µs + 1000×2 µs = 2.010 ms；节省 (5−2.01)/5 = <b>59.8%</b>。(b) kernel 8 µs &gt; launch 5 µs：wall = 8.00 ms；graph 后 = 8.010 ms；节省 <b>−0.1%</b>（白付 graph launch）。判据：<b>t<sub>kernel</sub> ≲ t<sub>launch</sub> 时 CPU 是瓶颈，graph 有显著收益；t<sub>kernel</sub> ≫ t<sub>launch</sub> 时 launch 已被执行掩盖，收益 ≈ 0</b>。decode 小 kernel 属前者，prefill 大 GEMM 属后者（§11.4）。</li>
+  <li>(a) overlap_eff 的分母是<b>完全串行总时间</b> K×(2+3+2)=28，度量「省了多少时间」；隐藏比例的分母是<b>通信总时间</b> K×(2+2)=16，度量「通信被盖住多少」：暴露的只有首 H2D 2 + 末 D2H 2 = 4，隐藏 12/16 = 75%。两个问题，两个分母，都对。(b) 不矛盾。保守口径把每 chunk 的 H2D+D2H 当<b>一段</b>通信资源（单引擎视角），周期 max(4,3)=4，每 chunk 暴露 1；双引擎口径里 H2D、D2H 各占独立引擎，周期 max(2,3,2)=3，kernel 是瓶颈且 stream 条件满足，稳态零暴露，只有首尾填充 4 单位留在关键路径。表 22-4 的两行说的就是这两种资源模型，现代 GPU（≥2 copy engine）按 B 行行为。(c) 单引擎时拷贝总工作量 = K×(t<sub>h</sub>+t<sub>d</sub>) = 16 单位必须由一个引擎串行完成，且首个 kernel 最早 t=2 开始、末个 D2H 在最后一个 kernel 之后——makespan 下界 ≥ 16 + 首尾填充的重叠修正；粗下界 <b>≥ K×(t<sub>h</sub>+t<sub>d</sub>) = 16</b>，又因 kernel 链首尾至少各暴露一段，实际显著大于 16（贪心模拟给 24~28 量级，取决于排布）。要点：<b>瓶颈资源换成了 copy engine，周期从 3 变 4</b>，这正是保守口径判据 t<sub>k</sub> ≥ t<sub>h</sub>+t<sub>d</sub> 的来源。</li>
+</ol>
+</details>
+
+<h2 id="refs">参考文献与出处</h2>
+
+<ol class="refs">
+  <li>Hwu, Kirk, El Hajj. <i>Programming Massively Parallel Processors: A Hands-on Approach</i>, 5th ed. Morgan Kaufmann, 2026. <b>第 22 章 Heterogeneous cluster</b>（仅目录级对应，原书正文未获取，本章内容为原创中文教学）。</li>
+  <li>NVIDIA. <i>CUDA C++ Programming Guide</i> — Streams（含 legacy/per-thread 默认 stream 语义）、Events、CUDA Graphs、Page-Locked Host Memory、<code>asyncEngineCount</code>。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a>。</li>
+  <li>NVIDIA. <i>CUDA C++ Best Practices Guide</i> — Overlap of Data Transfers and Computation（pinned + 多 stream 分块流水的官方建议）。<a href="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/">docs.nvidia.com/cuda/cuda-c-best-practices-guide</a>。</li>
+  <li>MPI Forum. <i>MPI: A Message-Passing Interface Standard</i>。<a href="https://www.mpi-forum.org/docs/">mpi-forum.org/docs</a>；CUDA-aware 构建参见 MVAPICH2（<a href="https://mvapich.cse.ohio-state.edu/">mvapich.cse.ohio-state.edu</a>）与 Open MPI（<a href="https://www.open-mpi.org/">open-mpi.org</a>）的 CUDA/GPUDirect 支持文档。</li>
+  <li>NVIDIA. <i>GPUDirect</i>（P2P / RDMA / Storage）与 <i>Grace Hopper Superchip</i>（NVLink-C2C 900 GB/s 公布口径）。<a href="https://developer.nvidia.com/gpudirect">developer.nvidia.com/gpudirect</a>、<a href="https://www.nvidia.com/en-us/data-center/grace-hopper-superchip/">nvidia.com/grace-hopper-superchip</a>。</li>
+  <li>Narayanan et al. <i>Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM</i>. SC 2021, arXiv:2104.04473 — PP bubble 公式与 interleaved 1F1B 的权衡（§9、§11.3 的论文出处）。</li>
+  <li>Narayanan et al. <i>PipeDream: Generalized Pipeline Parallelism for DNN Training</i>. SOSP 2019 — 1F1B 调度与在制品内存分析（§11.3）。</li>
+  <li>本仓库：<a href="../misc/collective-communication.html">集合通信零基础指南</a>（八原语通信量）、<a href="../misc/deepinfer.html">DeepInfer 框架报告</a>（推理调度）、<a href="../misc/mha-prefill-decode.html">MHA prefill/decode 成本账</a>（KV cache 与 decode 带宽账）、<a href="../misc/multi-gpu-attention-moe.html">多卡 attention/MoE 部署</a>、<a href="../hub/inference.html">推理主题页</a>、<a href="../hub/gpu.html">GPU 主题页</a>。</li>
+  <li>数值复核：本章全部算术（表 22-3/22-5、§5 案例、§7 graph 账、§9 bubble、习题答案）经 python3 独立复核；makespan 以 §4.2 离散事件模拟为准，demo 的 JS 与它在 33 组配置（含 30 组随机）上对拍一致。硬件常数取自<a href="pmpp-t0-overview.html#hw">第 0 篇表 0-1 / 0-2</a>。</li>
+</ol>
+
+<div class="box">
+<span class="bt">下一章</span><a href="pmpp-c23-advanced-matmul.html">第 23 章 Advanced matmul</a>——回到单 kernel 的深水区：CTA/warp/instruction 三级 tile 怎么把 GEMM 推向 Tensor Core 峰值。本章说明了「搬运主导时重叠无用」，第 23 章则展示「计算主导时每一级 tile 都在为脊点服务」——两章合起来才是完整的性能图景。
+</div>
+
+<footer>本页为个人学习笔记 · GPU 并行编程 25 章系列 · 生成于 2026-12-04 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 章节骨架对应 Hwu/Kirk/El Hajj《Programming Massively Parallel Processors: A Hands-on Approach》第 5 版第 22 章（原书正文未获取，本页为原创中文教学，引用只到章级，不标页码、不摘逐字引文、不编小节号）· CUDA/Triton 代码为教学简化示意，本机无 CUDA 工具链，未编译未运行 · 手算数值为教学构造并经 python3/numpy 复核 · 推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var X0 = 170, SPAN = 690;
+  var step = 0, timer = null;
+
+  function simPipe(K, th, tk, td, S) {
+    var hf = 0, kf = 0, df = 0, sd = [], ops = [], i;
+    for (i = 0; i < S; i++) sd.push(0);
+    for (i = 0; i < K; i++) {
+      var s = i % S;
+      var h0 = Math.max(sd[s], hf), h1 = h0 + th;
+      var k0 = Math.max(h1, kf), k1 = k0 + tk;
+      var d0 = Math.max(k1, df), d1 = d0 + td;
+      hf = h1; kf = k1; df = d1; sd[s] = d1;
+      ops.push({ c: i, s: s, h0: h0, h1: h1, k0: k0, k1: k1, d0: d0, d1: d1 });
+    }
+    var T = 0;
+    for (i = 0; i < ops.length; i++) T = Math.max(T, ops[i].d1);
+    return { T: T, ops: ops };
+  }
+
+  function simPP(P, M) {
+    var F = M + P - 1, blocks = [], m, p, i;
+    for (m = 0; m < M; m++)
+      for (p = 0; p < P; p++)
+        blocks.push({ m: m, p: p, ph: 0, a: m + p, b: m + p + 1 });
+    for (m = 0; m < M; m++)
+      for (p = 0; p < P; p++) {
+        var s = F + m + (P - 1 - p);
+        blocks.push({ m: m, p: p, ph: 1, a: s, b: s + 1 });
+      }
+    var T = 0;
+    for (i = 0; i < blocks.length; i++) T = Math.max(T, blocks[i].b);
+    return { T: T, blocks: blocks, F: F };
+  }
+
+  function g(id) { return document.getElementById(id); }
+  function set(id, a, v) { var e = g(id); if (e) e.setAttribute(a, v); }
+  function txt(id, v) { var e = g(id); if (e) e.textContent = v; }
+  function card(k, v, s, cls) {
+    return '<div class="out-card"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="s">' + s + '</div></div>';
+  }
+
+  function params() {
+    var mode = g('c22s-mode').value;
+    if (mode === 'pp') {
+      var P = parseInt(g('c22s-p').value, 10), M = parseInt(g('c22s-m').value, 10);
+      var r = simPP(P, M);
+      return { mode: 'pp', P: P, M: M, T: r.T, blocks: r.blocks, F: r.F };
+    }
+    var K = parseInt(g('c22s-k').value, 10);
+    var th = parseInt(g('c22s-th').value, 10);
+    var tk = parseInt(g('c22s-tk').value, 10);
+    var td = parseInt(g('c22s-td').value, 10);
+    var S = parseInt(g('c22s-s').value, 10);
+    var r2 = simPipe(K, th, tk, td, S);
+    return { mode: 'pipe', K: K, th: th, tk: tk, td: td, S: S, T: r2.T, ops: r2.ops, serial: K * (th + tk + td) };
+  }
+
+  function niceStep(T) {
+    var raw = T / 8, cand = [1, 2, 5, 10, 20, 50, 100], i;
+    for (i = 0; i < cand.length; i++) if (cand[i] >= raw) return cand[i];
+    return 200;
+  }
+
+  function bar(a, b, scale, y, h, fill, stroke, label, active) {
+    var x = X0 + a * scale, w = (b - a) * scale;
+    var out = '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + Math.max(w, 0.6).toFixed(1) + '" height="' + h + '" fill="' + fill + '" stroke="' + (active ? '#b3261e' : stroke) + '" stroke-width="' + (active ? 2.4 : 1.1) + '" rx="3"/>';
+    if (label && w >= 36) {
+      out += '<text x="' + (x + w / 2).toFixed(1) + '" y="' + (y + h / 2 + 4) + '" font-size="11" fill="#2a3040" text-anchor="middle">' + label + '</text>';
+    }
+    return out;
+  }
+
+  function render() {
+    var p = params();
+    if (step > p.T) step = p.T;
+    var scale = SPAN / p.T, i, lanes = '';
+
+    if (p.mode === 'pipe') {
+      txt('c22v-k', String(p.K)); txt('c22v-th', String(p.th));
+      txt('c22v-tk', String(p.tk)); txt('c22v-td', String(p.td)); txt('c22v-s', String(p.S));
+      g('c22dm-pipectl').style.display = '';
+      g('c22dm-ppctl').style.display = 'none';
+      txt('c22dm-title', '分块流水甘特图（K=' + p.K + '，H2D=' + p.th + ' / kernel=' + p.tk + ' / D2H=' + p.td + '，S=' + p.S + '）');
+      txt('c22dm-legend', '橙=H2D · 绿=kernel · 蓝=D2H · 红粗边框=当前时刻正在执行');
+      var laneH = 34, gap = 16, y0 = 70;
+      for (var s = 0; s < p.S; s++) {
+        var y = y0 + s * (laneH + gap);
+        lanes += '<text x="160" y="' + (y + 22) + '" font-size="11" fill="#5a6272" text-anchor="end">stream ' + s + '</text>';
+        for (i = 0; i < p.ops.length; i++) {
+          var o = p.ops[i];
+          if (o.s !== s) continue;
+          var ah = o.h0 <= step && step < o.h1, ak = o.k0 <= step && step < o.k1, ad = o.d0 <= step && step < o.d1;
+          lanes += bar(o.h0, o.h1, scale, y, laneH, '#fbe3cc', '#e8862a', 'c' + o.c + '·H2D', ah);
+          lanes += bar(o.k0, o.k1, scale, y, laneH, '#d9f0e2', '#2f9e63', 'c' + o.c + '·kernel', ak);
+          lanes += bar(o.d0, o.d1, scale, y, laneH, '#dfe6f6', '#2456c4', 'c' + o.c + '·D2H', ad);
+        }
+      }
+    } else {
+      txt('c22v-p', String(p.P)); txt('c22v-m', String(p.M));
+      g('c22dm-pipectl').style.display = 'none';
+      g('c22dm-ppctl').style.display = '';
+      txt('c22dm-title', 'PP micro-batch 流水（P=' + p.P + ' stage，M=' + p.M + ' 微批，前向/反向各 1 单位）');
+      txt('c22dm-legend', '绿=前向 F · 橙=反向 B · 灰=bubble（空闲） · 红粗边框=正在执行');
+      var pH = 24, pg = 8, py0 = 70;
+      for (var q = 0; q < p.P; q++) {
+        var py = py0 + q * (pH + pg);
+        lanes += '<rect x="' + X0 + '" y="' + py + '" width="' + SPAN + '" height="' + pH + '" fill="#f0f1f4" stroke="#e3e7ee"/>';
+        lanes += '<text x="160" y="' + (py + 16) + '" font-size="11" fill="#5a6272" text-anchor="end">stage ' + q + '</text>';
+        for (i = 0; i < p.blocks.length; i++) {
+          var b = p.blocks[i];
+          if (b.p !== q) continue;
+          var act = b.a <= step && step < b.b;
+          var fill = b.ph === 0 ? '#d9f0e2' : '#fbe3cc';
+          var stroke = b.ph === 0 ? '#2f9e63' : '#e8862a';
+          var w = scale;
+          var x = X0 + b.a * scale;
+          lanes += '<rect x="' + x.toFixed(1) + '" y="' + py + '" width="' + Math.max(w, 0.6).toFixed(1) + '" height="' + pH + '" fill="' + fill + '" stroke="' + (act ? '#b3261e' : stroke) + '" stroke-width="' + (act ? 2.4 : 1.1) + '"/>';
+          if (w >= 26) {
+            lanes += '<text x="' + (x + w / 2).toFixed(1) + '" y="' + (py + 16) + '" font-size="11" fill="#2a3040" text-anchor="middle">' + (b.ph === 0 ? 'F' : 'B') + b.m + '</text>';
+          }
+        }
+      }
+    }
+    g('c22dm-lanes').innerHTML = lanes;
+
+    var cx = X0 + step * scale;
+    set('c22dm-cursor', 'x1', cx.toFixed(1)); set('c22dm-cursor', 'x2', cx.toFixed(1));
+    set('c22dm-cursordot', 'cx', cx.toFixed(1));
+    txt('c22dm-cursortxt', 't=' + step + (step >= p.T ? ' · 完成' : ''));
+    set('c22dm-cursortxt', 'x', Math.min(cx + 6, 780).toFixed(1));
+
+    var ticks = '', ns = niceStep(p.T), t;
+    for (t = 0; t <= p.T; t += ns) {
+      var tx = X0 + t * scale;
+      ticks += '<line x1="' + tx.toFixed(1) + '" y1="356" x2="' + tx.toFixed(1) + '" y2="362" stroke="#5a6272" stroke-width="1.1"/>';
+      ticks += '<text x="' + tx.toFixed(1) + '" y="374" font-size="11" fill="#8a91a0" text-anchor="middle">' + t + '</text>';
+    }
+    g('c22dm-ticks').innerHTML = ticks;
+    txt('c22dm-axend', 't=' + p.T);
+
+    var html = '', note = '';
+    if (p.mode === 'pipe') {
+      var eff = 1 - p.T / p.serial;
+      var exposed = Math.max(0, p.th + p.td - p.tk);
+      var hide = p.tk >= p.th + p.td;
+      var mx = Math.max(p.th, p.tk, p.td);
+      var bn = mx === p.tk ? 'kernel（SM）' : (mx === p.th ? 'H2D 引擎' : 'D2H 引擎');
+      var done = 0, active = [];
+      for (i = 0; i < p.ops.length; i++) {
+        var oo = p.ops[i];
+        if (oo.d1 <= step) done++;
+        if (oo.h0 <= step && step < oo.h1) active.push('chunk ' + oo.c + ' 的 H2D');
+        if (oo.k0 <= step && step < oo.k1) active.push('chunk ' + oo.c + ' 的 kernel');
+        if (oo.d0 <= step && step < oo.d1) active.push('chunk ' + oo.c + ' 的 D2H');
+      }
+      html += card('当前时刻', step + ' / ' + p.T, '每步 1 时间单位；已完成 ' + done + ' / ' + p.K + ' 个 chunk');
+      html += card('makespan（模拟）', String(p.T), '离散事件模拟，双 copy engine 模型');
+      html += card('完全串行', String(p.serial), 'K×(t_h+t_k+t_d) = ' + p.K + '×' + (p.th + p.tk + p.td));
+      html += card('重叠效率', (eff * 100).toFixed(1) + '%', '1 − T_pipe/T_serial，相对完全串行的节省', eff <= 0 ? 'warnv' : 'okv');
+      html += card('暴露通信（保守口径）', exposed + ' /chunk', 'max(0, t_h+t_d−t_k)，单引擎口径', exposed > 0 ? 'warnv' : 'okv');
+      html += card('通信能否完全隐藏', hide ? '能' : '不能', hide ? 't_k ≥ t_h+t_d 成立（保守判据）' : 't_k < t_h+t_d，通信比计算长', hide ? 'okv' : 'warnv');
+      html += card('稳态瓶颈（双引擎）', bn + ' ' + mx, 'max(t_h,t_k,t_d)，决定稳态周期');
+      if (step === 0) {
+        note = 't=0：chunk 0 的 H2D 首先开始。提交规则：chunk i → stream i mod S；同一 stream 内三阶段严格串行，不同 stream 错开重叠。';
+      } else if (step >= p.T) {
+        note = '完成：全部 ' + p.K + ' 个 chunk 已流回 host。makespan=' + p.T + '，重叠效率 ' + (eff * 100).toFixed(1) + '%。注意首 H2D（' + p.th + '）与末 D2H（' + p.td + '）永远暴露在关键路径上——这是流水的填充与排空。';
+      } else {
+        note = 't=' + step + '：正在执行 [' + (active.length ? active.join('、') : '无——引擎空隙') + ']；已完成 ' + done + ' 个 chunk。';
+        if (active.length >= 2) note += ' 不变量：' + active[0] + ' 与 ' + active[1] + ' 正在重叠（不同资源或不同 stream）。';
+        note += ' 每种引擎同一时刻至多一个操作，每条 stream 内部严格串行。';
+      }
+    } else {
+      var bub = (p.P - 1) / (p.M + p.P - 1);
+      var ideal = 2 * p.M;
+      var mbDone = 0, act2 = [];
+      for (i = 0; i < p.blocks.length; i++) {
+        var bb = p.blocks[i];
+        if (bb.ph === 1 && bb.b <= step) mbDone++;
+        if (bb.a <= step && step < bb.b) act2.push('stage ' + bb.p + ' 的 ' + (bb.ph === 0 ? 'F' : 'B') + bb.m);
+      }
+      html += card('当前时刻', step + ' / ' + p.T, '前向波 0–' + p.F + '，反向波 ' + p.F + '–' + p.T);
+      html += card('makespan（模拟）', String(p.T), '(M+P−1)×(t_f+t_b) = ' + (p.M + p.P - 1) + '×2');
+      html += card('理想时间', String(ideal), 'M×(t_f+t_b) = ' + p.M + '×2，无 bubble');
+      html += card('bubble 比例', (bub * 100).toFixed(2) + '%', '(P−1)/(M+P−1) = ' + (p.P - 1) + '/' + (p.M + p.P - 1), bub > 0.2 ? 'warnv' : 'okv');
+      html += card('bubble 时间', String(2 * (p.P - 1)), '每 stage 空闲 2(P−1) 单位，与 M 无关');
+      html += card('当前相位', step >= p.T ? '完成' : (step < p.F ? '前向波' : '反向波'), '已完成反向的 micro-batch：' + mbDone + ' / ' + p.M);
+      if (step === 0) {
+        note = 't=0：micro-batch 0 的前向从 stage 0 开始。灰色是 bubble：开头各 stage 依次等待首个 micro-batch 流到，中段等待反向波。';
+      } else if (step >= p.T) {
+        note = '完成：makespan=' + p.T + '，bubble ' + (bub * 100).toFixed(2) + '%。把 M 滑块往右拖：灰色段绝对宽度不变（只由 P 决定），占比被稀释——M 是消 bubble 的唯一旋钮。';
+      } else {
+        note = 't=' + step + '：正在执行 [' + (act2.length ? act2.join('、') : '无') + ']；已完成反向 ' + mbDone + ' 个 micro-batch。bubble 比例 = (P−1)/(M+P−1) = ' + (bub * 100).toFixed(2) + '%。';
+      }
+    }
+    g('c22dm-out').innerHTML = html;
+    txt('c22dm-note', note);
+  }
+
+  function go(d) { var T = params().T; step = Math.max(0, Math.min(T, step + d)); render(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; g('c22p-play').textContent = '播放'; } }
+
+  g('c22p-prev').addEventListener('click', function () { stop(); go(-1); });
+  g('c22p-next').addEventListener('click', function () { stop(); go(1); });
+  g('c22p-reset').addEventListener('click', function () { stop(); step = 0; render(); });
+  g('c22p-play').addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (step >= params().T) step = 0;
+    g('c22p-play').textContent = '暂停';
+    timer = setInterval(function () { if (step >= params().T) { stop(); } else { go(1); } }, 200);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { stop(); go(-1); }
+    else if (e.key === 'ArrowRight') { stop(); go(1); }
+  });
+
+  var ids = ['c22s-k', 'c22s-th', 'c22s-tk', 'c22s-td', 'c22s-s', 'c22s-p', 'c22s-m'];
+  for (var j = 0; j < ids.length; j++) g(ids[j]).addEventListener('input', render);
+  g('c22s-mode').addEventListener('change', function () { stop(); step = 0; render(); });
+
+  var PRE = {
+    compute: { mode: 'pipe', K: 6, th: 2, tk: 8, td: 2, S: 3 },
+    copy: { mode: 'pipe', K: 4, th: 4, tk: 1, td: 2, S: 3 },
+    equal: { mode: 'pipe', K: 4, th: 3, tk: 3, td: 3, S: 3 },
+    k1: { mode: 'pipe', K: 1, th: 2, tk: 3, td: 2, S: 3 },
+    s1: { mode: 'pipe', K: 4, th: 2, tk: 3, td: 2, S: 1 },
+    pp88: { mode: 'pp', P: 8, M: 8 },
+    pp864: { mode: 'pp', P: 8, M: 64 }
+  };
+  var btns = document.querySelectorAll('.presetbar button');
+  for (var k = 0; k < btns.length; k++) {
+    btns[k].addEventListener('click', function () {
+      var v = PRE[this.getAttribute('data-p')];
+      g('c22s-mode').value = v.mode;
+      if (v.mode === 'pipe') {
+        g('c22s-k').value = v.K; g('c22s-th').value = v.th;
+        g('c22s-tk').value = v.tk; g('c22s-td').value = v.td; g('c22s-s').value = v.S;
+      } else {
+        g('c22s-p').value = v.P; g('c22s-m').value = v.M;
+      }
+      stop(); step = 0; render();
+    });
+  }
+  render();
+})();
+</script>
+</body>
+</html>
