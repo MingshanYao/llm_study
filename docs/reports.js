@@ -421,6 +421,14 @@ var REPORTS = [
     "group": "misc"
   },
   {
+    "slug": "misc/mbarrier",
+    "title": "mbarrier 全解：异步屏障与 cp.async commit/wait_group 的用法、GPU 硬件实现与对比（附状态机/记分板模拟器与 TMA 流水线甘特动画）",
+    "date": "2026-12-09",
+    "paper": "NVIDIA PTX ISA §9.7.13（mbarrier 指令族）· CUDA C++ Programming Guide（Asynchronous Barrier / memcpy_async）· Hopper Tuning Guide · CUTLASS sm90_pipeline.hpp · arXiv:2402.13499（Hopper 微基准）",
+    "repo": "https://github.com/NVIDIA/cutlass",
+    "group": "misc"
+  },
+  {
     "slug": "vla/vla-t0-overview",
     "title": "具身智能与 VLA 零基础七讲 · 第 0 讲：全景图——具身智能是什么，VLA 为什么突然爆发（术语表与系列地图）",
     "date": "2026-10-21",
@@ -745,6 +753,7 @@ var TOPICS = [
       { "name": "FlashAttention v1→v4 演进", "slugs": ["misc/flash-attention-v1-to-v4"] },
       { "name": "Flash-DWC：Depthwise 卷积上 Tensor Core", "slugs": ["misc/flash-dwc-tensor-core"] },
       { "name": "Kernel 开发路线对比", "slugs": ["misc/triton-cutlass-cute-dsl"] },
+      { "name": "mbarrier：异步屏障与硬件实现", "slugs": ["misc/mbarrier"] },
       { "name": "Verilog 速成", "slugs": ["misc/verilog-crash-course"] }
     ]
   },

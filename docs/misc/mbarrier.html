@@ -1,0 +1,1862 @@
+<!DOCTYPE html>
+<!-- 专题报告：mbarrier 异步屏障 —— 功能、PTX/CUDA 用法、GPU 硬件实现。
+     head 的内联 CSS 与钉死版本 + SRI 的 CDN 引用与 docs/_template.html 保持一致，不得更换 CDN 或去掉 integrity。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mbarrier 全解：异步屏障与 cp.async commit/wait_group 的用法、GPU 硬件实现与对比（附模拟器与流水线动画）</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+    --nv: #76b900; --nv-deep: #4c7a00; --nv-soft: #eef7dd;
+    --tx: #e8862a; --tx-soft: #fbe3cc;
+    --danger: #b3261e; --danger-soft: #fff2f0;
+    --ok: #2f9e63; --ok-soft: #d9f0e2;
+    --deep: #163a86;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); scroll-margin-top: 64px; }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); scroll-margin-top: 64px; }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  .trap { border-color: #b3261e; background: #fff2f0; }
+  .trap::before { content: "陷阱"; color: #b3261e; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code, td code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap { color: var(--muted); font-size: 0.85em; margin: -6px 0 18px; }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; overflow-x: auto; }
+  .fig svg { max-width: 100%; height: auto; display: block; }
+  .formula { overflow-x: auto; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  .pill.nv { background: var(--nv-soft); color: var(--nv-deep); }
+  .pill.tx { background: var(--tx-soft); color: #b05f0d; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+
+  .tablewrap { overflow-x: auto; margin: 14px 0; scrollbar-width: thin; scrollbar-color: #b9c6e4 #f2f5fb; }
+  .tablewrap::-webkit-scrollbar { height: 8px; }
+  .tablewrap::-webkit-scrollbar-track { background: #f2f5fb; border-radius: 4px; }
+  .tablewrap::-webkit-scrollbar-thumb { background: #b9c6e4; border-radius: 4px; }
+  .tablewrap::-webkit-scrollbar-thumb:hover { background: #93a6d4; }
+  .tablewrap table { margin: 0; min-width: 560px; }
+  /* ===== 顶部导航 ===== */
+  .topnav {
+    position: sticky; top: 0; z-index: 50; background: rgba(251,251,253,0.94);
+    backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+  }
+  .topnav .inner {
+    max-width: 900px; margin: 0 auto; padding: 0 24px; display: flex; gap: 2px;
+    overflow-x: auto; scrollbar-width: thin; scrollbar-color: #b9c6e4 transparent;
+  }
+  .topnav a {
+    flex: none; padding: 10px 10px; font-size: 0.82em; color: var(--muted);
+    border-bottom: 2px solid transparent; white-space: nowrap;
+  }
+  .topnav a:hover { color: var(--accent); text-decoration: none; }
+  .topnav a.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .topnav::-webkit-scrollbar { height: 4px; }
+  .topnav::-webkit-scrollbar-thumb { background: #b9c6e4; border-radius: 2px; }
+
+  /* ===== 头部 64-bit 签名视觉 ===== */
+  .hero { margin: 6px 0 4px; }
+  .bitstrip { display: flex; gap: 2px; margin: 14px 0 4px; }
+  .bitstrip .cell {
+    flex: 1 1 0; height: 22px; border-radius: 3px; background: #dfe6f2;
+    animation: bitwave 3.2s ease-in-out infinite;
+  }
+  .bitstrip .cell.f-phase { background: var(--accent); }
+  .bitstrip .cell.f-pend { background: #7d9bd8; }
+  .bitstrip .cell.f-exp { background: #a8bce6; }
+  .bitstrip .cell.f-tx { background: var(--tx); }
+  .bitstrip .cell:nth-child(odd) { animation-delay: .18s; }
+  .bitstrip .cell:nth-child(3n) { animation-delay: .36s; }
+  @keyframes bitwave { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+  .bitlegend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.78em; color: var(--muted); margin-bottom: 8px; }
+  .bitlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  @media (prefers-reduced-motion: reduce) {
+    .bitstrip .cell { animation: none; opacity: .9; }
+    * { transition: none !important; }
+  }
+
+  /* ===== 交互组件通用 ===== */
+  .demo {
+    background: #fff; border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px; margin: 20px 0; box-shadow: 0 2px 10px rgba(22,58,134,0.05);
+  }
+  .demo-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .demo-head h3 { margin: 0; color: var(--deep); }
+  .demo-head .sub { color: var(--muted); font-size: 0.82em; }
+  .demo-head .spacer { flex: 1 1 auto; }
+  .ctl {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 0.82em; color: var(--muted);
+  }
+  .btn {
+    font: inherit; font-size: 0.84em; padding: 5px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    transition: transform .08s ease, box-shadow .15s ease, background .15s ease;
+  }
+  .btn:hover { box-shadow: 0 2px 8px rgba(36,86,196,.3); }
+  .btn:active { transform: scale(.96); }
+  .btn.ghost { background: #fff; color: var(--accent); }
+  .btn.nv { background: var(--nv-deep); border-color: var(--nv-deep); }
+  .btn.nv:hover { box-shadow: 0 2px 8px rgba(118,185,0,.35); }
+  .btn.tx { background: var(--tx); border-color: var(--tx); }
+  .btn.tx:hover { box-shadow: 0 2px 8px rgba(232,134,42,.35); }
+  .btn.danger { background: #fff; color: var(--danger); border-color: var(--danger); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  select, input[type="number"] {
+    font: inherit; font-size: 0.84em; padding: 4px 8px; border-radius: 8px;
+    border: 1px solid #c9d2e0; background: #fff; color: var(--ink);
+  }
+  input[type="range"] { accent-color: var(--accent); width: 110px; }
+  .stepper { display: inline-flex; align-items: center; border: 1px solid #c9d2e0; border-radius: 8px; overflow: hidden; }
+  .stepper button {
+    font: inherit; width: 26px; height: 28px; border: none; background: var(--accent-soft);
+    color: var(--accent); cursor: pointer; font-weight: 700;
+  }
+  .stepper button:hover { background: #dfe9fb; }
+  .stepper output { min-width: 52px; text-align: center; font-size: 0.84em; font-variant-numeric: tabular-nums; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82em; color: var(--muted); cursor: pointer; user-select: none; }
+  .switch input { display: none; }
+  .switch .track {
+    width: 34px; height: 18px; border-radius: 999px; background: #c9d2e0; position: relative; transition: background .2s;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; transition: left .2s;
+  }
+  .switch input:checked + .track { background: var(--nv); }
+  .switch input:checked + .track::after { left: 18px; }
+
+  /* ===== 模拟器 ===== */
+  .sim-grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; margin-top: 12px; }
+  .obj-card {
+    border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+    background: linear-gradient(160deg, #f4f7fd 0%, #fff 55%, #eef7dd 130%);
+    position: relative; overflow: hidden;
+  }
+  .obj-card.flash { animation: cardflash .6s ease; }
+  @keyframes cardflash { 0% { box-shadow: 0 0 0 3px rgba(118,185,0,.7); } 100% { box-shadow: 0 0 0 0 rgba(118,185,0,0); } }
+  .obj-card .objname { font-size: 0.78em; color: var(--muted); letter-spacing: .04em; }
+  .phase-row { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
+  .phase-big {
+    width: 64px; height: 64px; border-radius: 14px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; color: #fff; background: var(--accent);
+    transition: background .3s;
+  }
+  .phase-big.p1 { background: var(--nv-deep); }
+  .phase-big .n { font-size: 1.7em; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .phase-big .t { font-size: 0.62em; opacity: .85; }
+  .phase-side { font-size: 0.8em; color: var(--muted); line-height: 1.5; }
+  .phase-side b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .fieldrow { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.84em; padding: 5px 0; border-top: 1px dashed var(--line); }
+  .fieldrow .k { color: var(--muted); }
+  .fieldrow .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .fieldrow .v.hot { color: var(--tx); }
+  .fieldrow .v.zero { color: var(--ok); }
+  .txbar { height: 8px; border-radius: 4px; background: #edf0f6; margin: 4px 0 2px; overflow: hidden; }
+  .txbar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--tx), #f2b26b); border-radius: 4px; transition: width .25s ease; }
+  .txbar i.neg { background: linear-gradient(90deg, #b3261e, #e07a72); }
+  .statuschip {
+    display: inline-block; margin-top: 8px; font-size: 0.74em; padding: 2px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .statuschip.uninit { background: #eef0f4; color: var(--muted); }
+  .statuschip.done { background: var(--ok-soft); color: #1f7a49; }
+  .phase-hist { display: flex; gap: 4px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .phase-hist .dot { width: 12px; height: 12px; border-radius: 3px; background: var(--accent); }
+  .phase-hist .dot.p1 { background: var(--nv-deep); }
+  .phase-hist .lbl { font-size: 0.7em; color: var(--muted); margin-right: 2px; }
+  .sim-ctl { display: flex; flex-direction: column; gap: 8px; }
+  .ctlgroup {
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #fcfdff;
+  }
+  .ctlgroup .gname { font-size: 0.78em; font-weight: 700; color: var(--deep); min-width: 96px; }
+  .ctlgroup .hint { font-size: 0.72em; color: var(--muted); width: 100%; margin-top: -2px; }
+  .tma-progress { height: 6px; border-radius: 3px; background: #edf0f6; overflow: hidden; flex: 1 1 80px; min-width: 60px; }
+  .tma-progress i { display: block; height: 100%; width: 0%; background: var(--nv); transition: width .1s linear; }
+  .sim-log {
+    margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: #10152a;
+    color: #cdd6ec; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 0.78em;
+    height: 190px; overflow-y: auto; padding: 10px 14px; line-height: 1.7;
+    scrollbar-width: thin; scrollbar-color: #3a4670 #10152a;
+  }
+  .sim-log::-webkit-scrollbar { width: 8px; }
+  .sim-log::-webkit-scrollbar-track { background: #10152a; }
+  .sim-log::-webkit-scrollbar-thumb { background: #3a4670; border-radius: 4px; }
+  .sim-log::-webkit-scrollbar-thumb:hover { background: #52608f; }
+  .sim-log .ln { white-space: pre-wrap; word-break: break-all; }
+  .sim-log .step { color: #6f7ba6; margin-right: 6px; }
+  .sim-log .ok { color: #8fd6a8; }
+  .sim-log .warn { color: #f2c46b; }
+  .sim-log .err { color: #f0938b; }
+  .sim-log .tma { color: #b5e06a; }
+  .sim-log .info { color: #9db4e8; }
+  .sim-log .flip { color: #fff; background: #2f9e63; border-radius: 4px; padding: 0 6px; }
+
+  /* ===== 流水线动画 ===== */
+  .pipe-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 10px 0 14px; }
+  .gantt-wrap { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #b9c6e4 #f2f5fb; }
+  .gantt-wrap::-webkit-scrollbar { height: 8px; }
+  .gantt-wrap::-webkit-scrollbar-track { background: #f2f5fb; border-radius: 4px; }
+  .gantt-wrap::-webkit-scrollbar-thumb { background: #b9c6e4; border-radius: 4px; }
+  .gantt { position: relative; min-width: 640px; }
+  .grow { display: flex; align-items: center; height: 34px; }
+  .grow .rlabel { flex: none; width: 110px; font-size: 0.76em; color: var(--muted); padding-right: 8px; text-align: right; }
+  .track { position: relative; flex: 1 1 auto; height: 24px; background: #f2f5fb; border-radius: 6px; overflow: hidden; }
+  .blk {
+    position: absolute; top: 2px; height: 20px; border-radius: 4px; color: #fff;
+    font-size: 0.66em; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; white-space: nowrap; transition: filter .15s;
+  }
+  .blk.live { filter: brightness(1.18); box-shadow: 0 0 0 2px rgba(26,31,46,.55); }
+  .blk.idle {
+    background: repeating-linear-gradient(45deg, #e6eaf3 0 5px, #f4f6fa 5px 10px);
+    border: 1px dashed #c9d2e0;
+  }
+  .blk.occ { opacity: .85; }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--danger); z-index: 5; pointer-events: none; }
+  .playhead::before {
+    content: ""; position: absolute; top: -4px; left: -4px; width: 10px; height: 10px;
+    border-radius: 50%; background: var(--danger);
+  }
+  .gantt-axis { display: flex; margin-left: 110px; font-size: 0.68em; color: var(--muted); justify-content: space-between; padding-top: 2px; }
+  .stage-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  .schip {
+    font-size: 0.74em; border-radius: 8px; padding: 4px 10px; border: 1px solid var(--line);
+    background: #fff; color: var(--muted); font-variant-numeric: tabular-nums; transition: background .2s, color .2s;
+  }
+  .schip b { font-weight: 700; }
+  .schip.full { background: var(--nv-soft); border-color: var(--nv); color: var(--nv-deep); }
+  .schip.busy { background: var(--tx-soft); border-color: var(--tx); color: #b05f0d; }
+  .pipe-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .stat {
+    flex: 1 1 130px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: #fcfdff;
+  }
+  .stat .k { font-size: 0.72em; color: var(--muted); }
+  .stat .v { font-size: 1.15em; font-weight: 800; color: var(--deep); font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 0.6em; font-weight: 400; color: var(--muted); }
+
+  /* ===== 陷阱卡片 ===== */
+  .trapgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin: 14px 0; }
+  .trapcard { border: 1px solid var(--line); border-left: 4px solid var(--danger); border-radius: 10px; padding: 10px 14px; background: #fff; }
+  .trapcard h4 { margin: 0 0 4px; font-size: 0.95em; color: var(--danger); }
+  .trapcard p { margin: 4px 0; font-size: 0.86em; }
+  .trapcard code { font-size: 0.85em; }
+
+  /* ===== group 记分板模拟器 ===== */
+  .cg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  .cg-lane {
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fcfdff;
+    transition: box-shadow .2s, border-color .2s;
+  }
+  .cg-lane.sel { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(36,86,196,.16); }
+  .cg-lane .lane-hd { display: flex; align-items: baseline; gap: 8px; font-size: 0.86em; font-weight: 700; color: var(--deep); }
+  .cg-lane .lane-hd .tag { font-size: 0.8em; font-weight: 400; color: var(--muted); }
+  .cg-open {
+    margin: 8px 0; border: 1px dashed #c9d2e0; border-radius: 8px; padding: 6px 8px; min-height: 44px;
+    display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+  }
+  .cg-open .olbl { font-size: 0.7em; color: var(--muted); width: 100%; }
+  .opchip {
+    font-size: 0.68em; background: var(--tx-soft); color: #b05f0d; border-radius: 4px;
+    padding: 1px 6px; font-variant-numeric: tabular-nums;
+  }
+  .cg-fifo { display: flex; flex-direction: column; gap: 6px; }
+  .gcard { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: #fff; }
+  .gcard.head { border-color: var(--nv); }
+  .gcard .ghd { display: flex; justify-content: space-between; gap: 6px; font-size: 0.72em; color: var(--muted); }
+  .gcard .ghd b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .gcard .gbar { height: 6px; border-radius: 3px; background: #edf0f6; margin-top: 4px; overflow: hidden; }
+  .gcard .gbar i { display: block; height: 100%; background: var(--nv); width: 0%; transition: width .12s linear; }
+  .cg-empty { font-size: 0.72em; color: var(--muted); padding: 4px 2px; }
+  .cg-stat { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .cg-badge {
+    font-size: 0.72em; border-radius: 999px; padding: 2px 10px; background: var(--accent-soft);
+    color: var(--accent); font-variant-numeric: tabular-nums;
+  }
+  .cg-badge.wait { background: var(--warn-bg); color: #9a7b1c; }
+  .cg-badge.race { background: var(--danger-soft); color: var(--danger); }
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+  .duo h4 { margin: 0 0 6px; font-size: 0.9em; color: var(--deep); }
+  .duo pre { margin: 0; }
+
+  @media (max-width: 760px) {
+    .cg-grid { grid-template-columns: 1fr; }
+    .duo { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .sim-grid { grid-template-columns: 1fr; }
+    .trapgrid { grid-template-columns: 1fr; }
+    main { padding: 24px 14px 60px; }
+    .ctlgroup .gname { min-width: 80px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topnav" id="topnav">
+  <div class="inner">
+    <a href="#why">为什么需要</a>
+    <a href="#what">对象与相位</a>
+    <a href="#isa">指令集</a>
+    <a href="#sim">状态机模拟器</a>
+    <a href="#usage">CUDA 用法</a>
+    <a href="#pipe">流水线动画</a>
+    <a href="#cwg">commit/wait_group</a>
+    <a href="#cwgsim">group 模拟器</a>
+    <a href="#hw">硬件实现</a>
+    <a href="#compare">原语对比</a>
+    <a href="#traps">常见陷阱</a>
+    <a href="#refs">参考</a>
+  </div>
+</nav>
+
+<main>
+
+<div class="hero">
+  <div class="bitstrip" aria-hidden="true">
+    <div class="cell f-phase"></div>
+    <div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div>
+    <div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div>
+    <div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div>
+    <div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div><div class="cell f-pend"></div>
+    <div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div>
+    <div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div>
+    <div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div>
+    <div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div><div class="cell f-exp"></div>
+    <div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div>
+    <div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div>
+    <div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div>
+    <div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div>
+    <div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div><div class="cell f-tx"></div>
+  </div>
+  <div class="bitlegend">
+    <span><i style="background:#2456c4"></i>phase（1 bit）</span>
+    <span><i style="background:#7d9bd8"></i>pending count</span>
+    <span><i style="background:#a8bce6"></i>expected count</span>
+    <span><i style="background:#e8862a"></i>tx-count</span>
+    <span style="margin-left:auto">一个 64-bit 字 = 一座硬件屏障</span>
+  </div>
+</div>
+
+<h1>mbarrier 全解：异步屏障、cp.async commit/wait_group 与 GPU 硬件实现</h1>
+<p class="cap"><b>从 <code>__syncthreads()</code> 到 Hopper TMA 流水线：为什么现代 GPU kernel 的同步都换成了 mbarrier</b></p>
+
+<div class="meta">
+  <span class="pill">PTX ISA §9.7.13</span><span class="pill nv">sm_80 引入 · sm_90 完全体</span><span class="pill tx">TMA / warp specialization</span><br>
+  <b>取材</b>：NVIDIA PTX ISA（mbarrier 指令族语义）· CUDA C++ Programming Guide（Asynchronous Barrier / <code>memcpy_async</code>）· Hopper Tuning Guide · CUTLASS <code>sm90_pipeline.hpp</code> · Hopper 微基准论文（arXiv:2402.13499）。
+  硬件微架构细节 NVIDIA 未公开的部分，正文以「推断」框逐条标注。<br>
+  <b>配套交互</b>：① mbarrier 状态机模拟器（逐条执行 PTX 指令，观察 phase 翻转）；② 多阶段 TMA 流水线甘特动画（可调 stage 数 / 拷贝与计算时长）；③ cp.async group 记分板模拟器（双线程私有队列，体会 wait_group 的边界）。
+</div>
+
+<div class="tldr">
+  <p><b>一句话</b>：mbarrier 是放在 shared memory 里的一个 <b>64-bit 硬件加速屏障对象</b>，它把传统 barrier 的「到达」和「等待」拆成两条独立指令，并额外跟踪<b>异步数据搬运的字节数</b>——这让 TMA 拷贝、wgmma 计算可以真正重叠起来。</p>
+  <p><b>三个关键数字</b>：1 个 phase 位（奇偶交替，免重新初始化即可复用）、1 个 pending 到达计数（归零条件之一）、1 个 tx-count 事务字节计数（TMA 硬件自动递减，归零条件之二）。</p>
+  <p><b>硬件视角</b>：计数更新与相位翻转由 SM 内的同步硬件完成，不占用普通 SMEM 读改写路径；等待中的 warp 可被硬件挂起（<code>try_wait</code>），不空转发射槽。这正是它比 <code>bar.sync</code> 更适合异步流水线的根本原因。</p>
+</div>
+
+<div class="toc">
+  <b>目录</b>
+  <ol>
+    <li><a href="#why">为什么需要 mbarrier：bar.sync 的三个天花板</a></li>
+    <li><a href="#what">mbarrier 是什么：64-bit 对象与 phase 状态机</a></li>
+    <li><a href="#isa">指令集与语义速查</a> · <a href="#sim">交互：状态机模拟器</a></li>
+    <li><a href="#usage">怎么用：cuda::barrier、PTX 内联汇编、TMA 流水线</a> · <a href="#pipe">交互：流水线甘特动画</a></li>
+    <li><a href="#cwg">上一代答案：cp.async 的 commit_group / wait_group</a> · <a href="#cwgsim">交互：group 记分板模拟器</a></li>
+    <li><a href="#hw">GPU 硬件是如何实现 mbarrier 的</a></li>
+    <li><a href="#compare">与其他同步原语的对比</a> · <a href="#traps">常见陷阱清单</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</div>
+
+<h2 id="why">1 · 为什么需要 mbarrier：bar.sync 的三个天花板</h2>
+
+<p>在 mbarrier 出现之前，CUDA 里块内同步的标准答案是 <code>__syncthreads()</code>，它编译成 PTX 的 <code>bar.sync 0</code>。这个原语从 Tesla 时代一路用到 Ampere，简单可靠，但它的设计假设是：<b>所有线程一起做同一件事，做完后在同一个点集合</b>。到了异步数据搬运时代，这个假设撑不住了。</p>
+
+<h3>1.1 天花板一：到达与等待绑死</h3>
+<p><code>bar.sync</code> 是一条「到达即阻塞」的指令：线程执行到它，就必须停下来等所有其他线程也执行到它。这在「计算 → 同步 → 计算」的 BSP（Bulk Synchronous Parallel）模型里没问题，但在生产者-消费者模型里是灾难——生产者 warp 只是想通知「数据放好了」，它并不想停下来等消费者；消费者也不需要生产者参与等待。<b>到达（arrive）和等待（wait）必须是两条可以分开执行的指令</b>，这是 mbarrier 的第一设计目标。</p>
+
+<h3>1.2 天花板二：参与者必须是「全体线程」</h3>
+<p><code>bar.sync</code> 以 CTA 为单位（或用命名屏障指定线程数），硬件按 warp 聚合到达。而 Hopper 的 warp specialization 把不同 warp 分成 producer / consumer / epilogue 等角色，各自执行完全不同的代码路径，根本不存在「所有线程都走到同一条屏障指令」这回事。同步必须支持<b>任意子集、任意粒度（甚至单线程）的到达</b>，并且可以建任意多个屏障对象——而不是全 CTA 共享 16 个命名屏障资源。</p>
+
+<h3>1.3 天花板三：它不知道「异步拷贝」什么时候完成</h3>
+<p>这是最本质的一条。Ampere 引入 <code>cp.async</code>、Hopper 引入 TMA（<code>cp.async.bulk.tensor</code>）之后，数据搬运由<b>异步代理（async proxy）</b>——独立于线程执行流的 DMA 硬件——完成。线程发出拷贝指令后立刻返回，此时数据还在路上。传统屏障只能同步「线程执行到哪了」，无法同步「DMA 搬完没有」：</p>
+<ul>
+  <li>Ampere 的 <code>cp.async</code> 用 <code>commit_group / wait_group</code> 这套独立机制追踪（<a href="#cwg">§5</a> 专章详解），和线程屏障是两套系统，组合起来很别扭；</li>
+  <li>Hopper 的 TMA 一次搬运一整块多维 tile，发起线程甚至不需要知道搬了多少字节、什么时候落地。</li>
+</ul>
+<p>mbarrier 的答案是把「数据完成」直接做进屏障对象里：<b>tx-count（transaction count）</b>。发起拷贝前用 <code>expect_tx</code> 声明「这个 phase 预期收到 N 字节」，TMA 引擎每搬完一笔就往屏障上「记账」<code>complete_tx</code>，字节数归零且线程到达数归零时，phase 才算完成。<b>线程同步与数据同步合并成了同一个对象、同一个完成条件。</b></p>
+
+<div class="keypoint"><b>演进时间线</b>：Ampere（sm_80，PTX ISA 7.0）引入 mbarrier 基础指令（<code>init / arrive / test_wait / inval</code>），配合 <code>cuda::barrier</code> 与 <code>memcpy_async</code>；Hopper（sm_90，PTX ISA 8.0）补上 <code>expect_tx / complete_tx / try_wait</code> 与 TMA 完成机制，mbarrier 成为 CUTLASS 3.x / FlashAttention-3 / cuBLASLt 等所有高性能 Hopper kernel 的同步基座。Blackwell（sm_100）沿用并扩展（如 tcgen05 的 mbarrier 完成通知）。</div>
+
+<h2 id="what">2 · mbarrier 是什么：64-bit 对象与 phase 状态机</h2>
+
+<p>PTX 把 mbarrier 定义为：<b>shared memory 中一个 8 字节对齐的 64-bit 不透明对象</b>。软件只能通过对它执行专用指令来操作，不能直接 load/store 改写字段。对象内部由硬件维护四类状态：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 200" role="img" aria-label="mbarrier 64-bit 对象字段示意">
+  <defs>
+    <marker id="f1a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#5a6272"/></marker>
+  </defs>
+  <text x="20" y="18" font-size="12" fill="#5a6272">shared memory 中的 64-bit 不透明对象（8 字节对齐，软件不可直接读写）</text>
+  <rect x="20" y="28" width="820" height="56" rx="8" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <rect x="20" y="28" width="90" height="56" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="110" y="28" width="220" height="56" fill="#e7edf9" stroke="#7d9bd8"/>
+  <rect x="330" y="28" width="220" height="56" fill="#eef2fa" stroke="#a8bce6"/>
+  <rect x="550" y="28" width="290" height="56" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="65" y="52" font-size="13" fill="#2456c4" text-anchor="middle" font-weight="bold">phase</text>
+  <text x="65" y="70" font-size="10" fill="#5a6272" text-anchor="middle">1 bit</text>
+  <text x="220" y="52" font-size="13" fill="#163a86" text-anchor="middle" font-weight="bold">pending count</text>
+  <text x="220" y="70" font-size="10" fill="#5a6272" text-anchor="middle">还差多少个线程到达</text>
+  <text x="440" y="52" font-size="13" fill="#163a86" text-anchor="middle" font-weight="bold">expected count</text>
+  <text x="440" y="70" font-size="10" fill="#5a6272" text-anchor="middle">init 时设定的到达总数</text>
+  <text x="695" y="52" font-size="13" fill="#b05f0d" text-anchor="middle" font-weight="bold">tx-count</text>
+  <text x="695" y="70" font-size="10" fill="#5a6272" text-anchor="middle">还差多少字节的事务未完成</text>
+  <text x="20" y="112" font-size="11" fill="#2a3040">phase：当前相位的奇偶位。每完成一轮翻转一次（0→1→0→…），等待方凭它判断「我参与的那一轮结束了吗」。</text>
+  <text x="20" y="134" font-size="11" fill="#2a3040">pending / expected：arrive 使 pending 减 1；归零后硬件自动把 pending 重置回 expected，屏障即可复用。</text>
+  <text x="20" y="156" font-size="11" fill="#2a3040">tx-count：expect_tx 增加、complete_tx 减少，以字节为单位追踪 TMA 等异步事务（Hopper 起）。</text>
+  <text x="20" y="180" font-size="10" fill="#9aa2b2">注：字段划分为语义示意，64-bit 内部的具体位布局 NVIDIA 未公开；图中宽度不代表真实位宽。</text>
+</svg>
+</div>
+<p class="cap"><b>图 1</b> · mbarrier 对象的四类状态。前三类（phase + 两个计数）Ampere 就有；tx-count 是 Hopper 为 TMA 加的。</p>
+
+<h3>2.1 phase：用奇偶位实现「免初始化复用」</h3>
+<p>传统屏障用完一轮后需要某种「重置」才能开始下一轮，重置本身又要同步。mbarrier 用<b>相位（phase）</b>解决这个问题：屏障的生命周期是一串首尾相接的 phase，每个 phase 有奇偶性（parity = 0 或 1）。完成条件为：</p>
+<div class="formula">\[ \text{pending count} = 0 \;\land\; \text{tx-count} = 0 \quad\Longrightarrow\quad \text{phase 翻转，pending 重置为 expected，tx-count 清零} \]</div>
+<p>整个过程由硬件一步完成，不需要任何线程执行「重置指令」。等待方不持有屏障句柄、不关心计数，只记住自己参与的那一轮的 parity：<code>try_wait.parity(p)</code> 在「parity 为 p 的那一轮已完成」时返回 true。由于 parity 交替出现，<b>同一个屏障对象可以无限轮次复用</b>，这正是多级流水线里 full/empty 屏障对的工作基础。</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 250" role="img" aria-label="phase 状态机">
+  <defs>
+    <marker id="f2a" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2456c4"/></marker>
+    <marker id="f2b" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2f9e63"/></marker>
+    <marker id="f2c" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#5a6272"/></marker>
+  </defs>
+  <rect x="150" y="70" width="180" height="80" rx="14" fill="#eef3fc" stroke="#2456c4" stroke-width="2"/>
+  <text x="240" y="104" font-size="17" fill="#2456c4" text-anchor="middle" font-weight="bold">phase 0</text>
+  <text x="240" y="128" font-size="11" fill="#5a6272" text-anchor="middle">parity = 0</text>
+  <rect x="530" y="70" width="180" height="80" rx="14" fill="#d9f0e2" stroke="#2f9e63" stroke-width="2"/>
+  <text x="620" y="104" font-size="17" fill="#1f7a49" text-anchor="middle" font-weight="bold">phase 1</text>
+  <text x="620" y="128" font-size="11" fill="#5a6272" text-anchor="middle">parity = 1</text>
+  <line x1="330" y1="92" x2="526" y2="92" stroke="#2456c4" stroke-width="2" marker-end="url(#f2a)"/>
+  <text x="430" y="60" font-size="12" fill="#2456c4" text-anchor="middle">pending 归零 且 tx-count 归零</text>
+  <text x="430" y="78" font-size="10" fill="#5a6272" text-anchor="middle">硬件自动：翻转 phase、重置计数</text>
+  <line x1="530" y1="130" x2="334" y2="130" stroke="#2f9e63" stroke-width="2" marker-end="url(#f2b)"/>
+  <text x="430" y="166" font-size="12" fill="#1f7a49" text-anchor="middle">下一轮：同样的条件再次满足</text>
+  <line x1="44" y1="110" x2="146" y2="110" stroke="#5a6272" stroke-width="2" marker-end="url(#f2c)"/>
+  <text x="46" y="96" font-size="11" fill="#5a6272">init(count)</text>
+  <text x="20" y="208" font-size="11" fill="#2a3040">try_wait.parity(p) 在「parity 为 p 的 phase 已完成」时返回 true——等待方只需记住自己那一轮的奇偶值。</text>
+  <text x="20" y="230" font-size="11" fill="#2a3040">完成判定与计数重置由硬件一次完成，软件无需（也不允许）手动改写字段；这就是「免重新初始化复用」。</text>
+</svg>
+</div>
+<p class="cap"><b>图 2</b> · phase 状态机。注意 parity 只有 1 bit：它只能区分「当前轮」和「上一轮」，等待方落后两轮以上就会判断错误（见 §8 陷阱 1）。</p>
+
+<h3>2.2 一个对象，两种「到达者」</h3>
+<p>mbarrier 的到达者有两类，这是它区别于一切传统屏障的地方：</p>
+<ul>
+  <li><b>线程到达</b>：执行 <code>mbarrier.arrive</code> 的线程，每个使 pending count 减 1。可以是单线程、一个 warp、或任意线程子集——粒度完全由 init 时的 count 决定。</li>
+  <li><b>异步事务到达</b>：TMA 引擎搬完数据后由<b>硬件</b>执行的 <code>complete_tx</code>，使 tx-count 减去对应字节数。发起拷贝的线程早已跑远，「到达」这个动作由 DMA 硬件代为完成。</li>
+</ul>
+<p>两类到达在同一个完成条件里汇合。消费者等到 phase 翻转时，可以确信：<b>该到的线程都到了，该到的字节也都落在 shared memory 里了</b>——不需要再补任何 fence 或 wait_group。</p>
+
+<h2 id="isa">3 · 指令集与语义速查</h2>
+
+<p>mbarrier 指令族全部作用于 shared memory 地址（记作 <code>[bar]</code>）。下表按生命周期排列（语义以 PTX ISA §9.7.13 为准）：</p>
+
+<div class="tablewrap"><table>
+  <tr><th>指令</th><th>作用</th><th>关键语义</th><th>引入</th></tr>
+  <tr><td><code>mbarrier.init [bar], count</code></td><td>初始化</td><td>pending = expected = count，tx-count = 0，phase 从 0 开始。count ∈ [1, 2²⁰−1]。须由单线程执行，且其他线程使用前要保证初始化可见（如 <code>__syncthreads()</code>）</td><td>sm_80</td></tr>
+  <tr><td><code>mbarrier.arrive [bar]</code></td><td>线程到达</td><td>pending 减 1，返回一个不透明 token（记录到达时的 phase 与剩余计数）。<b>非阻塞</b>，发完就走。带 <code>.release</code> 语义变体：保证本线程此前的写入对后续 wait 成功者可见</td><td>sm_80</td></tr>
+  <tr><td><code>mbarrier.expect_tx [bar], n</code></td><td>声明预期字节</td><td>tx-count 增加 n。必须在对应异步拷贝<b>发起之前</b>执行，否则 phase 可能提前完成</td><td>sm_90</td></tr>
+  <tr><td><code>mbarrier.arrive.expect_tx [bar], n</code></td><td>到达 + 声明</td><td>上面两条的原子合并：一次 arrive 同时 expect_tx。CUTLASS producer 的标准写法</td><td>sm_90</td></tr>
+  <tr><td><code>mbarrier.complete_tx [bar], n</code></td><td>事务完成记账</td><td>tx-count 减少 n。通常由 TMA 硬件自动执行（<code>cp.async.bulk…mbarrier::complete_tx::bytes</code>），软件也可手动调用</td><td>sm_90</td></tr>
+  <tr><td><code>mbarrier.test_wait.parity [bar], p</code></td><td>非阻塞查询</td><td>立即返回「parity p 的 phase 是否已完成」，绝不挂起。适合轮询式自旋</td><td>sm_80</td></tr>
+  <tr><td><code>mbarrier.try_wait.parity [bar], p</code></td><td>可挂起等待</td><td><b>潜在阻塞</b>：未完成时硬件可将 warp 挂起至多 suspendTimeLimit（ns 量级参数），返回时给出结果。等待不空转发射槽，是流水线消费者的首选</td><td>sm_90</td></tr>
+  <tr><td><code>mbarrier.pending_count token</code></td><td>读 token</td><td>从 arrive 返回的 token 中提取「到达时还差几个」，用于调试/自适应逻辑</td><td>sm_80</td></tr>
+  <tr><td><code>mbarrier.inval [bar]</code></td><td>作废</td><td>对象生命周期结束（如 dynamic shared memory 要改作他用）前必须执行；此后该地址不可再当屏障用</td><td>sm_80</td></tr>
+</table></div>
+
+<p>内存序方面：<code>arrive</code> 默认带 release 语义、<code>try_wait/test_wait</code> 成功时带 acquire 语义（PTX 提供 <code>.relaxed/.release/.acquire</code> 显式变体）。也就是说「arrive 之前写的数据，wait 成功之后一定读得到」——<b>同步即可见性</b>，这是它敢把 fence 省掉的依据。跨 proxy（generic 写入 vs TMA 读取）的场景仍需 <code>fence.proxy.async</code>，见 §6.3。</p>
+
+<h3 id="sim">3.1 交互：mbarrier 状态机模拟器</h3>
+<p>下面这个模拟器逐条执行上表指令，实时展示 64-bit 对象内部状态。建议先点「一键演示」看完整流程，再手动操作体会每个字段的变化。打开「模拟 TMA 引擎」后，<code>expect_tx</code> 会在约 1.5 秒后自动收到硬件的 <code>complete_tx</code>——就像真实 TMA 那样。</p>
+
+<div class="demo" id="simdemo">
+  <div class="demo-head">
+    <h3>mbarrier 状态机模拟器</h3>
+    <span class="sub">shared::cta · 64-bit</span>
+    <span class="spacer"></span>
+    <span class="ctl">预设
+      <select id="sim-preset">
+        <option value="">手动模式</option>
+        <option value="tma">一键演示：TMA 拷贝 128B</option>
+        <option value="multi">一键演示：4 线程 arrive</option>
+        <option value="twophase">一键演示：两轮 phase 复用</option>
+      </select>
+    </span>
+    <button class="btn danger" id="sim-reset">重置</button>
+  </div>
+
+  <div class="sim-grid">
+    <div class="obj-card" id="obj-card">
+      <div class="objname">mbarrier 对象 @ shared[0x0]</div>
+      <div class="phase-row">
+        <div class="phase-big" id="phase-big"><span class="n" id="phase-n">–</span><span class="t">phase</span></div>
+        <div class="phase-side">
+          当前 parity：<b id="phase-parity">–</b><br>
+          等待方下一轮应 wait：<b id="phase-hint">–</b><br>
+          已翻转次数：<b id="flip-count">0</b>
+        </div>
+      </div>
+      <div class="fieldrow"><span class="k">pending count</span><span class="v" id="f-pending">–</span></div>
+      <div class="fieldrow"><span class="k">expected count</span><span class="v" id="f-expected">–</span></div>
+      <div class="fieldrow"><span class="k">tx-count（字节）</span><span class="v" id="f-tx">–</span></div>
+      <div class="txbar"><i id="tx-fill"></i></div>
+      <span class="statuschip uninit" id="status-chip">未初始化</span>
+      <div class="phase-hist" id="phase-hist"><span class="lbl">phase 历史</span></div>
+    </div>
+
+    <div class="sim-ctl">
+      <div class="ctlgroup">
+        <span class="gname">① init</span>
+        <span class="ctl">count
+          <span class="stepper"><button id="init-dec">−</button><output id="init-count">1</output><button id="init-inc">+</button></span>
+        </span>
+        <button class="btn" id="btn-init">mbarrier.init</button>
+        <span class="hint">单线程执行；count = 每轮需要的线程到达数</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">② arrive</span>
+        <button class="btn" id="btn-arrive">mbarrier.arrive</button>
+        <span class="ctl">× <button class="btn ghost" id="btn-arrive-all">剩余线程全部 arrive</button></span>
+        <span class="hint">非阻塞：pending − 1，返回 token</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">③ expect_tx</span>
+        <span class="ctl">字节
+          <span class="stepper"><button id="tx-dec">−</button><output id="tx-bytes">128</output><button id="tx-inc">+</button></span>
+        </span>
+        <button class="btn tx" id="btn-expect">expect_tx</button>
+        <button class="btn tx" id="btn-arrive-expect">arrive.expect_tx</button>
+        <span class="hint">tx-count += n；发起 TMA 前声明</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">④ TMA 引擎</span>
+        <label class="switch"><input type="checkbox" id="auto-tma" checked><span class="track"></span>模拟硬件自动 complete_tx</label>
+        <div class="tma-progress"><i id="tma-fill"></i></div>
+        <span class="hint">开启后 expect_tx 的字节会在 ~1.5s 后由「硬件」记账完成</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">⑤ complete_tx</span>
+        <button class="btn tx ghost" id="btn-complete" style="background:#fff;color:#b05f0d">complete_tx（手动）</button>
+        <span class="hint">tx-count −= n（用上方字节数）；真实场景多由 TMA 硬件执行</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">⑥ wait</span>
+        <span class="ctl">parity
+          <select id="wait-parity"><option value="0">0</option><option value="1">1</option></select>
+        </span>
+        <button class="btn nv" id="btn-trywait">try_wait.parity</button>
+        <button class="btn nv ghost" id="btn-testwait" style="background:#fff;color:#4c7a00">test_wait.parity</button>
+        <span class="hint">当前 phase ≠ p 即「p 轮已完成」；try_wait 真实硬件上可挂起 warp</span>
+      </div>
+      <div class="ctlgroup">
+        <span class="gname">⑦ inval</span>
+        <button class="btn danger" id="btn-inval">mbarrier.inval</button>
+        <span class="hint">作废对象；之后需重新 init 才能使用</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sim-log" id="sim-log" aria-live="polite"></div>
+</div>
+
+<h2 id="usage">4 · 怎么用：三个层次的 API</h2>
+
+<h3>4.1 高层：cuda::barrier（libcudacxx）</h3>
+<p>日常 CUDA C++ 开发首选 <code>&lt;cuda/barrier&gt;</code>。它把 mbarrier 封装成标准库风格的 barrier，并和 <code>memcpy_async</code> 打通——后者在 Hopper 上会自动 lowering 成 TMA + expect_tx/complete_tx：</p>
+
+<pre><code class="language-cpp">#include &lt;cuda/barrier&gt;
+#include &lt;cuda/ptx&gt;
+
+using barrier = cuda::barrier&lt;cuda::thread_scope_block&gt;;
+namespace cde = cuda::device::experimental;
+
+__global__ void kernel(const float* gmem, float* out) {
+  __shared__ float tile[1024];
+  __shared__ barrier bar;
+
+  // 1) 单线程初始化：count = 参与线程数
+  if (threadIdx.x == 0) {
+    init(&amp;bar, blockDim.x);
+    // 2) 声明本 phase 预期收到的字节数，并发起异步拷贝
+    //    memcpy_async_tx 内部 = expect_tx + cp.async.bulk（TMA）
+    cde::memcpy_async_tx(tile, gmem,
+                         cuda::aligned_size_t&lt;16&gt;(sizeof(tile)), bar);
+  }
+  __syncthreads();  // 保证 init / expect_tx 对所有线程可见
+
+  // 3) 每个线程到达（非阻塞），拿到 token
+  auto token = bar.arrive();
+  // ... 这里可以干别的活 ...
+  // 4) 凭 token 等待本 phase 完成（线程到达 + 字节到齐）
+  bar.wait(std::move(token));
+
+  out[threadIdx.x] = tile[threadIdx.x] * 2.f;
+}</code></pre>
+<p class="cap">要点：<code>arrive()</code> 与 <code>wait(token)</code> 分离；token 记录了到达时的 phase，等待方不需要自己追踪 parity。纯线程同步（无异步拷贝）时把 count 设为 blockDim.x、去掉 memcpy_async_tx 即可，等价于一个可拆分的 <code>__syncthreads()</code>。</p>
+
+<h3>4.2 底层：PTX 内联汇编（最小 TMA 示例）</h3>
+<p>写 Hopper kernel（或读 CUTLASS/FlashAttention-3 源码）时直接面对 PTX。下面是一个「单线程发起 128 字节 bulk 拷贝 + mbarrier 等待」的最小骨架：</p>
+
+<pre><code class="language-cpp">// sm_90a；smem 地址需先 cvta 成 shared 窗口内的 32-bit 地址
+__device__ __forceinline__ uint32_t smem_u32(const void* p) {
+  return static_cast&lt;uint32_t&gt;(__cvta_generic_to_shared(p));
+}
+
+__global__ void tma_minimal(const void* gsrc) {
+  __shared__ alignas(128) char buf[128];
+  __shared__ alignas(8)  uint64_t bar;
+
+  if (threadIdx.x == 0) {
+    uint32_t b = smem_u32(&amp;bar);
+    // 初始化：1 个线程到达
+    asm volatile("mbarrier.init.shared.b64 [%0], 1;" :: "r"(b));
+    asm volatile("fence.mbarrier_init.release.cluster;");  // cluster 场景；CTA 内可用 __syncthreads
+    // 声明预期 128 字节（必须在发起拷贝之前！）
+    asm volatile("mbarrier.expect_tx.shared.b64 [%0], 128;" :: "r"(b));
+    // 发起 TMA bulk 拷贝：完成时硬件自动 complete_tx 128B
+    asm volatile(
+      "cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes"
+      " [%0], [%1], 128, [%2];"
+      :: "r"(smem_u32(buf)), "l"(gsrc), "r"(b) : "memory");
+    // arrive：本线程的到达（与 tx 一起构成完成条件）
+    asm volatile("mbarrier.arrive.release.cta.shared.b64 _, [%0];" :: "r"(b));
+  }
+  __syncthreads();
+
+  // 所有线程等待 parity 0 的 phase 完成
+  if (threadIdx.x == 0) {
+    uint32_t b = smem_u32(&amp;bar), ok = 0;
+    while (!ok) {
+      asm volatile(
+        "{ .reg .pred p;\n"
+        "  mbarrier.try_wait.parity.shared.b64 p, [%1], 0;\n"
+        "  selp.u32 %0, 1, 0, p; }"
+        : "=r"(ok) : "r"(b));
+    }
+  }
+  __syncthreads();
+  // 此刻 buf 里的 128 字节保证可见
+}</code></pre>
+<p class="cap">真实的 TMA tile 拷贝用 <code>cp.async.bulk.tensor.{1..5}d</code> + host 侧 <code>cuTensorMapEncodeTiled</code> 创建的 tensor map，完成机制相同（<code>.mbarrier::complete_tx::bytes</code>）。注意 <code>expect_tx</code> 的字节数必须与 TMA 实际搬运量一致。</p>
+
+<h3>4.3 完全体：warp specialization + 多级流水线</h3>
+<p>Hopper 高性能 GEMM 的标准形态（CUTLASS 3.x <code>PipelineTmaAsync</code>、FlashAttention-3 均如此）：</p>
+<ul>
+  <li><b>角色分工</b>：1 个 producer warp 专职发 TMA；其余 consumer warp 专职 wgmma（Tensor Core 异步矩阵乘）。两组 warp 走完全不同的代码路径。</li>
+  <li><b>环形缓冲</b>：shared memory 里开 <code>Stages</code> 份 tile 缓冲（典型 3~8 级）。</li>
+  <li><b>每级一对屏障</b>：<code>full[s]</code>（数据就绪：TMA 的 tx + producer 的 arrive）与 <code>empty[s]</code>（缓冲释放：consumer 算完后 arrive）。</li>
+</ul>
+
+<pre><code class="language-cpp">// 伪代码骨架：K 个 tile，Stages 级环形缓冲
+// full[s]:  init(count = 1)          —— producer 单线程 arrive + TMA complete_tx
+// empty[s]: init(count = consumer 线程数)
+// 初始状态：empty 全部预先 arrive 一轮（producer 可直接灌前 Stages 个 tile）
+
+if (warp_role == PRODUCER) {
+  for (int k = 0; k &lt; K; ++k) {
+    int s = k % Stages;
+    int parity = (k / Stages) &amp; 1;          // 第几轮复用该 stage
+    wait(empty[s], parity ^ 1);              // 等 consumer 释放缓冲
+    mbarrier.arrive.expect_tx(full[s], tile_bytes);
+    tma_load(smem[s], gmem_tile(k), full[s]); // 硬件完成后自动 complete_tx
+  }
+} else {                                     // CONSUMER warps
+  for (int k = 0; k &lt; K; ++k) {
+    int s = k % Stages;
+    int parity = (k / Stages) &amp; 1;
+    wait(full[s], parity);                   // 等数据就绪（try_wait 可挂起）
+    wgmma(smem[s]);                          // 异步 Tensor Core 计算
+    wgmma.wait();                            // 等本 tile 计算读完数据
+    mbarrier.arrive(empty[s]);               // 释放缓冲给 producer
+  }
+}</code></pre>
+<p class="cap">parity 的推导：stage s 第 r 轮被使用时，full[s] 处于第 r 个 phase（parity = r &amp; 1）；empty[s] 因为初始预先 arrive 过一轮，等待时 parity 取反。CUTLASS 把这套记账封装进 <code>PipelineState</code>（index + phase + count），手写时最容易错的就是这里（§8 陷阱 1）。</p>
+
+<h3 id="pipe">4.4 交互：多级流水线甘特动画</h3>
+<p>下面的动画模拟上面的 producer/consumer 流水线：TMA 引擎行是拷贝，Consumer 行是计算，stage 行显示缓冲何时被占用（= full 屏障已触发、尚未释放）。调节 stage 数与拷贝/计算时长，观察重叠程度与加速比如何变化——<b>stage 数只要 ≥ ⌈T拷贝/T计算⌉ + 1 就能喂饱消费者</b>，再多只是浪费 shared memory。</p>
+
+<div class="demo" id="pipedemo">
+  <div class="demo-head">
+    <h3>TMA 多级流水线动画</h3>
+    <span class="sub">producer warp × 1 + consumer warps · full/empty 屏障对</span>
+  </div>
+  <div class="pipe-controls">
+    <button class="btn nv" id="pipe-play">▶ 播放</button>
+    <button class="btn ghost" id="pipe-restart">↺ 重播</button>
+    <span class="ctl">速度 <input type="range" id="pipe-speed" min="0.25" max="4" step="0.25" value="1"><output id="pipe-speed-out">1×</output></span>
+    <span class="ctl">Stages
+      <select id="pipe-stages"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+    </span>
+    <span class="ctl">tile 数
+      <span class="stepper"><button id="pipe-tiles-dec">−</button><output id="pipe-tiles">12</output><button id="pipe-tiles-inc">+</button></span>
+    </span>
+    <span class="ctl">T拷贝 <input type="range" id="pipe-tcopy" min="20" max="200" step="10" value="80"><output id="pipe-tcopy-out">80</output></span>
+    <span class="ctl">T计算 <input type="range" id="pipe-tcomp" min="20" max="200" step="10" value="100"><output id="pipe-tcomp-out">100</output></span>
+    <label class="switch"><input type="checkbox" id="pipe-waits" checked><span class="track"></span>显示等待间隙</label>
+  </div>
+
+  <div class="gantt-wrap">
+    <div class="gantt" id="gantt"></div>
+  </div>
+  <div class="gantt-axis" id="gantt-axis"></div>
+  <div class="stage-chips" id="stage-chips"></div>
+  <div class="pipe-stats">
+    <div class="stat"><div class="k">当前时刻</div><div class="v" id="st-time">0 <small>单位时间</small></div></div>
+    <div class="stat"><div class="k">总耗时 makespan</div><div class="v" id="st-makespan">–</div></div>
+    <div class="stat"><div class="k">Consumer 利用率</div><div class="v" id="st-util">–</div></div>
+    <div class="stat"><div class="k">vs 串行加速比</div><div class="v" id="st-speedup">–</div></div>
+  </div>
+  <p class="cap" style="margin-top:10px">串行基线 = K × (T拷贝 + T计算)。理想稳态下 makespan ≈ K × max(T拷贝, T计算) + min(T拷贝, T计算)：瓶颈在拷贝还是计算，一眼可见。斜纹块 = 该引擎在等屏障（producer 等 empty，consumer 等 full）。</p>
+</div>
+
+<h2 id="cwg">5 · 上一代答案：cp.async 的 commit_group / wait_group</h2>
+
+<p>在 mbarrier 之前，Ampere 就已经有「异步拷贝 + 完成追踪」：<code>cp.async</code> 让数据从 global 直接落进 shared（绕过寄存器文件），<code>commit_group / wait_group</code> 负责回答「搬完没有」。这套机制至今仍是 sm_80/sm_86 上的主力，也是理解 mbarrier 设计取舍的最佳对照——<b>两者的差别不在 API 形状，而在「完成状态放在哪里」</b>。</p>
+
+<h3>5.1 语义：每线程私有的 FIFO 账本</h3>
+
+<div class="tablewrap">
+<table>
+  <tr><th>指令</th><th>作用</th><th>关键语义</th></tr>
+  <tr><td><code>cp.async.cg.shared.global [dst], [src], 16</code></td><td>发起异步拷贝</td><td>本线程的 4/8/16 字节切片进入「当前未提交组」（open group）。<code>.cg</code>  bypass L1、<code>.ca</code> 经过 L1。发起后线程立即继续</td></tr>
+  <tr><td><code>cp.async.commit_group</code></td><td>封组</td><td>把本线程自上次 commit 以来所有未提交的 cp.async 封成一个 group，压入<b>本线程私有</b>的 FIFO 队列</td></tr>
+  <tr><td><code>cp.async.wait_group N</code></td><td>等待</td><td><b>阻塞</b>至本线程未完成 group 数 ≤ N（即只允许最近 N 个组还在飞）。N=0 等价于 <code>wait_all</code>。组按 commit 顺序（FIFO）完成</td></tr>
+  <tr><td><code>cp.async.wait_all</code></td><td>全等待</td><td>阻塞至本线程所有 group 完成</td></tr>
+</table>
+</div>
+
+<ul>
+  <li><b>私有性</b>：group 队列是线程私有的。线程 A 的 <code>wait_group 0</code> 对线程 B 发起的拷贝<b>一无所知</b>——它会「立即满足」，然后读到还没搬完的数据。跨线程可见性必须另补 <code>__syncthreads()</code>。</li>
+  <li><b>粒度是「批」不是「字节」</b>：一个 group 里有多少笔 cp.async、多少字节，硬件不对外暴露；你只能按组等待，不能像 tx-count 那样按字节记账。</li>
+  <li><b>FIFO 顺序完成</b>：队头组不完成，后面的组即使数据已落地也不算「完成」——<code>wait_group N</code> 永远先放行最老的组，存在队头阻塞。</li>
+  <li><b>阻塞式等待</b>：wait_group 不满足时 warp 停住，没有 mbarrier <code>try_wait</code> 那种「挂起让出发射槽」的语义。</li>
+</ul>
+
+<div class="formula">\[ \text{wait\_group } N \text{ 放行} \iff \big|\text{本线程未完成 group}\big| \le N \]</div>
+
+<p>这个「允许 N 个组在飞」的参数正是 Ampere 多级流水线的油门：<b>N = Stages − 1 时，恰好保持 Stages−1 个组在途</b>，最老的一组（当前要算的 tile）必然已完成，拷贝与计算得以重叠；N=0 则退化成「搬完再算」的串行。</p>
+
+<pre><code class="language-cpp">// Ampere（sm_80）经典：S 级 cp.async 流水线，每线程搬自己的 16B 切片
+//  prologue：预取前 S-1 个 tile，每 tile 一个 commit_group
+for (int s = 0; s &lt; S - 1; ++s) {
+  cp_async_16B(smem[s] + tid_slice, gmem[s] + tid_slice);
+  asm volatile("cp.async.commit_group;");
+}
+for (int k = 0; k &lt; K; ++k) {
+  // 预取 tile k+S-1：此刻共 S 个组在飞
+  cp_async_16B(smem[(k+S-1)%S] + tid_slice, gmem[k+S-1] + tid_slice);
+  asm volatile("cp.async.commit_group;");
+  // 油门：允许 S-1 个组未完成 =&gt; 最老的组（tile k）必然已完成
+  asm volatile("cp.async.wait_group %0;" :: "n"(S-1));
+  __syncthreads();   // wait_group 只保证「本线程」可见；跨线程靠这一条
+  compute(smem[k % S]);
+  __syncthreads();
+}</code></pre>
+<p class="cap">libcudacxx 的 <code>cuda::pipeline</code> + <code>memcpy_async</code> 把这套记账封装成 producer_commit / consumer_wait：在 sm_80 上 lowering 为 cp.async group，在 sm_90 上 lowering 为 mbarrier + TMA——<b>同一份流水线代码，两代硬件两种完成机制</b>，这也是 CUTLASS 2.x 与 3.x 的分水岭。</p>
+
+<h3>5.2 硬件实现：状态在线程私有的 scoreboard 里</h3>
+
+<p><b>文档确认</b>：cp.async 的完成状态是<b>每线程私有</b>的（PTX 明确 group 属于发起线程），wait_group 是阻塞指令，组按 commit 序完成。微架构上，这份私有账本放在线程的 <b>scoreboard（记分板）</b>里——与跟踪普通 load/store 依赖的那套硬件同源：cp.async 发射时在 open group 上记一笔，commit 把计数封存入 FIFO，异步拷贝引擎每落地一笔就回写<b>发起线程自己的</b> scoreboard；wait_group 则是调度器对该 FIFO 深度的一次比较，不满足就 stall 这个 warp。</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 400" role="img" aria-label="cp.async 每线程私有 scoreboard 示意">
+  <defs>
+    <marker id="f5a" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2456c4"/></marker>
+    <marker id="f5g" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2f9e63"/></marker>
+  </defs>
+  <rect x="20" y="20" width="820" height="300" rx="14" fill="#fbfcff" stroke="#c9d2e0" stroke-width="1.5"/>
+  <text x="36" y="44" font-size="13" fill="#5a6272" font-weight="bold">SM（Streaming Multiprocessor）</text>
+
+  <rect x="40" y="60" width="240" height="110" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="52" y="80" font-size="12" fill="#163a86" font-weight="bold">thread 0（发起者）</text>
+  <rect x="52" y="92" width="100" height="34" rx="6" fill="#fff" stroke="#c9d2e0"/>
+  <text x="102" y="108" font-size="10" fill="#2a3040" text-anchor="middle">open group</text>
+  <text x="102" y="122" font-size="10" fill="#5a6272" text-anchor="middle">未提交</text>
+  <rect x="160" y="92" width="108" height="64" rx="6" fill="#fff" stroke="#2456c4"/>
+  <text x="214" y="110" font-size="10" fill="#2456c4" text-anchor="middle" font-weight="bold">committed FIFO</text>
+  <text x="214" y="126" font-size="10" fill="#5a6272" text-anchor="middle">group0→group1→…</text>
+  <text x="214" y="142" font-size="10" fill="#5a6272" text-anchor="middle">私有 scoreboard</text>
+
+  <rect x="40" y="190" width="240" height="110" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="52" y="210" font-size="12" fill="#163a86" font-weight="bold">thread 1（发起者）</text>
+  <rect x="52" y="222" width="100" height="34" rx="6" fill="#fff" stroke="#c9d2e0"/>
+  <text x="102" y="238" font-size="10" fill="#2a3040" text-anchor="middle">open group</text>
+  <text x="102" y="252" font-size="10" fill="#5a6272" text-anchor="middle">未提交</text>
+  <rect x="160" y="222" width="108" height="64" rx="6" fill="#fff" stroke="#2456c4"/>
+  <text x="214" y="240" font-size="10" fill="#2456c4" text-anchor="middle" font-weight="bold">committed FIFO</text>
+  <text x="214" y="256" font-size="10" fill="#5a6272" text-anchor="middle">group0→group1→…</text>
+  <text x="214" y="272" font-size="10" fill="#5a6272" text-anchor="middle">私有 scoreboard</text>
+
+  <rect x="340" y="120" width="160" height="80" rx="10" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="420" y="152" font-size="12" fill="#1a1f2e" text-anchor="middle" font-weight="bold">LSU / 异步拷贝引擎</text>
+  <text x="420" y="172" font-size="10" fill="#5a6272" text-anchor="middle">global→SMEM，绕过寄存器</text>
+  <rect x="340" y="230" width="160" height="70" rx="10" fill="#fff8e8" stroke="#e6c96a"/>
+  <text x="350" y="252" font-size="10" fill="#9a7b1c">wait_group 不满足 →</text>
+  <text x="350" y="268" font-size="10" fill="#9a7b1c">stall 发起 warp</text>
+  <text x="350" y="284" font-size="10" fill="#9a7b1c">（阻塞，不可挂起）</text>
+
+  <rect x="560" y="60" width="260" height="240" rx="10" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="570" y="78" font-size="12" fill="#5a6272" font-weight="bold">Shared Memory（数据落位）</text>
+  <rect x="580" y="90" width="220" height="50" rx="8" fill="#eef7dd" stroke="#76b900"/>
+  <text x="690" y="112" font-size="11" fill="#4c7a00" text-anchor="middle" font-weight="bold">tile A（thread 0 的拷贝）</text>
+  <text x="690" y="128" font-size="10" fill="#5a6272" text-anchor="middle">cp.async 16B × n 切片</text>
+  <rect x="580" y="160" width="220" height="50" rx="8" fill="#eef7dd" stroke="#76b900"/>
+  <text x="690" y="182" font-size="11" fill="#4c7a00" text-anchor="middle" font-weight="bold">tile B（thread 1 的拷贝）</text>
+  <text x="690" y="198" font-size="10" fill="#5a6272" text-anchor="middle">cp.async 16B × n 切片</text>
+
+  <polyline points="280,109 310,109 310,140 336,140" fill="none" stroke="#2456c4" stroke-width="2" marker-end="url(#f5a)"/>
+  <polyline points="280,239 310,239 310,180 336,180" fill="none" stroke="#2456c4" stroke-width="2" marker-end="url(#f5a)"/>
+  <polyline points="500,140 540,140 540,115 576,115" fill="none" stroke="#2456c4" stroke-width="2" marker-end="url(#f5a)"/>
+  <polyline points="500,180 540,180 540,185 576,185" fill="none" stroke="#2456c4" stroke-width="2" marker-end="url(#f5a)"/>
+  <polyline points="690,90 690,50 214,50 214,90" fill="none" stroke="#2f9e63" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#f5g)"/>
+  <polyline points="690,210 690,310 214,310 214,290" fill="none" stroke="#2f9e63" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#f5g)"/>
+
+  <circle cx="310" cy="124" r="9" fill="#fff" stroke="#2456c4"/><text x="310" y="128" font-size="10" fill="#2456c4" text-anchor="middle">1</text>
+  <circle cx="450" cy="50" r="9" fill="#fff" stroke="#2f9e63"/><text x="450" y="54" font-size="10" fill="#2f9e63" text-anchor="middle">2</text>
+  <circle cx="450" cy="310" r="9" fill="#fff" stroke="#2f9e63"/><text x="450" y="314" font-size="10" fill="#2f9e63" text-anchor="middle">3</text>
+
+  <text x="40" y="340" font-size="11" fill="#2a3040">① cp.async 发射：记入本线程 open group；commit_group 后封组入私有 FIFO</text>
+  <text x="40" y="360" font-size="11" fill="#2a3040">②③ 完成信号：只回写发起线程自己的 FIFO；wait_group N 也只查本线程的队列</text>
+  <text x="40" y="380" font-size="11" fill="#2a3040">状态在线程私有 scoreboard 而非 shared memory——这是它与 mbarrier 的本质区别</text>
+</svg>
+</div>
+<p class="cap"><b>图 3</b> · cp.async 完成机制的硬件形态：两条互不相通的私有账本。绿色虚线（完成信号）永远只回到发起者——thread 1 的 scoreboard 里看不到 tile A 的任何信息。</p>
+
+<p>把这套硬件形态翻译成工程限制，就是五条：</p>
+<ul>
+  <li><b>不能跨线程等</b>：状态私有 ⇒ 只有发起者能 wait。producer/consumer 分工（一个 warp 搬、另一个 warp 等）在 cp.async 上做不到，必须全员搬 + <code>__syncthreads()</code>。</li>
+  <li><b>不能挂起</b>：wait_group 是 stall，等待 warp 占着调度资源；mbarrier 的 try_wait 可以让 warp 睡觉。</li>
+  <li><b>队头阻塞</b>：FIFO 顺序完成 ⇒ 一个慢的大组会挡住后面所有快组的「完成」认定；mbarrier 每级 stage 一个独立对象，互不牵连。</li>
+  <li><b>没有字节账</b>：group 是不透明的批，无法表达「TMA 一次搬一整块多维 tile、按字节核销」；Hopper 的 bulk 拷贝必须配 tx-count。</li>
+  <li><b>发射成本随线程数线性增长</b>：每个线程都要为自己那 16B 切片发一条 cp.async；TMA 由单线程一条指令发起整块，地址生成全在硬件。</li>
+</ul>
+<div class="infer">scoreboard 中 group FIFO 的深度上限、完成信号回写的具体电路（LSU 内部计数 vs 独立异步拷贝单元）NVIDIA 未公开；「私有、FIFO、阻塞」三点为 PTX 语义直接确认，其余为功能级推断。微基准（arXiv:2402.13499 及 Ampere 同类研究）显示 cp.async 发射与 wait_group 的开销在数十 cycle 量级，与 mbarrier 操作同量级——<b>两者差距不在单条指令快慢，而在表达能力</b>。</div>
+
+<h3 id="cwgsim">5.3 交互：group 记分板模拟器</h3>
+<p>下面同时展示<b>两个线程各自的私有 scoreboard</b>。选中一个线程后，所有指令只作用于它的账本；打开「模拟拷贝引擎」后队头组会按 FIFO 顺序逐渐完成。务必试一次「跨线程竞态演示」：thread 1 的 <code>wait_all</code> 会立即通过——尽管 thread 0 的数据还在路上。</p>
+
+<div class="demo" id="cgdemo">
+  <div class="demo-head">
+    <h3>cp.async group 记分板模拟器</h3>
+    <span class="sub">每线程私有 FIFO · sm_80</span>
+    <span class="spacer"></span>
+    <span class="ctl">预设
+      <select id="cg-preset">
+        <option value="">手动模式</option>
+        <option value="pipe">一键演示：3 级流水线油门</option>
+        <option value="race">一键演示：跨线程竞态</option>
+      </select>
+    </span>
+    <button class="btn danger" id="cg-reset">重置</button>
+  </div>
+
+  <div class="pipe-controls">
+    <span class="ctl">操作线程
+      <select id="cg-thread"><option value="0">thread 0</option><option value="1">thread 1</option></select>
+    </span>
+    <span class="ctl">切片字节
+      <span class="stepper"><button id="cg-bytes-dec">−</button><output id="cg-bytes">16</output><button id="cg-bytes-inc">+</button></span>
+    </span>
+    <button class="btn tx" id="cg-issue">cp.async ×1</button>
+    <button class="btn tx ghost" id="cg-issue4" style="background:#fff;color:#b05f0d">×4 连发</button>
+    <button class="btn" id="cg-commit">commit_group</button>
+    <span class="ctl">N
+      <span class="stepper"><button id="cg-n-dec">−</button><output id="cg-n">1</output><button id="cg-n-inc">+</button></span>
+    </span>
+    <button class="btn nv" id="cg-wait">wait_group N</button>
+    <button class="btn nv ghost" id="cg-waitall" style="background:#fff;color:#4c7a00">wait_all</button>
+    <label class="switch"><input type="checkbox" id="cg-auto" checked><span class="track"></span>模拟拷贝引擎</label>
+    <button class="btn ghost" id="cg-manual">手动完成队头组</button>
+    <button class="btn danger" id="cg-race">跨线程竞态演示</button>
+  </div>
+
+  <div class="cg-grid">
+    <div class="cg-lane sel" id="cg-lane-0">
+      <div class="lane-hd">thread 0 <span class="tag">私有 scoreboard</span></div>
+      <div class="cg-open" id="cg-open-0"><span class="olbl">open group（未提交的 cp.async）</span></div>
+      <div class="cg-fifo" id="cg-fifo-0"></div>
+      <div class="cg-stat" id="cg-stat-0"></div>
+    </div>
+    <div class="cg-lane" id="cg-lane-1">
+      <div class="lane-hd">thread 1 <span class="tag">私有 scoreboard</span></div>
+      <div class="cg-open" id="cg-open-1"><span class="olbl">open group（未提交的 cp.async）</span></div>
+      <div class="cg-fifo" id="cg-fifo-1"></div>
+      <div class="cg-stat" id="cg-stat-1"></div>
+    </div>
+  </div>
+
+  <div class="sim-log" id="cg-log" aria-live="polite"></div>
+</div>
+
+<h3>5.4 与 mbarrier 对照：私有账本 vs 公共账本</h3>
+
+<div class="tablewrap">
+<table>
+  <tr><th>维度</th><th><code>commit_group / wait_group</code></th><th><code>mbarrier</code></th></tr>
+  <tr><td>完成状态存放</td><td>每线程私有 scoreboard（寄存器级）</td><td>SMEM 中 64-bit 共享对象</td></tr>
+  <tr><td>谁能等</td><td>仅发起线程</td><td>任意线程 / 任意子集 / cluster 远端</td></tr>
+  <tr><td>等待行为</td><td>阻塞 stall，不可挂起</td><td>try_wait 可挂起 / test_wait 查询</td></tr>
+  <tr><td>记账粒度</td><td>group（一批 cp.async），字节数不可见</td><td>tx-count 按字节</td></tr>
+  <tr><td>完成顺序</td><td>FIFO 顺序，队头阻塞</td><td>每对象独立，stage 间无耦合</td></tr>
+  <tr><td>跨线程可见性</td><td>需另补 <code>__syncthreads()</code></td><td>arrive release / wait acquire 内建</td></tr>
+  <tr><td>复用模型</td><td>队列自然排空，无 phase 概念</td><td>phase 奇偶交替，免 init 复用</td></tr>
+  <tr><td>发射成本</td><td>每线程各发自己的 16B 切片</td><td>单线程一条指令发起整块（TMA）</td></tr>
+  <tr><td>硬件资源</td><td>scoreboard 表项（深度有限）</td><td>SMEM 8B/对象，个数只受容量限制</td></tr>
+  <tr><td>主战场</td><td>Ampere（sm_80/86）cp.async 流水线</td><td>Hopper+ TMA / warp specialization / cluster</td></tr>
+</table>
+</div>
+
+<div class="duo">
+  <div>
+    <h4>Ampere：全员搬 + 私有账本 + 集合点</h4>
+    <pre><code class="language-cpp">// 每个线程都搬自己的切片
+cp_async_16B(...); commit_group;
+cp_async_16B(...); commit_group;
+wait_group 1;     // 只查本线程的组
+__syncthreads();  // 跨线程可见性靠它
+compute(tile k);  // 全员一起算
+__syncthreads();</code></pre>
+  </div>
+  <div>
+    <h4>Hopper：分工搬 + 公共账本 + 各等各的</h4>
+    <pre><code class="language-cpp">// producer warp 独占发起
+wait(empty[s], parity^1);
+arrive.expect_tx(full[s], bytes);
+tma_load(smem[s], gmem[k], full[s]);
+// consumer warps 各自等待
+wait(full[s], parity);  // 可挂起
+wgmma(smem[s]); arrive(empty[s]);</code></pre>
+  </div>
+</div>
+<p class="cap">同一个三级流水线，两种写法。左边所有线程被 <code>__syncthreads()</code> 绑成 BSP 步调；右边 producer 与 consumer 彻底解耦——差别的全部来源，就是完成状态从「私有 scoreboard」搬进了「SMEM 公共对象」。</p>
+
+<div class="keypoint"><b>一句话总结</b>：commit_group/wait_group 是<b>私有账本</b>——谁发起谁核销，适合「全员一起搬、一起算」的 Ampere 范式；mbarrier 是<b>公共账本</b>——任何人可记、任何人可等，才撑得起「专人搬、专人算」的 Hopper 分工。DMA 完成状态必须公开，异步流水线才能分工。</div>
+
+<h2 id="hw">6 · GPU 硬件是如何实现 mbarrier 的</h2>
+
+<p>这一节回答：一个放在 shared memory 里的 64-bit 字，凭什么比软件自旋的 atomic 计数器快、凭什么能追踪 DMA？先给出公开文档确认的事实，再标注推断的微架构细节。</p>
+
+<h3>6.1 存储与执行：对象在 SMEM，逻辑在同步硬件</h3>
+<p><b>文档确认</b>：mbarrier 对象存储在 shared memory（8 字节对齐），但它的字段更新<b>不是</b>由线程做普通 load-modify-store，而是由专用指令触发、硬件完成。CUDA 文档将 asynchronous barrier 描述为「硬件加速」的同步原语；PTX 规定 <code>arrive / expect_tx / complete_tx / try_wait</code> 等指令直接以 SMEM 地址为操作数，语义上是<b>对该对象的一次原子硬件操作</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 470" role="img" aria-label="SM 内 mbarrier 硬件实现示意">
+  <defs>
+    <marker id="f3a" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2456c4"/></marker>
+    <marker id="f3g" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#2f9e63"/></marker>
+  </defs>
+  <rect x="20" y="20" width="820" height="350" rx="14" fill="#fbfcff" stroke="#c9d2e0" stroke-width="1.5"/>
+  <text x="36" y="44" font-size="13" fill="#5a6272" font-weight="bold">SM（Streaming Multiprocessor）</text>
+
+  <rect x="40" y="60" width="180" height="90" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="50" y="82" font-size="13" fill="#163a86" font-weight="bold">线程束（warps）</text>
+  <text x="50" y="104" font-size="11" fill="#2a3040">producer warp</text>
+  <text x="50" y="122" font-size="11" fill="#2a3040">consumer warps</text>
+
+  <rect x="260" y="60" width="150" height="90" rx="10" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="335" y="92" font-size="13" fill="#1a1f2e" text-anchor="middle" font-weight="bold">Warp 调度器</text>
+  <text x="335" y="114" font-size="11" fill="#5a6272" text-anchor="middle">指令发射</text>
+
+  <rect x="450" y="60" width="150" height="70" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="525" y="88" font-size="13" fill="#2456c4" text-anchor="middle" font-weight="bold">同步单元</text>
+  <text x="525" y="108" font-size="10" fill="#5a6272" text-anchor="middle">barrier 硬件</text>
+
+  <rect x="640" y="60" width="180" height="170" rx="10" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="650" y="78" font-size="12" fill="#5a6272" font-weight="bold">Shared Memory</text>
+  <rect x="655" y="84" width="150" height="44" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="730" y="102" font-size="12" fill="#2456c4" text-anchor="middle" font-weight="bold">mbarrier</text>
+  <text x="730" y="118" font-size="10" fill="#5a6272" text-anchor="middle">64-bit 对象</text>
+  <rect x="655" y="150" width="150" height="50" rx="8" fill="#eef7dd" stroke="#76b900"/>
+  <text x="730" y="172" font-size="12" fill="#4c7a00" text-anchor="middle" font-weight="bold">tile 数据缓冲</text>
+  <text x="730" y="188" font-size="10" fill="#5a6272" text-anchor="middle">× stages</text>
+
+  <rect x="450" y="260" width="150" height="70" rx="10" fill="#eef7dd" stroke="#2f9e63"/>
+  <text x="525" y="288" font-size="13" fill="#1f7a49" text-anchor="middle" font-weight="bold">TMA 引擎</text>
+  <text x="525" y="308" font-size="11" fill="#5a6272" text-anchor="middle">异步代理</text>
+
+  <rect x="450" y="390" width="150" height="60" rx="10" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="525" y="414" font-size="13" fill="#1a1f2e" text-anchor="middle" font-weight="bold">L2 / HBM</text>
+  <text x="525" y="432" font-size="11" fill="#5a6272" text-anchor="middle">全局内存</text>
+
+  <line x1="220" y1="95" x2="256" y2="95" stroke="#2456c4" stroke-width="2" marker-end="url(#f3a)"/>
+  <line x1="410" y1="95" x2="446" y2="95" stroke="#2456c4" stroke-width="2" marker-end="url(#f3a)"/>
+  <line x1="600" y1="95" x2="651" y2="95" stroke="#2456c4" stroke-width="2" marker-end="url(#f3a)"/>
+  <polyline points="335,150 335,295 446,295" fill="none" stroke="#2456c4" stroke-width="2" marker-end="url(#f3a)"/>
+  <line x1="525" y1="330" x2="525" y2="386" stroke="#2f9e63" stroke-width="2" marker-end="url(#f3g)"/>
+  <polyline points="600,295 830,295 830,175 809,175" fill="none" stroke="#2f9e63" stroke-width="2" marker-end="url(#f3g)"/>
+  <polyline points="575,260 575,145 680,145 680,132" fill="none" stroke="#2f9e63" stroke-width="2" marker-end="url(#f3g)"/>
+
+  <circle cx="430" cy="95" r="9" fill="#fff" stroke="#2456c4"/><text x="430" y="99" font-size="10" fill="#2456c4" text-anchor="middle">1</text>
+  <circle cx="627" cy="95" r="9" fill="#fff" stroke="#2456c4"/><text x="627" y="99" font-size="10" fill="#2456c4" text-anchor="middle">2</text>
+  <circle cx="525" cy="360" r="9" fill="#fff" stroke="#2f9e63"/><text x="525" y="364" font-size="10" fill="#2f9e63" text-anchor="middle">3</text>
+  <circle cx="715" cy="295" r="9" fill="#fff" stroke="#2f9e63"/><text x="715" y="299" font-size="10" fill="#2f9e63" text-anchor="middle">4</text>
+  <circle cx="627" cy="145" r="9" fill="#fff" stroke="#2f9e63"/><text x="627" y="149" font-size="10" fill="#2f9e63" text-anchor="middle">5</text>
+  <circle cx="335" cy="220" r="9" fill="#fff" stroke="#2456c4"/><text x="335" y="224" font-size="10" fill="#2456c4" text-anchor="middle">6</text>
+
+  <text x="40" y="398" font-size="11" fill="#2a3040">①② arrive / expect_tx / try_wait：调度器发射，同步单元硬件执行</text>
+  <text x="40" y="418" font-size="11" fill="#2a3040">③④ TMA 引擎从 L2/HBM 搬数据，直接写入 SMEM 缓冲</text>
+  <text x="40" y="438" font-size="11" fill="#2a3040">⑤ 数据落位后，TMA 硬件递减 tx-count（complete_tx）</text>
+  <text x="40" y="458" font-size="11" fill="#2a3040">⑥ producer 一条指令发起整块拷贝，随后即可执行其他指令</text>
+</svg>
+</div>
+<p class="cap"><b>图 4</b> · SM 内 mbarrier 的两条硬件路径：蓝色 = 线程指令路径（arrive/wait），绿色 = 异步数据路径（TMA 搬数 + 硬件记账）。「同步单元」的具体电路形态 NVIDIA 未公开，此处为功能级示意（推断）。</p>
+
+<h3>6.2 arrive 路径：一条指令、硬件原子递减、无需 warp 收敛</h3>
+<p><code>bar.sync</code> 的到达是 warp 级事件：硬件等 warp 内线程收敛后记一次到达，且到达即阻塞。mbarrier 的 <code>arrive</code> 则是一条<b>普通的非阻塞指令</b>：</p>
+<ul>
+  <li>发射后由同步硬件对 SMEM 中的对象做一次原子「pending − 1」，线程立刻继续执行后续指令——<b>到达与等待在时间上解耦</b>；</li>
+  <li>粒度是线程而非 warp：count=1 时单个线程（如 producer 的 elected lane）就能驱动一个屏障，这是 warp specialization 的前提；</li>
+  <li>若递减后 pending=0 且 tx-count=0，硬件<b>在同一操作里</b>完成 phase 翻转与计数重置——不存在「检查」与「重置」之间的竞态窗口，也不需要软件加锁。</li>
+</ul>
+<div class="infer">「同步单元」是独立于 LSU/SMEM bank 流水线的专用电路，还是复用 SMEM 原子单元的微码流程，NVIDIA 未公开。可确认的是：更新由指令触发的硬件原子操作完成，软件不参与读改写；微基准研究（arXiv:2402.13499）测得 mbarrier 操作的延迟在数十 cycle 量级，与一次 SMEM 原子操作相当，远低于软件自旋锁。</div>
+
+<h3>6.3 complete_tx 路径：数据与同步走同一条路</h3>
+<p>这是 mbarrier 最精妙的硬件设计。TMA 拷贝指令携带一个 mbarrier 地址（<code>cp.async.bulk…[smem], [gmem], size, [bar]</code>），此后：</p>
+<ol>
+  <li>TMA 引擎自主完成地址生成、L2 读取、SMEM 写入，<b>全程不需要任何线程参与</b>；</li>
+  <li>数据写入 SMEM 后，TMA 硬件向同一个屏障对象执行 <code>complete_tx</code>，把 tx-count 减去本次搬运字节数；</li>
+  <li>由于「数据落位」与「记账」由同一硬件按序完成，<b>消费者看到 phase 翻转时，数据必然已经可见</b>——同步信号本身就是数据就绪的证明，不需要额外 fence 来桥接「DMA 完成」与「线程读取」。</li>
+</ol>
+<p>对比 Ampere：<code>cp.async</code> 的完成用 <code>wait_group</code> 追踪，那是绑定在<b>发起线程</b>上的计数器——只有发起拷贝的线程能等，别的 warp 想知道数据好没好，还得再套一层线程屏障。mbarrier 把完成状态放进<b>共享对象</b>，任何线程都能等，这才让「producer 发拷贝、consumer 等数据」的分工成为可能。</p>
+<div class="keypoint"><b>一句话总结硬件契约</b>：expect_tx 是软件下的「订单」，complete_tx 是硬件交的「货」，phase 翻转是「订单结清」的回执。订单和货都记在同一个 64-bit 字上，由硬件保证原子性与顺序。</div>
+
+<h3>6.4 try_wait 路径：等待的 warp 可以睡觉</h3>
+<p>软件自旋（<code>while(!atomicLoad(...));</code>）的代价是：等待 warp 持续占用调度器发射槽与 SMEM 带宽，挤占真正干活的 warp。mbarrier 提供两档等待：</p>
+<ul>
+  <li><code>test_wait</code>：纯查询，立即返回，适合「顺便看一眼」的场景；</li>
+  <li><code>try_wait</code>：PTX 明确其为<b>潜在阻塞指令</b>，带一个 suspendTimeLimit 参数——未完成时硬件可以把 warp <b>挂起（deschedule）</b>一段时间再复查，期间不发射任何指令。配合 <code>nanosleep</code> 退避，等待方几乎不消耗 SM 资源。</li>
+</ul>
+<div class="infer">挂起的具体实现（warp 状态机里的 sleep 态、唤醒由 phase 翻转事件触发还是定时复查）未公开。从 PTX 语义与 Hopper 微基准看，try_wait 的等待功耗/发射占用显著低于自旋，这是 CUTLASS 消费者循环统一使用 try_wait 的原因。</div>
+
+<h3>6.5 与 bar.sync 的硬件对比</h3>
+<div class="fig">
+<svg viewBox="0 0 860 300" role="img" aria-label="bar.sync 与 mbarrier 时间线对比">
+  <defs>
+    <pattern id="f4h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#f4f6fa"/><rect width="4" height="8" fill="#e2e7f0"/>
+    </pattern>
+    <marker id="f4a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#b3261e"/></marker>
+  </defs>
+  <rect x="640" y="14" width="12" height="12" rx="2" fill="#2456c4"/><text x="658" y="24" font-size="10" fill="#5a6272">计算</text>
+  <rect x="700" y="14" width="12" height="12" rx="2" fill="url(#f4h)" stroke="#c9d2e0"/><text x="718" y="24" font-size="10" fill="#5a6272">等待</text>
+  <rect x="760" y="14" width="4" height="12" fill="#2f9e63"/><text x="770" y="24" font-size="10" fill="#5a6272">arrive</text>
+
+  <text x="20" y="24" font-size="13" fill="#1a1f2e" font-weight="bold">bar.sync：到达即阻塞，最慢的 warp 决定所有人</text>
+  <text x="20" y="51" font-size="10" fill="#5a6272">warp 0</text>
+  <text x="20" y="73" font-size="10" fill="#5a6272">warp 1</text>
+  <text x="20" y="95" font-size="10" fill="#5a6272">warp 2</text>
+  <text x="20" y="117" font-size="10" fill="#5a6272">warp 3</text>
+  <rect x="100" y="40" width="200" height="14" rx="3" fill="#2456c4"/>
+  <rect x="300" y="40" width="170" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="100" y="62" width="260" height="14" rx="3" fill="#2456c4"/>
+  <rect x="360" y="62" width="110" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="100" y="84" width="320" height="14" rx="3" fill="#2456c4"/>
+  <rect x="420" y="84" width="50" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="100" y="106" width="370" height="14" rx="3" fill="#2456c4"/>
+  <line x1="470" y1="34" x2="470" y2="126" stroke="#b3261e" stroke-width="2" stroke-dasharray="5 3"/>
+  <rect x="480" y="40" width="140" height="14" rx="3" fill="#7d9bd8"/>
+  <rect x="480" y="62" width="140" height="14" rx="3" fill="#7d9bd8"/>
+  <rect x="480" y="84" width="140" height="14" rx="3" fill="#7d9bd8"/>
+  <rect x="480" y="106" width="140" height="14" rx="3" fill="#7d9bd8"/>
+  <text x="640" y="80" font-size="11" fill="#b3261e">全员到齐才放行</text>
+  <text x="640" y="98" font-size="10" fill="#5a6272">先到的 warp 空转</text>
+  <text x="20" y="146" font-size="11" fill="#2a3040">所有线程必须执行同一条 bar.sync；等待期间 warp 阻塞在屏障上，占用 CTA 的 16 个命名屏障资源之一。</text>
+
+  <text x="20" y="176" font-size="13" fill="#1a1f2e" font-weight="bold">mbarrier：arrive 发完就走，wait 可以挂起</text>
+  <text x="20" y="203" font-size="10" fill="#5a6272">producer</text>
+  <text x="20" y="225" font-size="10" fill="#5a6272">cons 0</text>
+  <text x="20" y="247" font-size="10" fill="#5a6272">cons 1</text>
+  <text x="20" y="269" font-size="10" fill="#5a6272">cons 2</text>
+  <rect x="100" y="192" width="200" height="14" rx="3" fill="#2456c4"/>
+  <rect x="300" y="192" width="340" height="14" rx="3" fill="#2456c4"/>
+  <rect x="298" y="188" width="4" height="22" fill="#2f9e63"/>
+  <rect x="100" y="214" width="160" height="14" rx="3" fill="#2456c4"/>
+  <rect x="260" y="214" width="210" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="480" y="214" width="160" height="14" rx="3" fill="#7d9bd8"/>
+  <rect x="100" y="236" width="160" height="14" rx="3" fill="#2456c4"/>
+  <rect x="260" y="236" width="210" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="480" y="236" width="160" height="14" rx="3" fill="#7d9bd8"/>
+  <rect x="100" y="258" width="160" height="14" rx="3" fill="#2456c4"/>
+  <rect x="260" y="258" width="210" height="14" fill="url(#f4h)" stroke="#c9d2e0" stroke-dasharray="3 2"/>
+  <rect x="480" y="258" width="160" height="14" rx="3" fill="#7d9bd8"/>
+  <line x1="470" y1="186" x2="470" y2="278" stroke="#2f9e63" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="660" y="222" font-size="11" fill="#1f7a49">数据就绪即放行</text>
+  <text x="660" y="240" font-size="10" fill="#5a6272">try_wait 挂起等待</text>
+  <text x="660" y="256" font-size="10" fill="#5a6272">不占发射槽</text>
+  <text x="20" y="292" font-size="11" fill="#2a3040">producer 在绿线处 arrive 后继续计算；consumer 的等待由硬件挂起，phase 翻转（数据到齐）后被唤醒。</text>
+</svg>
+</div>
+<p class="cap"><b>图 5</b> · 两种屏障的时间线对比。bar.sync 的放行条件是「线程到齐」，mbarrier 的放行条件是「线程到齐 + 字节到齐」，且到达方从不阻塞。</p>
+
+<div class="tablewrap"><table>
+  <tr><th>维度</th><th><code>bar.sync</code> / <code>__syncthreads()</code></th><th><code>mbarrier</code></th></tr>
+  <tr><td>硬件资源</td><td>每 CTA 16 个命名屏障（编号 0–15），全 CTA 共享</td><td>SMEM 中任意多个 64-bit 对象，数量只受 SMEM 容量限制</td></tr>
+  <tr><td>到达粒度</td><td>warp 聚合，全体线程（或指定线程数）</td><td>任意线程子集，count 可小到 1</td></tr>
+  <tr><td>到达行为</td><td>到达即阻塞</td><td>非阻塞，返回 token</td></tr>
+  <tr><td>等待行为</td><td>阻塞至全员到齐</td><td>test_wait 查询 / try_wait 可挂起，按 parity 等待</td></tr>
+  <tr><td>追踪异步拷贝</td><td>不能（需另配 wait_group）</td><td>tx-count 原生追踪，TMA 硬件自动记账</td></tr>
+  <tr><td>复用</td><td>隐式（下一轮 bar.sync）</td><td>phase 奇偶交替，免重新 init</td></tr>
+  <tr><td>作用域</td><td>CTA</td><td>CTA / cluster（shared::cluster + mapa 远程 arrive）</td></tr>
+  <tr><td>典型场景</td><td>BSP 式 tile 内同步、简单 kernel</td><td>TMA 流水线、warp specialization、持久化 kernel、cluster 协作</td></tr>
+</table></div>
+
+<h3>6.6 cluster 与更远：mbarrier 的跨 CTA 形态</h3>
+<p>Hopper 的 thread block cluster 把 mbarrier 的作用域扩展到 <code>shared::cluster</code>：屏障对象可以放在本 CTA 的 SMEM，而<b>其他 CTA 的线程通过 <code>mapa</code>（map address）指令拿到分布式共享内存（DSMEM）中的远端地址后直接 arrive</b>。TMA multicast（<code>cp.async.bulk.tensor…multicast::cluster</code>）一次向 cluster 内多个 CTA 的 SMEM 广播同一 tile，并分别向各 CTA 的 mbarrier 记账——「一份数据、多方等待」同样不需要线程参与搬运。初始化时需配 <code>fence.mbarrier_init.release.cluster</code> 保证跨 CTA 可见。</p>
+
+<h2 id="compare">7 · 与其他同步原语的对比</h2>
+<div class="tablewrap"><table>
+  <tr><th>原语</th><th>同步什么</th><th>参与者</th><th>追踪异步数据</th><th>到达/等待分离</th><th>一句话定位</th></tr>
+  <tr><td><code>__syncthreads()</code></td><td>线程执行点</td><td>CTA 全体</td><td>✗</td><td>✗</td><td>最简单的块内集合点</td></tr>
+  <tr><td><code>cp.async.wait_group</code></td><td>本线程发起的异步拷贝</td><td>发起线程自己</td><td>✓（仅自己的）</td><td>—</td><td>Ampere 的私有完成计数器（<a href="#cwg">§5</a>）</td></tr>
+  <tr><td><code>cuda::atomic</code> 自旋</td><td>任意软件约定</td><td>任意</td><td>需手动 fence</td><td>✓（手动）</td><td>灵活但慢：占发射槽、易错</td></tr>
+  <tr><td><code>cuda::barrier</code> / mbarrier</td><td>线程到达 + 事务字节</td><td>任意子集 / cluster</td><td>✓（硬件记账）</td><td>✓</td><td>异步流水线的标准基座</td></tr>
+  <tr><td><code>cluster.sync()</code></td><td>cluster 内全体线程</td><td>cluster 全体</td><td>✗</td><td>✗</td><td>跨 CTA 的 __syncthreads</td></tr>
+  <tr><td>wgmma 的 <code>commit/wait_group</code></td><td>异步 Tensor Core 计算</td><td>发起 warpgroup</td><td>✓（计算侧）</td><td>—</td><td>与 mbarrier 互补：管算不管搬</td></tr>
+</table></div>
+<p>注意最后一行：Hopper 上<b>搬运完成</b>靠 mbarrier 的 tx-count，<b>计算完成</b>靠 wgmma 自己的 wait_group，两套机制各管一段，在流水线里交替出现。Blackwell 的 tcgen05 则把 MMA 完成也接回 mbarrier（<code>tcgen05.commit…mbarrier::arrive::one</code>），趋势是「一切异步完成都汇入 mbarrier」。</p>
+
+<h2 id="traps">8 · 常见陷阱清单</h2>
+<div class="trapgrid">
+  <div class="trapcard">
+    <h4>1 · parity 记错 / 落后两轮</h4>
+    <p>parity 只有 1 bit，只能区分当前轮与上一轮。消费者若落后 producer 两轮以上，<code>try_wait.parity</code> 会把「新一轮」误判为「我等的轮已完成」。流水线深度（Stages）与 parity 推导 <code>(k / Stages) &amp; 1</code> 必须严格配套；用 CUTLASS <code>PipelineState</code> 可以免手算。</p>
+  </div>
+  <div class="trapcard">
+    <h4>2 · expect_tx 晚于拷贝发起</h4>
+    <p>若 TMA 的 complete_tx 先于 expect_tx 到达，tx-count 会短暂为负、phase 可能在字节声明前就满足完成条件，消费者读到未写完的数据。<b>顺序必须是：expect_tx → 发起拷贝</b>（或用 arrive.expect_tx 合并）。模拟器里可以故意反序操作观察后果。</p>
+  </div>
+  <div class="trapcard">
+    <h4>3 · init 的 count 与实际 arrive 数不符</h4>
+    <p>count 多了 → phase 永远不完成，死等；count 少了 → 提前翻转，数据竞态。warp specialization 下 full 屏障通常 count=1（producer 单线程 arrive + TMA tx），empty 屏障 count=consumer 线程数——两边都要数对。</p>
+  </div>
+  <div class="trapcard">
+    <h4>4 · 多线程同时 init / 未同步就使用</h4>
+    <p>init 必须由单线程执行，且其他线程首次 arrive/wait 前要保证初始化已可见（<code>__syncthreads()</code> 或 cluster fence）。对未 init 的 SMEM 地址执行 mbarrier 指令是未定义行为。</p>
+  </div>
+  <div class="trapcard">
+    <h4>5 · 忘记 fence.proxy.async</h4>
+    <p>mbarrier 的 release/acquire 覆盖的是 generic proxy 内的可见性。若线程先用普通 store 写了 SMEM（如初始化 tensor map、写 scale 因子），再让 TMA 去读，需要 <code>fence.proxy.async.shared::cta</code> 桥接两个代理；反方向（TMA 写、线程读）由 complete_tx 机制保证，无需额外 fence。</p>
+  </div>
+  <div class="trapcard">
+    <h4>6 · 对齐与复用纪律</h4>
+    <p>对象必须 8 字节对齐；dynamic SMEM 改作他用前先 <code>mbarrier.inval</code>；不要把 mbarrier 对象当普通 uint64 读写（布局未公开且会被硬件缓存/旁路）。arrive 返回的 token 只能用于同一对象。</p>
+  </div>
+  <div class="trapcard">
+    <h4>7 · 用 test_wait 写死自旋</h4>
+    <p><code>while(!test_wait(...));</code> 会退化成软件自旋，占满发射槽。消费者循环应使用 <code>try_wait</code>（可挂起），或自旋时插 <code>nanosleep</code> 退避。这正是 §6.4 的硬件能力存在的意义。</p>
+  </div>
+  <div class="trapcard">
+    <h4>8 · 跨 CTA 直接取地址</h4>
+    <p>cluster 场景下远端 CTA 的 SMEM 地址必须经 <code>mapa</code> 转换，直接拿本 CTA 的 shared 指针去 arrive 别的 CTA 的屏障是错误地址。TMA multicast 时每个目标 CTA 各自持有自己的 mbarrier。</p>
+  </div>
+  <div class="trapcard">
+    <h4>9 · 用 wait_group 等别人的拷贝</h4>
+    <p><code>cp.async.wait_group</code> 是私有账本：等另一个线程发起的 cp.async 永远「立即满足」，随后就是数据竞态。跨线程必须 <code>__syncthreads()</code>（Ampere）或改用 mbarrier（Hopper）。模拟器 §5.3 的「跨线程竞态演示」可复现。</p>
+  </div>
+</div>
+
+<h2 id="refs">9 · 参考资料</h2>
+<ol class="refs">
+  <li>NVIDIA <b>PTX ISA</b> §9.7.13「Parallel Synchronization and Communication Instructions: mbarrier」——指令语义、phase/tx-count 完成条件、内存序变体的权威来源。<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">docs.nvidia.com/cuda/parallel-thread-execution</a></li>
+  <li>NVIDIA <b>CUDA C++ Programming Guide</b>：Asynchronous Barrier、<code>memcpy_async</code> / <code>memcpy_async_tx</code>、Thread Block Cluster 章节。<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/">docs.nvidia.com/cuda/cuda-c-programming-guide</a></li>
+  <li>NVIDIA <b>Hopper Tuning Guide</b>：TMA、warp specialization、异步执行模型。<a href="https://docs.nvidia.com/cuda/hopper-tuning-guide/">docs.nvidia.com/cuda/hopper-tuning-guide</a></li>
+  <li><b>CUTLASS</b> <code>include/cutlass/pipeline/sm90_pipeline.hpp</code>：<code>PipelineTmaAsync</code> / <code>PipelineState</code> 的工业级实现，full/empty 屏障对与 parity 记账的范本。<a href="https://github.com/NVIDIA/cutlass">github.com/NVIDIA/cutlass</a></li>
+  <li><b>CCCL / libcudacxx</b>：<code>cuda::barrier</code> 扩展 API 文档。<a href="https://nvidia.github.io/cccl/libcudacxx/extended_api/synchronization_primitives/barrier.html">nvidia.github.io/cccl</a></li>
+  <li>Luo et al., <b>Benchmarking and Dissecting the Nvidia Hopper GPU Architecture</b>, arXiv:2402.13499——Hopper 同步原语与 TMA 的微基准测量。<a href="https://arxiv.org/abs/2402.13499">arxiv.org/abs/2402.13499</a></li>
+  <li>NVIDIA <b>PTX ISA</b> Data Movement and Conversion Instructions：<code>cp.async</code> / <code>cp.async.commit_group</code> / <code>cp.async.wait_group</code> / <code>cp.async.wait_all</code>——每线程私有 group、FIFO 完成序与阻塞语义的权威来源。</li>
+  <li><b>CUTLASS 2.x</b> <code>cp_async_sm80.h</code> 与 Ampere multistage pipeline：commit_group/wait_group 流水线的工业范式；与 3.x <code>PipelineTmaAsync</code> 对照阅读可见两代完成机制的切换。</li>
+  <li>本站相关报告：<a href="../pmpp/pmpp-c23-advanced-matmul.html">PMPP 第 23 章 · 高级 Matmul（Hopper 流水线）</a> · <a href="triton-cutlass-cute-dsl.html">Triton / CUTLASS / CuTe DSL 路线对比</a> · <a href="flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进</a></li>
+</ol>
+
+<footer>生成于 2026-12-09 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 指令语义以 PTX ISA 与官方文档为准，未公开的微架构细节已用「推断」框标注 · 模拟器为教学模型，时序非真实 cycle 级</footer>
+
+</main>
+
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  "use strict";
+
+  /* ================= 导航 scrollspy ================= */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll("#topnav a"));
+  var sections = navLinks.map(function (a) { return document.querySelector(a.getAttribute("href")); }).filter(Boolean);
+  function spy() {
+    var y = window.scrollY + 90, cur = sections[0];
+    for (var i = 0; i < sections.length; i++) { if (sections[i].offsetTop <= y) cur = sections[i]; }
+    navLinks.forEach(function (a) { a.classList.toggle("on", cur && a.getAttribute("href") === "#" + cur.id); });
+  }
+  window.addEventListener("scroll", spy, { passive: true });
+  spy();
+
+  /* ================= 模拟器 ================= */
+  var S = {
+    inited: false, phase: 0, pending: 0, expected: 0, tx: 0,
+    flips: 0, hist: [], step: 0, transfers: [], seqTimers: []
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var logEl = $("sim-log");
+
+  function log(msg, cls) {
+    S.step++;
+    var ln = document.createElement("div");
+    ln.className = "ln";
+    var st = document.createElement("span");
+    st.className = "step";
+    st.textContent = String(S.step).padStart(3, "0");
+    var body = document.createElement("span");
+    body.className = cls || "info";
+    body.textContent = msg;
+    ln.appendChild(st); ln.appendChild(body);
+    logEl.appendChild(ln);
+    while (logEl.childNodes.length > 220) logEl.removeChild(logEl.firstChild);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function render() {
+    var pb = $("phase-big");
+    $("phase-n").textContent = S.inited ? String(S.phase) : "–";
+    pb.classList.toggle("p1", S.phase === 1);
+    $("phase-parity").textContent = S.inited ? String(S.phase) : "–";
+    $("phase-hint").textContent = S.inited ? String(S.phase) : "–";
+    $("flip-count").textContent = String(S.flips);
+    $("f-pending").textContent = S.inited ? String(S.pending) : "–";
+    $("f-expected").textContent = S.inited ? String(S.expected) : "–";
+    var txEl = $("f-tx");
+    txEl.textContent = S.inited ? String(S.tx) : "–";
+    txEl.className = "v" + (S.inited ? (S.tx === 0 ? " zero" : (S.tx < 0 ? " hot" : " hot")) : "");
+    var fill = $("tx-fill");
+    var mag = Math.min(Math.abs(S.tx) / 1024, 1) * 100;
+    fill.style.width = (S.inited ? mag : 0) + "%";
+    fill.classList.toggle("neg", S.tx < 0);
+    var chip = $("status-chip");
+    if (!S.inited) { chip.textContent = "未初始化"; chip.className = "statuschip uninit"; }
+    else { chip.textContent = "phase " + S.phase + " 进行中 · 还差 " + S.pending + " 线程 / " + S.tx + " 字节"; chip.className = "statuschip"; }
+    var hist = $("phase-hist");
+    hist.innerHTML = '<span class="lbl">phase 历史</span>';
+    S.hist.slice(-14).forEach(function (p) {
+      var d = document.createElement("span");
+      d.className = "dot" + (p === 1 ? " p1" : "");
+      hist.appendChild(d);
+    });
+    $("btn-arrive").disabled = !S.inited;
+    $("btn-arrive-all").disabled = !S.inited || S.pending === 0;
+    $("btn-expect").disabled = !S.inited;
+    $("btn-arrive-expect").disabled = !S.inited;
+    $("btn-complete").disabled = !S.inited;
+    $("btn-trywait").disabled = !S.inited;
+    $("btn-testwait").disabled = !S.inited;
+    $("btn-inval").disabled = !S.inited;
+  }
+
+  function checkFlip() {
+    if (S.inited && S.pending === 0 && S.tx === 0) {
+      S.phase ^= 1; S.pending = S.expected; S.tx = 0; S.flips++;
+      S.hist.push(S.phase);
+      log("★ phase 完成条件满足（pending=0 且 tx=0）→ 硬件翻转 phase 至 " + S.phase + "，pending 重置为 " + S.expected + "，tx 清零", "flip");
+      var card = $("obj-card");
+      card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
+    }
+  }
+
+  function needInit() {
+    if (!S.inited) { log("对象未初始化：先执行 mbarrier.init（对未 init 地址操作是 UB）", "err"); return true; }
+    return false;
+  }
+
+  function doInit(count) {
+    cancelSeq();
+    S.inited = true; S.phase = 0; S.pending = count; S.expected = count; S.tx = 0;
+    S.flips = 0; S.hist = [0]; S.transfers = [];
+    $("tma-fill").style.width = "0%";
+    log("mbarrier.init [" + count + "] → pending=expected=" + count + ", tx=0, phase=0", "ok");
+    render();
+  }
+
+  function doArrive(n) {
+    if (needInit()) return;
+    n = n || 1;
+    if (S.pending < n) { log("arrive ×" + n + " 被拒绝：pending 只剩 " + S.pending + "（超额到达是 UB）", "err"); return; }
+    S.pending -= n;
+    log("mbarrier.arrive ×" + n + " → pending=" + S.pending + "（非阻塞，返回 token）", "ok");
+    checkFlip(); render();
+  }
+
+  function doExpect(bytes, alsoArrive) {
+    if (needInit()) return;
+    S.tx += bytes;
+    if (alsoArrive) {
+      if (S.pending === 0) { log("arrive.expect_tx 被拒绝：pending 已为 0", "err"); S.tx -= bytes; render(); return; }
+      S.pending--;
+      log("mbarrier.arrive.expect_tx [" + bytes + "] → pending=" + S.pending + ", tx=" + S.tx, "ok");
+    } else {
+      log("mbarrier.expect_tx [" + bytes + "] → tx-count=" + S.tx + "（订单已下）", "ok");
+    }
+    if ($("auto-tma").checked) startTransfer(bytes);
+    checkFlip(); render();
+  }
+
+  function doComplete(bytes, byHardware) {
+    if (needInit()) return;
+    S.tx -= bytes;
+    log((byHardware ? "TMA 硬件 complete_tx [" : "mbarrier.complete_tx [") + bytes + "] → tx-count=" + S.tx + (S.tx < 0 ? "（为负：complete 先于 expect，危险顺序！）" : ""), byHardware ? "tma" : (S.tx < 0 ? "warn" : "ok"));
+    checkFlip(); render();
+  }
+
+  function doWait(parity, blocking) {
+    if (needInit()) return;
+    var done = S.phase !== parity;
+    var name = blocking ? "try_wait" : "test_wait";
+    if (done) log("mbarrier." + name + ".parity(" + parity + ") → true：parity " + parity + " 的 phase 已完成（当前 phase=" + S.phase + "）", "ok");
+    else log("mbarrier." + name + ".parity(" + parity + ") → false：仍在 phase " + S.phase + (blocking ? "（真实硬件上 warp 会被挂起片刻再复查）" : "（立即返回，不挂起）"), "warn");
+    render();
+  }
+
+  function doInval() {
+    if (needInit()) return;
+    cancelSeq();
+    S.inited = false; S.transfers = [];
+    $("tma-fill").style.width = "0%";
+    log("mbarrier.inval → 对象作废，SMEM 可改作他用", "warn");
+    render();
+  }
+
+  /* 自动 TMA：expect_tx 后延迟 complete_tx */
+  function startTransfer(bytes) {
+    S.transfers.push({ bytes: bytes, t0: performance.now(), dur: 1500 });
+    log("TMA 引擎收到搬运任务：" + bytes + " 字节（~1.5s 后硬件自动 complete_tx）", "tma");
+  }
+  setInterval(function () {
+    if (!S.transfers.length) { $("tma-fill").style.width = "0%"; return; }
+    var now = performance.now(), prog = 0, finished = [];
+    S.transfers.forEach(function (t) {
+      var p = Math.min((now - t.t0) / t.dur, 1);
+      prog = Math.max(prog, p);
+      if (p >= 1) finished.push(t);
+    });
+    $("tma-fill").style.width = (prog * 100) + "%";
+    finished.forEach(function (t) {
+      S.transfers.splice(S.transfers.indexOf(t), 1);
+      if (S.inited) doComplete(t.bytes, true);
+    });
+    if (!S.transfers.length) $("tma-fill").style.width = "0%";
+  }, 80);
+
+  /* 预设脚本 */
+  function cancelSeq() { S.seqTimers.forEach(clearTimeout); S.seqTimers = []; }
+  function seq(steps) {
+    cancelSeq();
+    var t = 0;
+    steps.forEach(function (s) { t += s[0]; S.seqTimers.push(setTimeout(s[1], t)); });
+  }
+  function preset(name) {
+    if (!name) return;
+    resetSim(true);
+    if (name === "tma") {
+      seq([
+        [200, function () { setStepper("init-count", 1); doInit(1); }],
+        [700, function () { setStepper("tx-bytes", 128); doExpect(128, false); }],
+        [600, function () { doArrive(1); }],
+        [1800, function () { doWait(0, true); }],
+        [600, function () { log("演示结束：消费者此刻可安全读取 SMEM 数据。试试再 expect_tx+arrive 进入 phase 1", "info"); }]
+      ]);
+    } else if (name === "multi") {
+      seq([
+        [200, function () { setStepper("init-count", 4); doInit(4); }],
+        [600, function () { doArrive(1); }],
+        [500, function () { doArrive(1); }],
+        [500, function () { doWait(0, false); }],
+        [500, function () { doArrive(1); }],
+        [500, function () { doArrive(1); }],
+        [600, function () { doWait(0, true); }],
+        [500, function () { log("演示结束：4 个线程到达即翻转，无需任何字节事务（纯线程屏障用法）", "info"); }]
+      ]);
+    } else if (name === "twophase") {
+      seq([
+        [200, function () { setStepper("init-count", 1); doInit(1); }],
+        [600, function () { doArrive(1); }],
+        [700, function () { doWait(0, true); }],
+        [700, function () { log("第二轮：同一对象，无需重新 init —— 这就是 phase 复用", "info"); doArrive(1); }],
+        [700, function () { doWait(1, true); }],
+        [600, function () { log("演示结束：两轮 parity 依次为 0、1；等待方每轮切换 parity 即可", "info"); }]
+      ]);
+    }
+  }
+
+  function resetSim(quiet) {
+    cancelSeq();
+    S.inited = false; S.phase = 0; S.pending = 0; S.expected = 0; S.tx = 0;
+    S.flips = 0; S.hist = []; S.transfers = [];
+    $("tma-fill").style.width = "0%";
+    if (!quiet) log("—— 重置：对象回到未初始化状态 ——", "info");
+    render();
+  }
+
+  /* 控件绑定 */
+  function stepperVal(id) { return parseInt($(id).textContent, 10); }
+  function setStepper(id, v) { $(id).textContent = String(v); }
+  function bindStepper(outId, decId, incId, min, max, step) {
+    $(decId).addEventListener("click", function () { setStepper(outId, Math.max(min, stepperVal(outId) - step)); });
+    $(incId).addEventListener("click", function () { setStepper(outId, Math.min(max, stepperVal(outId) + step)); });
+  }
+  bindStepper("init-count", "init-dec", "init-inc", 1, 16, 1);
+  bindStepper("tx-bytes", "tx-dec", "tx-inc", 0, 4096, 128);
+
+  $("btn-init").addEventListener("click", function () { doInit(stepperVal("init-count")); });
+  $("btn-arrive").addEventListener("click", function () { doArrive(1); });
+  $("btn-arrive-all").addEventListener("click", function () { doArrive(S.pending); });
+  $("btn-expect").addEventListener("click", function () { doExpect(stepperVal("tx-bytes"), false); });
+  $("btn-arrive-expect").addEventListener("click", function () { doExpect(stepperVal("tx-bytes"), true); });
+  $("btn-complete").addEventListener("click", function () { doComplete(stepperVal("tx-bytes"), false); });
+  $("btn-trywait").addEventListener("click", function () { doWait(parseInt($("wait-parity").value, 10), true); });
+  $("btn-testwait").addEventListener("click", function () { doWait(parseInt($("wait-parity").value, 10), false); });
+  $("btn-inval").addEventListener("click", doInval);
+  $("sim-reset").addEventListener("click", function () { $("sim-preset").value = ""; resetSim(false); });
+  $("sim-preset").addEventListener("change", function () { preset(this.value); });
+
+  log("欢迎来到 mbarrier 模拟器。先执行 ① init，或从右上角预设选一个一键演示。", "info");
+  render();
+
+  /* ================= 流水线动画 ================= */
+  var P = { stages: 3, tcopy: 80, tcomp: 100, tiles: 12, speed: 1, playing: false, t: 0, showWaits: true };
+  var STAGE_COLORS = ["#2456c4", "#e8862a", "#2f9e63", "#8e44ad", "#163a86", "#b05f0d"];
+  var sched = null, rafId = null, lastTs = null;
+
+  function buildSchedule() {
+    var K = P.tiles, Sg = P.stages, tc = P.tcopy, tm = P.tcomp;
+    var prod = [], cons = [], pEnd = 0, cEnd = 0;
+    for (var k = 0; k < K; k++) {
+      var ps = Math.max(pEnd, k < Sg ? 0 : cons[k - Sg].e);
+      var pe = ps + tc;
+      var cs = Math.max(cEnd, pe);
+      var ce = cs + tm;
+      prod.push({ k: k, s: k % Sg, st: ps, e: pe });
+      cons.push({ k: k, s: k % Sg, st: cs, e: ce });
+      pEnd = pe; cEnd = ce;
+    }
+    var makespan = Math.max(pEnd, cEnd);
+    var occ = [];
+    for (var s = 0; s < Sg; s++) occ.push([]);
+    prod.forEach(function (p, i) { occ[p.s].push({ st: p.e, e: cons[i].e, k: p.k }); });
+    sched = { prod: prod, cons: cons, occ: occ, makespan: makespan };
+  }
+
+  function idleGaps(list, makespan) {
+    var gaps = [], cur = 0;
+    list.forEach(function (b) { if (b.st > cur + 0.5) gaps.push({ st: cur, e: b.st }); cur = b.e; });
+    if (cur < makespan - 0.5) gaps.push({ st: cur, e: makespan });
+    return gaps;
+  }
+
+  function renderGantt() {
+    var g = $("gantt");
+    g.innerHTML = "";
+    var ms = sched.makespan;
+    function pct(v) { return (v / ms * 100) + "%"; }
+    function row(label) {
+      var r = document.createElement("div"); r.className = "grow";
+      var l = document.createElement("div"); l.className = "rlabel"; l.textContent = label;
+      var tr = document.createElement("div"); tr.className = "track";
+      r.appendChild(l); r.appendChild(tr); g.appendChild(r);
+      return tr;
+    }
+    function addBlk(tr, st, e, cls, color, text) {
+      var b = document.createElement("div");
+      b.className = "blk " + cls;
+      b.style.left = pct(st); b.style.width = pct(e - st);
+      if (color) b.style.background = color;
+      b.textContent = text || "";
+      b.dataset.st = st; b.dataset.e = e;
+      tr.appendChild(b);
+      return b;
+    }
+    var trP = row("TMA 引擎");
+    if (P.showWaits) idleGaps(sched.prod, ms).forEach(function (gp) { addBlk(trP, gp.st, gp.e, "idle", null, ""); });
+    sched.prod.forEach(function (b) { addBlk(trP, b.st, b.e, "copy", STAGE_COLORS[b.s], "t" + b.k); });
+    var trC = row("Consumer");
+    if (P.showWaits) idleGaps(sched.cons, ms).forEach(function (gp) { addBlk(trC, gp.st, gp.e, "idle", null, ""); });
+    sched.cons.forEach(function (b) { addBlk(trC, b.st, b.e, "comp", STAGE_COLORS[b.s], "t" + b.k); });
+    for (var s = 0; s < P.stages; s++) {
+      var trS = row("stage " + s + " 缓冲");
+      sched.occ[s].forEach(function (o) { addBlk(trS, o.st, o.e, "occ", STAGE_COLORS[s], "t" + o.k); });
+    }
+    var ph = document.createElement("div");
+    ph.className = "playhead"; ph.id = "playhead"; ph.style.left = "110px";
+    g.appendChild(ph);
+    g.style.paddingLeft = "0";
+    /* playhead 定位：相对整个 gantt（含 label 列） */
+    positionPlayhead();
+
+    var axis = $("gantt-axis");
+    axis.innerHTML = "";
+    for (var i = 0; i <= 4; i++) {
+      var sp = document.createElement("span");
+      sp.textContent = Math.round(ms * i / 4);
+      axis.appendChild(sp);
+    }
+    var chips = $("stage-chips");
+    chips.innerHTML = "";
+    for (var s2 = 0; s2 < P.stages; s2++) {
+      var c = document.createElement("span");
+      c.className = "schip"; c.id = "schip-" + s2;
+      c.innerHTML = "stage " + s2 + " · <b>empty</b>";
+      c.style.borderLeft = "4px solid " + STAGE_COLORS[s2];
+      chips.appendChild(c);
+    }
+    $("st-makespan").innerHTML = ms + " <small>单位时间</small>";
+    var util = P.tiles * P.tcomp / ms * 100;
+    $("st-util").innerHTML = util.toFixed(1) + " <small>%</small>";
+    var sp2 = P.tiles * (P.tcopy + P.tcomp) / ms;
+    $("st-speedup").innerHTML = sp2.toFixed(2) + " <small>×</small>";
+    updateLive();
+  }
+
+  function trackGeom() {
+    var tr = document.querySelector("#gantt .track");
+    if (!tr) return null;
+    var gr = $("gantt").getBoundingClientRect();
+    var r = tr.getBoundingClientRect();
+    return { left: r.left - gr.left, width: r.width };
+  }
+
+  function positionPlayhead() {
+    var ph = $("playhead");
+    if (!ph || !sched) return;
+    var geo = trackGeom();
+    if (!geo) return;
+    ph.style.left = (geo.left + P.t / sched.makespan * geo.width) + "px";
+  }
+
+  function updateLive() {
+    if (!sched) return;
+    $("st-time").innerHTML = Math.round(P.t) + " <small>单位时间</small>";
+    positionPlayhead();
+    document.querySelectorAll("#gantt .blk").forEach(function (b) {
+      if (b.classList.contains("idle")) return;
+      var st = parseFloat(b.dataset.st), e = parseFloat(b.dataset.e);
+      b.classList.toggle("live", P.t >= st && P.t < e);
+    });
+    for (var s = 0; s < P.stages; s++) {
+      var chip = $("schip-" + s);
+      if (!chip) continue;
+      var full = sched.occ[s].some(function (o) { return P.t >= o.st && P.t < o.e; });
+      var busy = sched.prod.some(function (p) { return p.s === s && P.t >= p.st && P.t < p.e; });
+      chip.className = "schip" + (full ? " full" : (busy ? " busy" : ""));
+      chip.innerHTML = "stage " + s + " · <b>" + (full ? "full=1 数据就绪" : (busy ? "TMA 写入中" : "empty=1 可填充")) + "</b>";
+      chip.style.borderLeft = "4px solid " + STAGE_COLORS[s];
+    }
+  }
+
+  function tick(ts) {
+    rafId = null;
+    if (!P.playing) { lastTs = null; return; }
+    if (lastTs == null) lastTs = ts;
+    var dt = (ts - lastTs) / 1000;
+    lastTs = ts;
+    P.t += dt * 60 * P.speed;
+    if (P.t >= sched.makespan) {
+      P.t = sched.makespan; P.playing = false;
+      $("pipe-play").textContent = "▶ 播放";
+      updateLive();
+      return;
+    }
+    updateLive();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function setPlaying(on) {
+    P.playing = on;
+    $("pipe-play").textContent = on ? "⏸ 暂停" : "▶ 播放";
+    if (on) {
+      if (P.t >= sched.makespan) P.t = 0;
+      lastTs = null;
+      if (rafId == null) rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function rebuild() {
+    buildSchedule();
+    P.t = 0;
+    renderGantt();
+    if (P.playing) { lastTs = null; if (rafId == null) rafId = requestAnimationFrame(tick); }
+  }
+
+  $("pipe-play").addEventListener("click", function () { setPlaying(!P.playing); });
+  $("pipe-restart").addEventListener("click", function () { P.t = 0; updateLive(); setPlaying(true); });
+  $("pipe-speed").addEventListener("input", function () { P.speed = parseFloat(this.value); $("pipe-speed-out").textContent = P.speed + "×"; });
+  $("pipe-stages").addEventListener("change", function () { P.stages = parseInt(this.value, 10); rebuild(); });
+  $("pipe-tcopy").addEventListener("input", function () { P.tcopy = parseInt(this.value, 10); $("pipe-tcopy-out").textContent = this.value; rebuild(); });
+  $("pipe-tcomp").addEventListener("input", function () { P.tcomp = parseInt(this.value, 10); $("pipe-tcomp-out").textContent = this.value; rebuild(); });
+  $("pipe-waits").addEventListener("change", function () { P.showWaits = this.checked; rebuild(); });
+  $("pipe-tiles-dec").addEventListener("click", function () { P.tiles = Math.max(6, P.tiles - 2); $("pipe-tiles").textContent = P.tiles; rebuild(); });
+  $("pipe-tiles-inc").addEventListener("click", function () { P.tiles = Math.min(24, P.tiles + 2); $("pipe-tiles").textContent = P.tiles; rebuild(); });
+  window.addEventListener("resize", positionPlayhead);
+
+  rebuild();
+  setPlaying(true);
+
+  /* ================= cp.async group 记分板模拟器 ================= */
+  function cgNewTh() { return { open: [], groups: [], waiter: null }; }
+  var CG = { sel: 0, step: 0, gseq: 0, race: null, seqTimers: [], th: [cgNewTh(), cgNewTh()] };
+  var cgLogEl = $("cg-log");
+
+  function cgLog(msg, cls) {
+    CG.step++;
+    var ln = document.createElement("div"); ln.className = "ln";
+    var st = document.createElement("span"); st.className = "step";
+    st.textContent = String(CG.step).padStart(3, "0");
+    var body = document.createElement("span"); body.className = cls || "info";
+    body.textContent = msg;
+    ln.appendChild(st); ln.appendChild(body); cgLogEl.appendChild(ln);
+    while (cgLogEl.childNodes.length > 220) cgLogEl.removeChild(cgLogEl.firstChild);
+    cgLogEl.scrollTop = cgLogEl.scrollHeight;
+  }
+
+  function cgRender() {
+    for (var i = 0; i < 2; i++) {
+      var t = CG.th[i];
+      $("cg-lane-" + i).classList.toggle("sel", i === CG.sel);
+      var op = $("cg-open-" + i);
+      op.innerHTML = '<span class="olbl">open group（未提交的 cp.async）</span>';
+      t.open.forEach(function (b) {
+        var c = document.createElement("span"); c.className = "opchip"; c.textContent = b + "B";
+        op.appendChild(c);
+      });
+      var fifo = $("cg-fifo-" + i);
+      fifo.innerHTML = "";
+      if (!t.groups.length) {
+        fifo.innerHTML = '<div class="cg-empty">FIFO 空（没有已提交的 group）</div>';
+      } else {
+        t.groups.forEach(function (g, gi) {
+          var card = document.createElement("div");
+          card.className = "gcard" + (gi === 0 ? " head" : "");
+          var pct = Math.round((1 - g.remaining / g.total) * 100);
+          card.innerHTML = '<div class="ghd"><span><b>' + g.name + '</b> · ' + g.ops + ' 笔' +
+            (gi === 0 ? ' · 队头' : '') + '</span><span>剩 ' + g.remaining + '/' + g.total + 'B</span></div>' +
+            '<div class="gbar"><i style="width:' + pct + '%"></i></div>';
+          fifo.appendChild(card);
+        });
+      }
+      var stat = $("cg-stat-" + i);
+      stat.innerHTML = "";
+      function badge(txt, cls) {
+        var b = document.createElement("span"); b.className = "cg-badge" + (cls ? " " + cls : "");
+        b.textContent = txt; stat.appendChild(b);
+      }
+      badge("未完成 group = " + t.groups.length);
+      if (t.open.length) badge("open 组 " + t.open.length + " 笔待 commit");
+      if (t.waiter) badge("wait_group " + t.waiter.n + " 阻塞中…", "wait");
+      if (CG.race === i) badge("曾发生跨线程竞态", "race");
+    }
+  }
+
+  function cgIssue(n) {
+    var t = CG.th[CG.sel], b = parseInt($("cg-bytes").textContent, 10);
+    for (var i = 0; i < n; i++) t.open.push(b);
+    cgLog("thread " + CG.sel + ": cp.async ×" + n + "（每笔 " + b + "B）→ 记入 open group，线程立即继续", "ok");
+    cgRender();
+  }
+
+  function cgCommit() {
+    var t = CG.th[CG.sel];
+    if (!t.open.length) { cgLog("thread " + CG.sel + ": commit_group 时 open group 为空 → 不产生 group（no-op）", "warn"); return; }
+    var total = t.open.reduce(function (a, b) { return a + b; }, 0);
+    var g = { name: "g" + (CG.gseq++), ops: t.open.length, total: total, remaining: total, t0: null, dur: 700 + total * 3 };
+    t.groups.push(g); t.open = [];
+    cgLog("thread " + CG.sel + ": commit_group → " + g.name + " 封组入私有 FIFO（" + g.ops + " 笔 / " + total + "B），FIFO 深度 = " + t.groups.length, "ok");
+    cgRender();
+  }
+
+  function cgWait(n, label) {
+    var t = CG.th[CG.sel];
+    if (t.groups.length <= n) {
+      cgLog("thread " + CG.sel + ": " + label + " → 立即满足（未完成 group " + t.groups.length + " ≤ " + n + "）", "ok");
+      t.waiter = null;
+    } else {
+      t.waiter = { n: n };
+      cgLog("thread " + CG.sel + ": " + label + " → 未完成 group " + t.groups.length + " > " + n + "，warp stall（阻塞，不可挂起）", "warn");
+    }
+    cgRender();
+  }
+
+  function cgRaceCheck(me) {
+    var other = 1 - me, o = CG.th[other];
+    if (o.groups.length > 0) {
+      CG.race = me;
+      cgLog("数据竞态：thread " + other + " 还有 " + o.groups.length + " 个组未完成，但 thread " + me + " 的 wait_group 根本看不到它们 → 读到未写完的数据！", "err");
+    } else {
+      cgLog("thread " + other + " 的拷贝也已完成后本次读取才安全——但跨线程可见性仍需 __syncthreads() 保证", "warn");
+    }
+    cgRender();
+  }
+
+  function cgRace() {
+    var me = CG.sel;
+    cgLog("—— 跨线程竞态演示：thread " + me + " 执行 wait_all 后立刻读 tile ——", "info");
+    var t = CG.th[me];
+    if (t.groups.length === 0) {
+      cgLog("thread " + me + ": wait_all 立即满足（自己的 FIFO 是空的）", "ok");
+      cgRaceCheck(me);
+    } else {
+      t.waiter = { n: 0, race: me };
+      cgLog("thread " + me + ": wait_all 阻塞（自己还有 " + t.groups.length + " 个组）…完成后再检查对方", "warn");
+      cgRender();
+    }
+  }
+
+  setInterval(function () {
+    var now = performance.now(), dirty = false;
+    for (var i = 0; i < 2; i++) {
+      var t = CG.th[i];
+      if ($("cg-auto").checked && t.groups.length) {
+        var head = t.groups[0];
+        if (head.t0 == null) head.t0 = now;
+        var p = Math.min((now - head.t0) / head.dur, 1);
+        head.remaining = Math.round(head.total * (1 - p));
+        dirty = true;
+        if (p >= 1) {
+          t.groups.shift();
+          cgLog("thread " + i + ": " + head.name + " 完成，FIFO 队头出队（顺序完成，后面的组才能被认定）", "tma");
+        }
+      }
+      if (t.waiter && t.groups.length <= t.waiter.n) {
+        var w = t.waiter; t.waiter = null; dirty = true;
+        cgLog("thread " + i + ": wait_group " + w.n + " 满足（未完成 group = " + t.groups.length + "），warp 恢复", "ok");
+        if (w.race != null) cgRaceCheck(w.race);
+      }
+    }
+    if (dirty) cgRender();
+  }, 90);
+
+  function cgCancelSeq() { CG.seqTimers.forEach(clearTimeout); CG.seqTimers = []; }
+  function cgSeq(steps) {
+    cgCancelSeq();
+    var t = 0;
+    steps.forEach(function (s) { t += s[0]; CG.seqTimers.push(setTimeout(s[1], t)); });
+  }
+  function cgSetSel(v) { CG.sel = v; $("cg-thread").value = String(v); cgRender(); }
+  function cgReset(quiet) {
+    cgCancelSeq();
+    CG.th = [cgNewTh(), cgNewTh()]; CG.gseq = 0; CG.race = null;
+    if (!quiet) cgLog("—— 重置：两个线程的 scoreboard 清空 ——", "info");
+    cgRender();
+  }
+  function cgPreset(name) {
+    if (!name) return;
+    cgReset(true);
+    if (name === "pipe") {
+      cgSeq([
+        [200, function () { cgSetSel(0); cgIssue(4); cgCommit(); }],
+        [500, function () { cgIssue(4); cgCommit(); }],
+        [500, function () { cgIssue(4); cgCommit(); }],
+        [400, function () { setStepper("cg-n", 2); cgWait(2, "wait_group 2"); }],
+        [300, function () { cgLog("油门原理：3 个组在飞，允许 2 个未完成 ⇒ 队头（tile 0）必须已完成才能放行", "info"); }],
+        [2200, function () { cgLog("队头完成后 wait_group 2 放行：tile 0 可算，tile 1/2 仍在搬 → 拷贝与计算重叠", "info"); cgIssue(4); cgCommit(); }],
+        [600, function () { cgLog("演示结束：N = Stages−1 就是 Ampere 流水线的油门；N=0 退化为串行", "info"); }]
+      ]);
+    } else if (name === "race") {
+      cgSeq([
+        [200, function () { cgSetSel(0); cgIssue(4); cgCommit(); }],
+        [400, function () { cgLog("thread 0 的 64B 还在路上。现在换 thread 1 去「等」它——", "info"); cgSetSel(1); }],
+        [600, function () { cgRace(); }],
+        [800, function () { cgLog("结论：私有账本等不了别人的拷贝。Ampere 靠 __syncthreads() 补，Hopper 靠 mbarrier 根治", "info"); }]
+      ]);
+    }
+  }
+
+  $("cg-thread").addEventListener("change", function () { CG.sel = parseInt(this.value, 10); cgRender(); });
+  bindStepper("cg-bytes", "cg-bytes-dec", "cg-bytes-inc", 16, 256, 16);
+  bindStepper("cg-n", "cg-n-dec", "cg-n-inc", 0, 4, 1);
+  $("cg-issue").addEventListener("click", function () { cgIssue(1); });
+  $("cg-issue4").addEventListener("click", function () { cgIssue(4); });
+  $("cg-commit").addEventListener("click", cgCommit);
+  $("cg-wait").addEventListener("click", function () { cgWait(parseInt($("cg-n").textContent, 10), "wait_group " + $("cg-n").textContent); });
+  $("cg-waitall").addEventListener("click", function () { cgWait(0, "wait_all"); });
+  $("cg-manual").addEventListener("click", function () {
+    var t = CG.th[CG.sel];
+    if (!t.groups.length) { cgLog("thread " + CG.sel + ": FIFO 空，没有可完成的队头组", "warn"); return; }
+    var g = t.groups.shift();
+    cgLog("thread " + CG.sel + ": 手动完成队头组 " + g.name + "（关闭自动引擎时的调试手段）", "tma");
+    cgRender();
+  });
+  $("cg-race").addEventListener("click", cgRace);
+  $("cg-reset").addEventListener("click", function () { $("cg-preset").value = ""; cgReset(false); });
+  $("cg-preset").addEventListener("change", function () { cgPreset(this.value); });
+
+  cgLog("欢迎来到 group 记分板模拟器：两个线程各有一本私有账。先 cp.async → commit_group，再 wait_group 观察阻塞。", "info");
+  cgRender();
+})();
+</script>
+</body>
+</html>
