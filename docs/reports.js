@@ -381,6 +381,15 @@ var REPORTS = [
     "group": "misc"
   },
   {
+    "slug": "misc/fa3-fa4-fp8",
+    "title": "FA3 / FA4 FP8 实现全解：布局、量化与流水的两次换代（含三个交互实验）",
+    "date": "2026-12-10",
+    "paper": "FlashAttention-3（arXiv:2407.08608 §3.3）· FlashAttention-4（arXiv:2603.05451）· hopper/softmax.h 与 flash_attn/cute/ 源码",
+    "arxiv": "https://arxiv.org/abs/2407.08608",
+    "repo": "https://github.com/Dao-AILab/flash-attention（main，2026-12-10 抓取）",
+    "group": "misc"
+  },
+  {
     "slug": "misc/triton-cutlass-cute-dsl",
     "title": "GPU Kernel 三条开发路线对比：Triton JIT、CUTLASS C++ 模板与 CuTe DSL",
     "date": "2026-10-20",
@@ -666,6 +675,14 @@ var REPORTS = [
     "date": "2026-12-04",
     "paper": "Hwu, Kirk & El Hajj《Programming Massively Parallel Processors》第 5 版 第 25 章（Conclusion）",
     "group": "pmpp"
+  },
+  {
+    "slug": "deepgemm/deepgemm-hopper-fp8",
+    "title": "DeepGEMM Hopper FP8 GEMM 全细节：warp 特化、mbarrier 流水线、WGMMA 与两级累加",
+    "date": "2026-12-10",
+    "paper": "DeepGEMM 源码 (本地 ../DeepGEMM)",
+    "repo": "https://github.com/deepseek-ai/DeepGEMM",
+    "group": "deepgemm"
   }
 ];
 
@@ -751,9 +768,11 @@ var TOPICS = [
     "hub": "hub/hardware.html",
     "collections": [
       { "name": "FlashAttention v1→v4 演进", "slugs": ["misc/flash-attention-v1-to-v4"] },
+      { "name": "FA3 / FA4 FP8 实现全解", "slugs": ["misc/fa3-fa4-fp8"] },
       { "name": "Flash-DWC：Depthwise 卷积上 Tensor Core", "slugs": ["misc/flash-dwc-tensor-core"] },
       { "name": "Kernel 开发路线对比", "slugs": ["misc/triton-cutlass-cute-dsl"] },
       { "name": "mbarrier：异步屏障与硬件实现", "slugs": ["misc/mbarrier"] },
+      { "name": "DeepGEMM：Hopper FP8 GEMM 全细节", "group": "deepgemm" },
       { "name": "Verilog 速成", "slugs": ["misc/verilog-crash-course"] }
     ]
   },

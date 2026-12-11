@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FA3 / FA4 FP8 实现全解：布局、量化与流水的两次换代</title>
+<style>
+:root{
+  --bg0:#07090d; --bg1:#0d1219; --bg2:#141c27; --bg3:#1b2532;
+  --ink:#e9f0f8; --muted:#9db0c4; --dim:#6b7f94;
+  --hop:#ffb454; --bla:#8fd400; --fp8:#ff2d78; --tmem:#22d3ee; --soft:#c084fc;
+  --ok:#3ddc84; --warn:#ffb454; --danger:#ff5449; --info:#4da3ff;
+  --line:#243244; --line2:#31435a;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"Avenir Next","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{
+  background:var(--bg0);color:var(--ink);font-family:var(--sans);
+  font-size:16px;line-height:1.75;overflow-x:hidden;
+  scrollbar-color:var(--line2) var(--bg1);scrollbar-width:thin;
+}
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-track{background:var(--bg1)}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--tmem),var(--fp8));border-radius:6px;border:2px solid var(--bg1)}
+::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,var(--bla),var(--hop))}
+::selection{background:rgba(255,45,120,.35)}
+a{color:var(--tmem);text-decoration:none}
+a:hover{text-decoration:underline}
+code,.mono{font-family:var(--mono)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 26px}
+
+/* ---------- nav ---------- */
+nav{
+  position:fixed;top:0;left:0;right:0;z-index:60;height:60px;
+  background:rgba(7,9,13,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+}
+nav .wrap{display:flex;align-items:center;gap:20px;height:60px;max-width:1280px}
+.brand{font-family:var(--mono);font-weight:700;font-size:15px;letter-spacing:.08em;white-space:nowrap;
+  background:linear-gradient(90deg,var(--tmem),var(--fp8) 55%,var(--bla));-webkit-background-clip:text;background-clip:text;color:transparent}
+.navlinks{display:flex;gap:4px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
+.navlinks::-webkit-scrollbar{display:none}
+.navlinks a{
+  color:var(--muted);font-size:13.5px;padding:6px 11px;border-radius:8px;white-space:nowrap;
+  border:1px solid transparent;transition:all .18s;
+}
+.navlinks a:hover{color:var(--ink);text-decoration:none;background:var(--bg2)}
+.navlinks a.on{color:var(--ink);background:var(--bg3);border-color:var(--line2)}
+#prog{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:linear-gradient(90deg,var(--tmem),var(--fp8),var(--bla))}
+
+/* ---------- hero ---------- */
+header{position:relative;padding:132px 0 74px;overflow:hidden;border-bottom:1px solid var(--line)}
+#stars{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
+.aurora{position:absolute;inset:-20%;pointer-events:none;filter:blur(70px);opacity:.5;
+  background:
+   radial-gradient(38% 42% at 18% 30%,rgba(34,211,238,.30),transparent 70%),
+   radial-gradient(34% 40% at 78% 22%,rgba(255,45,120,.24),transparent 70%),
+   radial-gradient(40% 46% at 55% 78%,rgba(143,212,0,.18),transparent 70%);
+  animation:drift 26s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate3d(-3%,-2%,0) rotate(-2deg)}to{transform:translate3d(3%,3%,0) rotate(2deg)}}
+.grain{position:absolute;inset:0;pointer-events:none;opacity:.05;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+header .wrap{position:relative;z-index:2}
+.kicker{font-family:var(--mono);font-size:12.5px;letter-spacing:.22em;color:var(--fp8);text-transform:uppercase;margin-bottom:16px}
+h1{font-size:clamp(30px,4.6vw,52px);line-height:1.22;font-weight:800;letter-spacing:-.01em;max-width:900px}
+h1 .g1{background:linear-gradient(92deg,var(--hop),var(--fp8));-webkit-background-clip:text;background-clip:text;color:transparent}
+h1 .g2{background:linear-gradient(92deg,var(--tmem),var(--bla));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{margin-top:18px;max-width:820px;color:var(--muted);font-size:16.5px}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.chip{font-family:var(--mono);font-size:12.5px;padding:7px 13px;border-radius:999px;border:1px solid var(--line2);
+  background:rgba(20,28,39,.7);color:var(--ink)}
+.chip b{font-weight:700}
+.chip.c1 b{color:var(--hop)}.chip.c2 b{color:var(--fp8)}.chip.c3 b{color:var(--tmem)}.chip.c4 b{color:var(--bla)}.chip.c5 b{color:var(--soft)}
+
+/* ---------- sections ---------- */
+section{padding:74px 0;border-bottom:1px solid var(--line);position:relative}
+.sec-no{font-family:var(--mono);font-size:12.5px;letter-spacing:.2em;color:var(--dim);margin-bottom:10px}
+h2{font-size:clamp(23px,3vw,33px);font-weight:800;line-height:1.3;margin-bottom:8px}
+h2 .tag{font-size:12px;font-family:var(--mono);vertical-align:middle;margin-left:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);font-weight:500}
+.lede{color:var(--muted);max-width:860px;margin-bottom:30px}
+h3{font-size:19px;font-weight:700;margin:34px 0 12px}
+h3 .dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:9px;vertical-align:2px}
+p{margin-bottom:12px;max-width:900px}
+p b,li b{color:var(--ink)}
+.hl-hop{color:var(--hop)}.hl-bla{color:var(--bla)}.hl-fp8{color:var(--fp8)}.hl-tmem{color:var(--tmem)}.hl-soft{color:var(--soft)}
+ul{margin:0 0 14px 22px;max-width:880px}
+li{margin-bottom:7px}
+.card{background:var(--bg1);border:1px solid var(--line);border-radius:14px;padding:22px 24px;margin:18px 0}
+.card.grid2{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+@media(max-width:860px){.card.grid2{grid-template-columns:1fr}}
+.note{border-left:3px solid var(--warn);background:rgba(255,180,84,.07);padding:13px 17px;border-radius:0 10px 10px 0;margin:16px 0;font-size:14.5px;color:var(--muted)}
+.note.blue{border-color:var(--info);background:rgba(77,163,255,.07)}
+.note.green{border-color:var(--ok);background:rgba(61,220,132,.07)}
+.note b{color:var(--ink)}
+figure{margin:24px 0;background:var(--bg1);border:1px solid var(--line);border-radius:14px;padding:18px 14px 10px;overflow-x:auto}
+figure svg{display:block;margin:0 auto;max-width:100%;height:auto}
+figcaption{font-size:13px;color:var(--dim);text-align:center;padding:10px 12px 6px;font-family:var(--mono)}
+pre{background:#0a0f16;border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;
+  font-family:var(--mono);font-size:13px;line-height:1.65;margin:14px 0;color:#c8d6e5;
+  scrollbar-color:var(--line2) #0a0f16;scrollbar-width:thin}
+pre::-webkit-scrollbar{height:9px}
+pre::-webkit-scrollbar-track{background:#0a0f16}
+pre::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px}
+pre .c{color:#5b7186}pre .k{color:var(--soft)}pre .s{color:var(--bla)}pre .n{color:var(--hop)}pre .f{color:var(--tmem)}
+.src{font-family:var(--mono);font-size:12px;color:var(--dim);margin:-6px 0 14px}
+table{width:100%;border-collapse:collapse;margin:18px 0;font-size:14.5px;background:var(--bg1);border-radius:12px;overflow:hidden}
+th,td{border:1px solid var(--line);padding:10px 13px;text-align:left;vertical-align:top}
+th{background:var(--bg3);font-weight:700;font-size:13.5px}
+td:first-child{color:var(--muted);white-space:nowrap;font-weight:600}
+.tblwrap{overflow-x:auto;border-radius:12px}
+
+/* ---------- reveal（渐进增强：无 JS 时内容默认可见） ---------- */
+html.js .rv{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s ease}
+html.js .rv.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){html.js .rv{opacity:1;transform:none;transition:none}.aurora{animation:none}}
+
+/* ---------- bit widget ---------- */
+.bits{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.bit{width:56px;height:64px;border-radius:10px;border:1px solid var(--line2);background:var(--bg2);cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-family:var(--mono);transition:all .15s}
+.bit .v{font-size:22px;font-weight:700}
+.bit .l{font-size:10.5px;color:var(--dim)}
+.bit.sign{border-color:rgba(255,84,73,.5)}.bit.sign .v{color:var(--danger)}
+.bit.exp{border-color:rgba(255,180,84,.5)}.bit.exp .v{color:var(--hop)}
+.bit.man{border-color:rgba(34,211,238,.5)}.bit.man .v{color:var(--tmem)}
+.bit:hover{transform:translateY(-2px)}
+.bit.on{background:var(--bg3);box-shadow:0 0 0 1px var(--line2),0 6px 18px rgba(0,0,0,.4)}
+.bitval{font-family:var(--mono);font-size:15px;margin:8px 0;color:var(--ink)}
+.bitval b{color:var(--fp8);font-size:19px}
+.presetrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+/* ---------- labs ---------- */
+.lab{background:linear-gradient(180deg,var(--bg1),#0b1017);border:1px solid var(--line2);border-radius:16px;margin:30px 0;overflow:hidden}
+.lab-head{display:flex;align-items:baseline;gap:14px;padding:18px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.lab-head .idx{font-family:var(--mono);font-size:12px;color:var(--bg0);background:linear-gradient(90deg,var(--tmem),var(--bla));padding:3px 9px;border-radius:6px;font-weight:700}
+.lab-head h3{margin:0;font-size:18px}
+.lab-head .desc{color:var(--dim);font-size:13px;width:100%;}
+.lab-body{display:grid;grid-template-columns:288px 1fr;gap:0}
+@media(max-width:960px){.lab-body{grid-template-columns:1fr}}
+.rail{border-right:1px solid var(--line);padding:18px 20px;background:rgba(10,15,22,.6)}
+@media(max-width:960px){.rail{border-right:none;border-bottom:1px solid var(--line)}}
+.rail h4{font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;color:var(--dim);margin:4px 0 12px;text-transform:uppercase}
+.ctl{margin-bottom:15px}
+.ctl label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:5px}
+.ctl label output{font-family:var(--mono);color:var(--tmem);font-weight:700}
+input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:5px;border-radius:3px;background:var(--bg3);outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;
+  background:linear-gradient(135deg,var(--tmem),var(--fp8));border:2px solid var(--bg0);box-shadow:0 0 8px rgba(34,211,238,.5);cursor:grab}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--tmem);border:2px solid var(--bg0);cursor:grab}
+select{width:100%;background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:7px 9px;font-size:13.5px;font-family:var(--sans);cursor:pointer}
+select:focus{outline:1px solid var(--tmem)}
+.tgl{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:11px;cursor:pointer;user-select:none}
+.tgl .sw{width:38px;height:20px;border-radius:999px;background:var(--bg3);border:1px solid var(--line2);position:relative;transition:all .18s;flex:none}
+.tgl .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dim);transition:all .18s}
+.tgl input{display:none}
+.tgl input:checked + .sw{background:rgba(143,212,0,.25);border-color:var(--bla)}
+.tgl input:checked + .sw::after{left:20px;background:var(--bla)}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+button.btn{font-family:var(--mono);font-size:12.5px;padding:7px 12px;border-radius:8px;cursor:pointer;
+  background:var(--bg2);color:var(--ink);border:1px solid var(--line2);transition:all .15s}
+button.btn:hover{border-color:var(--tmem);color:var(--tmem);transform:translateY(-1px)}
+button.btn.pri{background:linear-gradient(90deg,rgba(34,211,238,.2),rgba(143,212,0,.2));border-color:var(--tmem)}
+button.btn:active{transform:translateY(0)}
+.stage{padding:18px 20px;min-width:0}
+.canvasbox{position:relative;width:100%}
+canvas{display:block;width:100%;border-radius:10px;background:#0a0f16;border:1px solid var(--line)}
+.readouts{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.ro{font-family:var(--mono);font-size:12.5px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--muted)}
+.ro b{display:block;font-size:16px;color:var(--ink)}
+.ro.m b{color:var(--fp8)}.ro.c b{color:var(--tmem)}.ro.g b{color:var(--bla)}.ro.a b{color:var(--hop)}.ro.v b{color:var(--soft)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted);font-family:var(--mono)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.labnote{font-size:12.5px;color:var(--dim);margin-top:10px}
+
+/* ---------- compare & footer ---------- */
+.xlinks{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0}
+.xlink{border:1px solid var(--line2);border-radius:12px;padding:13px 18px;background:var(--bg1);font-size:14px;transition:all .18s;color:var(--ink)}
+.xlink:hover{border-color:var(--fp8);transform:translateY(-2px);text-decoration:none}
+.xlink small{display:block;color:var(--dim);font-size:12px;font-family:var(--mono)}
+footer{padding:44px 0 60px;color:var(--dim);font-size:13px}
+footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.console{position:sticky;top:60px;z-index:40;background:rgba(13,18,25,.92);backdrop-filter:blur(10px);
+  border:1px solid var(--line2);border-radius:12px;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:22px}
+.console .t{font-family:var(--mono);font-size:12px;color:var(--dim);letter-spacing:.12em;margin-right:auto}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <span class="brand">FP8·ATTENTION·LAB</span>
+    <div class="navlinks">
+      <a href="#s1">两道坎</a><a href="#s2">FA3 · Hopper</a><a href="#s3">FA4 · Blackwell</a>
+      <a href="#s4">交互实验室</a><a href="#s5">对照表</a><a href="#s6">源码与出处</a>
+    </div>
+  </div>
+  <div id="prog"></div>
+</nav>
+
+<header>
+  <canvas id="stars"></canvas>
+  <div class="aurora"></div><div class="grain"></div>
+  <div class="wrap">
+    <div class="kicker">FlashAttention-3 §3.3 · FlashAttention-4 CuTe-DSL 源码走读</div>
+    <h1><span class="g1">FA3</span> / <span class="g2">FA4</span> 的 FP8 实现：<br>布局、量化与流水的两次换代</h1>
+    <p class="sub">Attention 是两次 GEMM 夹一个 softmax。把它压到 FP8，要同时跨过<b>操作数布局</b>与<b>数值精度</b>两道坎。
+    Hopper 用 smem 往返 + 字节置换硬补布局约束；Blackwell 让 TMEM 把布局问题直接消掉，转而解决"量化 P 的分子分母一致性"。
+    本页含三个可交互实验与逐行核对的源码出处。</p>
+    <div class="chips">
+      <span class="chip c1"><b>~1.2 PFLOPS</b> FA3 FP8 @ H100</span>
+      <span class="chip c2"><b>RMSE ÷2.6</b> block quant + Hadamard</span>
+      <span class="chip c3"><b>2^8</b> P 的 exp2 偏移（两代共用）</span>
+      <span class="chip c4"><b>SF / 32 elem</b> Blackwell 原生 MXFP8</span>
+      <span class="chip c5"><b>256 KB</b> TMEM 让 P 留在片上</span>
+    </div>
+  </div>
+</header>
+
+<!-- ============ S1 ============ -->
+<section id="s1">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 01</div>
+    <h2 class="rv">FP8 attention 的两道坎<span class="tag">为什么不能直接换 dtype</span></h2>
+    <p class="lede rv">前向计算是 <code>S = QKᵀ → P = softmax(S) → O = PV</code>。FP16 时这条链上所有中间量都能"原地"喂给下一条指令；FP8 时两处断裂。</p>
+    <div class="card grid2 rv">
+      <div>
+        <h3 style="margin-top:0"><span class="dot" style="background:var(--hop)"></span>坎一：布局</h3>
+        <ul>
+          <li><b>Hopper FP8 WGMMA 只接受 K-major 操作数</b>（沿收缩维连续）。第二次 GEMM 的收缩维是 seqlen<sub>k</sub>，而 V 天然沿 head_dim 连续 —— 方向反了。</li>
+          <li><b>FP8 的 A 操作数寄存器布局 ≠ FP32 累加器布局</b>。P 刚从第一次 GEMM 的累加器寄存器里出来，不能直接当第二次 GEMM 的 A（FP16 可以）。</li>
+          <li>Blackwell 的 tcgen05 描述符支持 MN-major，且 MMA 可以直接从 TMEM 读 A —— 两个约束同时消失（见 §3）。</li>
+        </ul>
+      </div>
+      <div>
+        <h3 style="margin-top:0"><span class="dot" style="background:var(--fp8)"></span>坎二：数值</h3>
+        <ul>
+          <li>E4M3 = 1 符号 + 4 指数 + <b>3 尾数</b>，最大 448，最小正规格 2^-6、次正规步长 2^-9。</li>
+          <li>P∈[0,1] 只用到编码空间低端：小概率值成片下溢为 0，softmax 尾部信息丢失。</li>
+          <li>Q/K/V 含离群值，per-tensor 一个 scale 会被撑爆 —— 需要细粒度缩放或"摊平"离群值。</li>
+          <li>分子用量化后的 P、分母用哪个 P？不一致会引入系统性偏差（FA4 的 ones MMA 就是为此而生）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 class="rv"><span class="dot" style="background:var(--tmem)"></span>先摸一下 E4M3：点击比特，看它值多少</h3>
+    <div class="card rv">
+      <div class="bits" id="bits"></div>
+      <div class="bitval">当前编码值 = <b id="bitval">1.0</b> <span id="bitnote" style="color:var(--dim);font-size:13px"></span></div>
+      <div class="presetrow">
+        <button class="btn" data-preset="448">448（max）</button>
+        <button class="btn" data-preset="1">1.0</button>
+        <button class="btn" data-preset="0.001953125">2^-9（次正规步长）</button>
+        <button class="btn" data-preset="0.0001">0.0001（下溢区）</button>
+        <button class="btn" data-preset="rand">随机</button>
+      </div>
+      <p class="labnote">指数 bias=7；指数全 0 为次正规（步长 2^-9），全 1 且尾数 111 为 NaN（E4M3FN 无 inf）。下方实验室 A 的量化器与此 widget 共用同一套编码规则。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S2 ============ -->
+<section id="s2">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 02</div>
+    <h2 class="rv"><span class="hl-hop">FA3</span>：在 Hopper 上硬补布局<span class="tag">C++ / CUTLASS · 论文 §3.3</span></h2>
+    <p class="lede rv">FA3 的 FP8 前向沿用 BF16 版的 warp specialization + 2-stage GEMM-softmax 重叠 / ping-pong 骨架，额外插入三件事：V 的 in-kernel 转置、P 的 smem 往返 + 字节置换、P 的 2^8 偏移缩放。</p>
+
+    <figure class="rv">
+      <svg viewBox="0 0 980 430" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,Menlo,monospace">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#5b7186"/></marker>
+          <marker id="arM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#ff2d78"/></marker>
+          <marker id="arC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#22d3ee"/></marker>
+        </defs>
+        <rect x="0" y="0" width="980" height="430" fill="#0d1219"/>
+        <text x="24" y="30" fill="#9db0c4" font-size="13">FA3 FP8 前向：一个 KV block 的数据旅程（producer warp 与 math warpgroup 异步重叠）</text>
+        <!-- gmem -->
+        <rect x="24" y="52" width="150" height="120" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="99" y="76" fill="#e9f0f8" font-size="13" text-anchor="middle">HBM</text>
+        <text x="99" y="100" fill="#ffb454" font-size="12" text-anchor="middle">Q,K [seq,d]</text>
+        <text x="99" y="120" fill="#ffb454" font-size="12" text-anchor="middle">V [seq,d]（d 连续）</text>
+        <text x="99" y="146" fill="#6b7f94" font-size="11" text-anchor="middle">+ per-tensor descale</text>
+        <!-- TMA -->
+        <rect x="214" y="52" width="120" height="120" rx="10" fill="#141c27" stroke="#22d3ee"/>
+        <text x="274" y="80" fill="#22d3ee" font-size="13" text-anchor="middle">TMA load</text>
+        <text x="274" y="102" fill="#9db0c4" font-size="11" text-anchor="middle">producer warp</text>
+        <text x="274" y="122" fill="#9db0c4" font-size="11" text-anchor="middle">mbarrier full/empty</text>
+        <text x="274" y="146" fill="#6b7f94" font-size="11" text-anchor="middle">多 stage 缓冲</text>
+        <line x1="174" y1="112" x2="212" y2="112" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <!-- smem -->
+        <rect x="374" y="52" width="180" height="120" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="464" y="76" fill="#e9f0f8" font-size="13" text-anchor="middle">SMEM</text>
+        <text x="464" y="100" fill="#9db0c4" font-size="12" text-anchor="middle">Q tile / K tile（K-major ✓）</text>
+        <text x="464" y="122" fill="#ff2d78" font-size="12" text-anchor="middle">V tile → LDSM/STSM 转置</text>
+        <text x="464" y="146" fill="#6b7f94" font-size="11" text-anchor="middle">128B 粒度，藏在 WGMMA 阴影下</text>
+        <line x1="334" y1="112" x2="372" y2="112" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arC)"/>
+        <!-- wgmma1 -->
+        <rect x="594" y="52" width="160" height="70" rx="10" fill="#1b2532" stroke="#ffb454"/>
+        <text x="674" y="80" fill="#ffb454" font-size="13" text-anchor="middle">WGMMA #1  S=QKᵀ</text>
+        <text x="674" y="102" fill="#9db0c4" font-size="11" text-anchor="middle">64×N×32 · FP32 acc 寄存器</text>
+        <line x1="554" y1="87" x2="592" y2="87" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <!-- softmax -->
+        <rect x="794" y="52" width="160" height="70" rx="10" fill="#1b2532" stroke="#c084fc"/>
+        <text x="874" y="80" fill="#c084fc" font-size="13" text-anchor="middle">online softmax</text>
+        <text x="874" y="102" fill="#9db0c4" font-size="11" text-anchor="middle">FP32 · exp2(x−max+8)</text>
+        <line x1="754" y1="87" x2="792" y2="87" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <!-- P path down -->
+        <rect x="794" y="162" width="160" height="76" rx="10" fill="#1b2532" stroke="#ff2d78"/>
+        <text x="874" y="188" fill="#ff2d78" font-size="13" text-anchor="middle">cvt → E4M3</text>
+        <text x="874" y="208" fill="#9db0c4" font-size="11" text-anchor="middle">P∈[0,256]（偏移 2^8）</text>
+        <text x="874" y="226" fill="#6b7f94" font-size="11" text-anchor="middle">写回 SMEM（P 缓冲）</text>
+        <line x1="874" y1="122" x2="874" y2="160" stroke="#ff2d78" stroke-width="1.6" marker-end="url(#arM)"/>
+        <rect x="594" y="162" width="160" height="76" rx="10" fill="#1b2532" stroke="#ff2d78"/>
+        <text x="674" y="188" fill="#ff2d78" font-size="13" text-anchor="middle">LDSM 读回 + prmt</text>
+        <text x="674" y="208" fill="#9db0c4" font-size="11" text-anchor="middle">字节重排 d0d1d4d5d2d3d6d7</text>
+        <text x="674" y="226" fill="#6b7f94" font-size="11" text-anchor="middle">凑成 FP8 A 寄存器布局</text>
+        <line x1="792" y1="200" x2="756" y2="200" stroke="#ff2d78" stroke-width="1.6" marker-end="url(#arM)"/>
+        <!-- wgmma2 -->
+        <rect x="374" y="162" width="180" height="76" rx="10" fill="#1b2532" stroke="#ffb454"/>
+        <text x="464" y="188" fill="#ffb454" font-size="13" text-anchor="middle">WGMMA #2  O += P·V</text>
+        <text x="464" y="208" fill="#9db0c4" font-size="11" text-anchor="middle">V 已转置为 K-major ✓</text>
+        <text x="464" y="226" fill="#6b7f94" font-size="11" text-anchor="middle">P 列置换 ↔ V 行置换 抵消</text>
+        <line x1="592" y1="200" x2="556" y2="200" stroke="#ff2d78" stroke-width="1.6" marker-end="url(#arM)"/>
+        <path d="M464,172 L464,150 L464,172" stroke="none" fill="none"/>
+        <line x1="464" y1="172" x2="464" y2="140" stroke="#5b7186" stroke-width="1.2" stroke-dasharray="4 4"/>
+        <text x="472" y="156" fill="#6b7f94" font-size="10.5">Vᵀ tile</text>
+        <!-- epilogue -->
+        <rect x="374" y="278" width="180" height="70" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="464" y="304" fill="#e9f0f8" font-size="13" text-anchor="middle">epilogue</text>
+        <text x="464" y="326" fill="#9db0c4" font-size="11" text-anchor="middle">O /= row_sum(÷2^8) · descale_v</text>
+        <line x1="464" y1="238" x2="464" y2="276" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <rect x="214" y="278" width="120" height="70" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="274" y="304" fill="#e9f0f8" font-size="13" text-anchor="middle">TMA store</text>
+        <text x="274" y="326" fill="#9db0c4" font-size="11" text-anchor="middle">O bf16 → HBM</text>
+        <line x1="372" y1="313" x2="336" y2="313" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <!-- pingpong note -->
+        <rect x="594" y="278" width="360" height="70" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="614" y="302" fill="#c084fc" font-size="12">ping-pong：两个 math warpgroup 交替领 KV block，</text>
+        <text x="614" y="322" fill="#9db0c4" font-size="11.5">WG0 的 softmax 与 WG1 的 WGMMA 重叠 —— FP8 使 MMA 减半、</text>
+        <text x="614" y="340" fill="#9db0c4" font-size="11.5">softmax 占比上升，该重叠比 BF16 版更关键。</text>
+        <text x="24" y="382" fill="#6b7f94" font-size="11.5">精度配套：Q/K/V block quantization（B_r×d / B_c×d 每块一个 scale，可融合进 RoPE）＋ incoherent processing（±1 随机对角 × Hadamard，O(d log d)）。</text>
+        <text x="24" y="404" fill="#6b7f94" font-size="11.5">效果：RMSE 2.4e-2 → 9.1e-3（÷2.6）；H100 FP8 前向 ~1.2 PFLOPS（约峰值 60%）。仅前向。</text>
+      </svg>
+      <figcaption>图 1 · FA3 FP8 数据流：品红色路径是 FP16 版本不存在的"布局补补丁"（V 转置 + P 往返置换）</figcaption>
+    </figure>
+
+    <h3 class="rv"><span class="dot" style="background:var(--fp8)"></span>字节置换到底置换了什么</h3>
+    <p class="rv">FP8 WGMMA 的 A 操作数要求每线程持有的 8 字节按 <code>{d0 d1 d4 d5 d2 d3 d6 d7}</code> 排列（论文 Fig.3/4）。FA3 用 <code>prmt</code> 指令在寄存器内完成重排；逻辑上这等价于对 P tile 做了一次<b>列置换</b>，因此往 smem 写 V tile 时做对应的<b>行置换</b>，两者在矩阵乘里抵消。</p>
+    <figure class="rv">
+      <svg viewBox="0 0 980 210" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,Menlo,monospace">
+        <rect x="0" y="0" width="980" height="210" fill="#0d1219"/>
+        <text x="24" y="30" fill="#9db0c4" font-size="13">prmt 字节重排：FP32 累加器顺序 → FP8 A 操作数顺序（每 8 字节一组，组内重排）</text>
+        <g font-size="14" text-anchor="middle">
+          <text x="60" y="72" fill="#6b7f94" font-size="12">acc 顺序</text>
+          <rect x="110" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="150" y="74" fill="#9db0c4">d0</text>
+          <rect x="196" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="236" y="74" fill="#9db0c4">d1</text>
+          <rect x="282" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="322" y="74" fill="#9db0c4">d2</text>
+          <rect x="368" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="408" y="74" fill="#9db0c4">d3</text>
+          <rect x="454" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="494" y="74" fill="#9db0c4">d4</text>
+          <rect x="540" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="580" y="74" fill="#9db0c4">d5</text>
+          <rect x="626" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="666" y="74" fill="#9db0c4">d6</text>
+          <rect x="712" y="52" width="80" height="34" rx="6" fill="#1b2532" stroke="#31435a"/><text x="752" y="74" fill="#9db0c4">d7</text>
+          <text x="60" y="152" fill="#6b7f94" font-size="12">A 布局</text>
+          <rect x="110" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="150" y="154" fill="#ff2d78">d0</text>
+          <rect x="196" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="236" y="154" fill="#ff2d78">d1</text>
+          <rect x="282" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="322" y="154" fill="#ff2d78">d4</text>
+          <rect x="368" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="408" y="154" fill="#ff2d78">d5</text>
+          <rect x="454" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="494" y="154" fill="#ff2d78">d2</text>
+          <rect x="540" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="580" y="154" fill="#ff2d78">d3</text>
+          <rect x="626" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="666" y="154" fill="#ff2d78">d6</text>
+          <rect x="712" y="132" width="80" height="34" rx="6" fill="#2a1220" stroke="#ff2d78"/><text x="752" y="154" fill="#ff2d78">d7</text>
+        </g>
+        <g stroke="#ff2d78" stroke-width="1.3" fill="none" opacity=".8">
+          <path d="M322,86 C322,110 494,110 494,132"/>
+          <path d="M408,86 C408,112 580,112 580,132"/>
+          <path d="M494,86 C494,108 322,108 322,132"/>
+          <path d="M580,86 C580,110 408,110 408,132"/>
+        </g>
+        <text x="830" y="105" fill="#6b7f94" font-size="11.5">d0,d1,d6,d7 不动</text>
+        <text x="830" y="123" fill="#6b7f94" font-size="11.5">d2↔d4, d3↔d5</text>
+        <text x="24" y="192" fill="#6b7f94" font-size="11.5">该重排每 8 字节重复一次；对 P tile 而言是列置换（如第 8/9 列组前移），写 V tile 时做配对行置换抵消。</text>
+      </svg>
+      <figcaption>图 2 · prmt 的 8 字节重排模式（FA3 论文 Fig.3/4 的寄存器视图）</figcaption>
+    </figure>
+
+    <h3 class="rv"><span class="dot" style="background:var(--hop)"></span>2^8 偏移：把 E4M3 的高端编码用起来</h3>
+    <p class="rv">P 的真实范围是 (0,1]，直接转 E4M3 会浪费指数高端、且尾部下溢。FA3 在 exp2 时<b>多减一个偏移 8</b>：<code>P = exp2(S·scale − max + 8) ∈ [0,256]</code>，量化后再把分母除以 2^8 补回。这个 trick 被 FA4 原样继承（<code>max_offset = 8</code>）。</p>
+<pre><span class="c">// hopper/softmax.h:67-68（FA3 C++）</span>
+<span class="c">// For FP8, we can subtract max by 8.0 so that the value after exp2 is in the range of [0, 256].</span>
+<span class="c">// This lets us use more of the FP8 range (instead of just [0, 1]) to reduce underflow.</span>
+...
+<span class="c">// hopper/softmax.h:146 —— 分母补回</span>
+<span class="c">// For FP8, we might have scaled the output of exp by 2**8 so we need to divide sum by that amount.</span></pre>
+    <div class="src">出处：Dao-AILab/flash-attention · hopper/softmax.h:67-68,146</div>
+    <div class="note rv"><b>边界事实：</b>FA4 的 CuTe-DSL SM90 前向（<code>flash_fwd.py / flash_fwd_sm90.py</code>）<b>没有</b>实现 FP8 —— Hopper 上的 FP8 attention 至今仍是 C++ <code>hopper/</code> 这套 FA3 代码。FA4 的 FP8 只落在 SM100。</div>
+  </div>
+</section>
+
+<!-- ============ S3 ============ -->
+<section id="s3">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 03</div>
+    <h2 class="rv"><span class="hl-bla">FA4</span>：TMEM 让布局问题消失<span class="tag">CuTe-DSL · flash_fwd_sm100.py</span></h2>
+    <p class="lede rv">Blackwell 的三件新硬件 —— 256KB TMEM、全异步 tcgen05 MMA（单线程发射、累加器直写 TMEM）、2-CTA 模式 —— 把 FA3 的补丁全部拆掉；代价是瓶颈移向 MUFU 指数单元与 smem 带宽，于是 FA4 把精力花在 softmax 流水与量化一致性上。</p>
+
+    <figure class="rv">
+      <svg viewBox="0 0 980 440" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,Menlo,monospace">
+        <rect x="0" y="0" width="980" height="440" fill="#0d1219"/>
+        <text x="24" y="30" fill="#9db0c4" font-size="13">FA4 FP8 前向：S 与 P 都住在 TMEM，softmax warp 只做"读—算—写回"</text>
+        <!-- TMEM block -->
+        <rect x="330" y="52" width="320" height="330" rx="12" fill="#0a2a33" stroke="#22d3ee" stroke-width="1.6"/>
+        <text x="490" y="78" fill="#22d3ee" font-size="14" text-anchor="middle" font-weight="bold">TMEM（256 KB / SM）</text>
+        <rect x="350" y="94" width="130" height="60" rx="8" fill="#123a46" stroke="#22d3ee"/>
+        <text x="415" y="118" fill="#e9f0f8" font-size="12" text-anchor="middle">S acc · stage0</text>
+        <text x="415" y="138" fill="#6b7f94" font-size="11" text-anchor="middle">QK MMA 直写</text>
+        <rect x="500" y="94" width="130" height="60" rx="8" fill="#123a46" stroke="#22d3ee"/>
+        <text x="565" y="118" fill="#e9f0f8" font-size="12" text-anchor="middle">S acc · stage1</text>
+        <text x="565" y="138" fill="#6b7f94" font-size="11" text-anchor="middle">ping-pong</text>
+        <rect x="350" y="170" width="280" height="56" rx="8" fill="#2a1220" stroke="#ff2d78"/>
+        <text x="490" y="192" fill="#ff2d78" font-size="12" text-anchor="middle">P（E4M3）—— 与 S 同列别名复用</text>
+        <text x="490" y="212" fill="#9db0c4" font-size="11" text-anchor="middle">softmax warp 用 tcgen05.st 写回，即 PV 的 A 操作数</text>
+        <rect x="350" y="242" width="130" height="56" rx="8" fill="#123a46" stroke="#22d3ee"/>
+        <text x="415" y="264" fill="#e9f0f8" font-size="12" text-anchor="middle">O acc（FP32）</text>
+        <text x="415" y="284" fill="#6b7f94" font-size="11" text-anchor="middle">PV MMA 直写</text>
+        <rect x="500" y="242" width="130" height="56" rx="8" fill="#1b2532" stroke="#8fd400"/>
+        <text x="565" y="264" fill="#8fd400" font-size="12" text-anchor="middle">ones 列（P@1）</text>
+        <text x="565" y="284" fill="#6b7f94" font-size="11" text-anchor="middle">量化 P 的行和</text>
+        <rect x="350" y="314" width="280" height="50" rx="8" fill="#1b2532" stroke="#31435a"/>
+        <text x="490" y="334" fill="#9db0c4" font-size="11.5" text-anchor="middle">SF（UE8M0）：Q/K/V block scale 由 smem cp 入</text>
+        <text x="490" y="352" fill="#6b7f94" font-size="11" text-anchor="middle">P 的 SF 恒 = 1.0（0x7F）—— 动态范围已由软件 2^8 调理</text>
+        <!-- left: load + mma -->
+        <rect x="24" y="60" width="250" height="86" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="44" y="86" fill="#22d3ee" font-size="13">load warp（TMA）</text>
+        <text x="44" y="108" fill="#9db0c4" font-size="11.5">Q/K/V tile + SF → smem；V 保持自然布局</text>
+        <text x="44" y="128" fill="#6b7f94" font-size="11">tcgen05 描述符支持 MN-major，免转置</text>
+        <rect x="24" y="170" width="250" height="86" rx="10" fill="#141c27" stroke="#8fd400"/>
+        <text x="44" y="196" fill="#8fd400" font-size="13">mma warp（仅 1 个 warp）</text>
+        <text x="44" y="218" fill="#9db0c4" font-size="11.5">发射 tcgen05：QK→S；PV(A=TMEM P)→O</text>
+        <text x="44" y="238" fill="#6b7f94" font-size="11">可选 kind::mxf8f6f4 硬件 block-scale</text>
+        <line x1="274" y1="103" x2="328" y2="103" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arC)"/>
+        <line x1="274" y1="213" x2="328" y2="120" stroke="#8fd400" stroke-width="1.6" marker-end="url(#ar)"/>
+        <!-- right: softmax + correction -->
+        <rect x="706" y="60" width="250" height="110" rx="10" fill="#141c27" stroke="#c084fc"/>
+        <text x="726" y="86" fill="#c084fc" font-size="13">softmax warp ×8（两组 ping-pong）</text>
+        <text x="726" y="108" fill="#9db0c4" font-size="11.5">tcgen05.ld 读 S（ld.red 带回 rowmax）</text>
+        <text x="726" y="128" fill="#9db0c4" font-size="11.5">FP32 softmax → exp2（MUFU 或仿真）</text>
+        <text x="726" y="148" fill="#ff2d78" font-size="11.5">cvt E4M3（×2^8）→ tcgen05.st 写回 P</text>
+        <rect x="706" y="194" width="250" height="86" rx="10" fill="#141c27" stroke="#4da3ff"/>
+        <text x="726" y="220" fill="#4da3ff" font-size="13">correction warp ×4</text>
+        <text x="726" y="242" fill="#9db0c4" font-size="11.5">读 row_scale / ones 行和 → rescale O</text>
+        <text x="726" y="262" fill="#6b7f94" font-size="11">rescale_threshold：rowmax 变化小则跳过</text>
+        <rect x="706" y="304" width="250" height="78" rx="10" fill="#141c27" stroke="#31435a"/>
+        <text x="726" y="330" fill="#e9f0f8" font-size="13">epilogue warp</text>
+        <text x="726" y="352" fill="#9db0c4" font-size="11.5">O ÷ row_sum · descale → bf16 → TMA store</text>
+        <line x1="652" y1="120" x2="704" y2="110" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arC)"/>
+        <line x1="704" y1="150" x2="652" y2="196" stroke="#ff2d78" stroke-width="1.6" marker-end="url(#arM)"/>
+        <line x1="652" y1="270" x2="704" y2="236" stroke="#4da3ff" stroke-width="1.6" marker-end="url(#ar)"/>
+        <line x1="652" y1="270" x2="704" y2="340" stroke="#5b7186" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="24" y="412" fill="#6b7f94" font-size="11.5">没有 smem 往返、没有 LDSM/STSM、没有 prmt：TMEM 的 load/store 布局由软件定义，与 MMA 的 A 操作数视图天然对齐。</text>
+        <text x="24" y="432" fill="#6b7f94" font-size="11.5">warp 分工（flash_fwd_sm100.py:451-454）：softmax0/1 = 0-7，correction = 8-11，mma = 12，epilogue = 13，load = 14/15，scheduler = 15。</text>
+      </svg>
+      <figcaption>图 3 · FA4 SM100 FP8 数据流：品红色 P 路径只剩"寄存器→TMEM"一步</figcaption>
+    </figure>
+
+    <h3 class="rv"><span class="dot" style="background:var(--bla)"></span>分母 ΣP 的三种策略：分子分母必须用同一份 P</h3>
+    <p class="rv">PV 的分子消耗的是<b>舍入后</b>的 E4M3 P。若分母仍用未量化 P 的和，O 会被系统性缩放。FA4 提供三条路（interface.py 的 <code>pv_normalizer</code>，默认 <code>"rounded_p"</code>）：</p>
+    <div class="card grid2 rv" style="grid-template-columns:1fr 1fr 1fr">
+      <div>
+        <h3 style="margin-top:0"><span class="dot" style="background:var(--soft)"></span>① 软件未量化和</h3>
+        <p style="font-size:14px"><code>pv_fp32_normalizer</code>：exp2 转换时顺手累加 FP32 P（softmax.py:451 <code>apply_exp2_convert</code>）。分子分母不一致 → 有偏，但省一次读回。</p>
+      </div>
+      <div>
+        <h3 style="margin-top:0"><span class="dot" style="background:var(--fp8)"></span>② 解包精确和</h3>
+        <p style="font-size:14px"><code>update_row_sum_quantized_streaming</code>（softmax.py:407）：把 E4M3 字节解包成 FP32 相加。E4M3 值都是 2^-9 的倍数，FP32 下<b>任意顺序精确</b>。</p>
+      </div>
+      <div>
+        <h3 style="margin-top:0"><span class="dot" style="background:var(--bla)"></span>③ ones MMA</h3>
+        <p style="font-size:14px"><code>gemm_p_ones</code>（:4458）：发一条 <code>P @ ones</code> 的 MMA（ones 填 E4M3 1.0 = 0x38），让 tensor core 算量化 P 的行和，结果留 TMEM、<b>延迟一步</b>读取。与②数值相同，但把归约搬上 TC、不占 softmax warp。</p>
+      </div>
+    </div>
+
+    <h3 class="rv"><span class="dot" style="background:var(--tmem)"></span>两种 FP8 模式：tensorwise descale vs 原生 MXFP8</h3>
+    <ul class="rv">
+      <li><b>Tensorwise descale</b>：Q/K/V 为 e4m3/e5m2，host 传每_tensor_ descale；q×k 折进 softmax scale，v 折进 epilogue（interface.py:503-523）。</li>
+      <li><b>Native MXFP8 blockscaled</b>（<code>qk_blockscaled / pv_blockscaled</code>，interface.py:750-756）：走 <code>tcgen05.mma kind::mxf8f6f4</code>，<b>每 32 元素一个 UE8M0 scale</b>。Q/K/V 的 SF 由 host 提供，TMA → smem → <code>tcgen05.cp</code> 进 TMEM（<code>copy_sf_to_tmem</code>，:4610）；<code>sf_overlap</code> 把 SF 搬运与 S ping-pong 重叠。</li>
+      <li><b>P 的 SF 恒为 1.0</b>（E8M0 字节 <code>0x7F</code>，:1530-1532）：P 的动态范围已由软件 2^8 偏移调理好，硬件 block-scale 只服务输入侧 —— 这是"软件缩放 + 硬件缩放"的分工。</li>
+      <li><b>饱和警戒</b>（Note [Low Precision Scaling]，:92-96）：<code>rescale_threshold</code> 允许 rowmax 滞后以跳过 O 的 rescale，但 P 可达 2^(8+threshold)，超过 448 会饱和而分母仍按全值计 → 输出被缩小（issue #2716）。偏移上限必须守住。</li>
+    </ul>
+<pre><span class="c"># flash_attn/cute/flash_fwd_sm100.py:1529-1532 —— P 的 SF 是常数单位缩放</span>
+<span class="c"># Each CTA thread writes one unit E8M0 scale (0x7F); fence before pipeline_init_wait.</span>
+sfp_bytes = cute.make_tensor(cute.recast_ptr(sSFP.iterator, dtype=cutlass.Uint8), cute.make_layout(<span class="n">512</span>))
+sfp_bytes[cute.arch.thread_idx()[<span class="n">0</span>]] = cutlass.Uint8(<span class="n">0x7F</span>)
+<span class="c"># :2953 —— 与 FA3 同源的 2^8 偏移</span>
+max_offset = <span class="n">8</span> <span class="k">if</span> cutlass.const_expr(self.v_dtype.width == <span class="n">8</span>) <span class="k">else</span> <span class="n">0</span></pre>
+    <div class="src">出处：Dao-AILab/flash-attention @ main · flash_attn/cute/flash_fwd_sm100.py, softmax.py, interface.py（2026-12 抓取）</div>
+    <div class="note green rv"><b>性能口径：</b>FA4 论文报告的 1613 TFLOPS（71% 利用率）是 <b>BF16</b> 数字；FP8 有专用 <code>benchmark_flash_attention_fp8.py</code> 但论文未报数。本页不编造 FP8 峰值。</div>
+  </div>
+</section>
+
+<!-- ============ S4 ============ -->
+<section id="s4">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 04</div>
+    <h2 class="rv">交互实验室<span class="tag">三个机理仿真 · 非实测</span></h2>
+    <p class="lede rv">下面三个实验把上文的关键机制变成可拧的旋钮：P 的 2^8 偏移如何改变下溢/饱和、两代流水的重叠差异、以及分母选择对输出偏差的影响。所有曲线由页面内 JS 实时计算。</p>
+    <noscript><p class="note">当前环境未执行 JavaScript：正文、SVG 图与对照表均可正常阅读，但三个交互实验的 canvas 与控件需要启用 JavaScript 后才会渲染。</p></noscript>
+    <div class="console rv">
+      <span class="t">LAB CONSOLE</span>
+      <button class="btn" id="g-reset">全部重置</button>
+      <button class="btn" id="g-seed">随机种子</button>
+      <button class="btn" id="g-export">导出状态 JSON</button>
+    </div>
+
+    <!-- LAB A -->
+    <div class="lab rv" id="labA">
+      <div class="lab-head"><span class="idx">LAB A</span><h3>P 量化实验：2^8 偏移买到了什么</h3>
+        <span class="desc">生成一行 softmax 概率 P，按当前偏移缩放后量化到 E4M3 再还原。左：P 的分布（真值 vs 量化后）；右：偏移 0→8 的 RMSE / 下溢率曲线。</span></div>
+      <div class="lab-body">
+        <div class="rail">
+          <h4>Controls</h4>
+          <div class="ctl"><label>exp2 偏移 max_offset <output id="a-off-v">8</output></label><input type="range" id="a-off" min="0" max="8" step="1" value="8"></div>
+          <div class="ctl"><label>离群强度（score σ）<output id="a-out-v">1.6</output></label><input type="range" id="a-out" min="0.4" max="3.2" step="0.1" value="1.6"></div>
+          <div class="ctl"><label>行长度 seqlen_k</label><select id="a-len"><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></div>
+          <div class="ctl"><label>score 分布</label><select id="a-dist"><option value="gauss">高斯</option><option value="heavy" selected>重尾（t≈3）</option><option value="spiky">尖峰（少数大 score）</option></select></div>
+          <label class="tgl">直方图 log 横轴<input type="checkbox" id="a-log" checked><span class="sw"></span></label>
+          <label class="tgl">叠加量化后分布<input type="checkbox" id="a-overlay" checked><span class="sw"></span></label>
+          <div class="btnrow"><button class="btn" id="a-rand">换一行</button><button class="btn" id="a-reset">重置</button><button class="btn" id="a-png">导出 PNG</button></div>
+        </div>
+        <div class="stage">
+          <div class="canvasbox"><canvas id="a-hist" height="250"></canvas></div>
+          <div class="canvasbox" style="margin-top:12px"><canvas id="a-curve" height="210"></canvas></div>
+          <div class="readouts">
+            <span class="ro m"><b id="a-rmse">–</b>RMSE(P)</span>
+            <span class="ro c"><b id="a-under">–</b>下溢为 0 占比</span>
+            <span class="ro a"><b id="a-sat">–</b>饱和(&gt;448) 占比</span>
+            <span class="ro g"><b id="a-range">–</b>用到的指数跨度</span>
+          </div>
+          <div class="legend"><span><i style="background:#22d3ee"></i>真值 P</span><span><i style="background:#ff2d78"></i>量化还原 P</span><span><i style="background:#ffb454"></i>RMSE 曲线</span><span><i style="background:#8fd400"></i>下溢率曲线</span></div>
+          <p class="labnote">机理仿真：E4M3  round-to-nearest；重尾分布用 t(3) 近似 LLM score 的离群特征。偏移越大下溢越少，但超过 log2(448)≈8.8 后开始饱和 —— 这正是 FA3/FA4 选 8 的原因。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- LAB B -->
+    <div class="lab rv" id="labB">
+      <div class="lab-head"><span class="idx">LAB B</span><h3>流水甘特：FA3 补丁 vs FA4 TMEM 流水</h3>
+        <span class="desc">离散 tick 模型：FA3 的 P 要 smem 往返+prmt（品红条），FA4 只写回 TMEM；FA4 的 MMA 吞吐翻倍但 softmax 不变。拧旋钮看 TC 利用率与 makespan。</span></div>
+      <div class="lab-body">
+        <div class="rail">
+          <h4>Controls</h4>
+          <div class="ctl"><label>架构</label><select id="b-arch"><option value="fa3">FA3 · Hopper WGMMA</option><option value="fa4" selected>FA4 · Blackwell tcgen05</option></select></div>
+          <div class="ctl"><label>缓冲 stage 数 <output id="b-st-v">3</output></label><input type="range" id="b-st" min="1" max="4" step="1" value="3"></div>
+          <div class="ctl"><label>softmax 成本 (tick) <output id="b-sm-v">10</output></label><input type="range" id="b-sm" min="4" max="24" step="1" value="10"></div>
+          <div class="ctl"><label>播放速度 (tick/s) <output id="b-sp-v">12</output></label><input type="range" id="b-sp" min="2" max="40" step="1" value="12"></div>
+          <label class="tgl">ping-pong 双缓冲<input type="checkbox" id="b-pp" checked><span class="sw"></span></label>
+          <label class="tgl">exp2 FMA 仿真分流（FA4）<input type="checkbox" id="b-emu"><span class="sw"></span></label>
+          <label class="tgl">KV block 数 = 8<input type="checkbox" id="b-n8" checked><span class="sw"></span></label>
+          <div class="btnrow"><button class="btn pri" id="b-play">播放</button><button class="btn" id="b-step">单步</button><button class="btn" id="b-reset">重置</button><button class="btn" id="b-png">导出 PNG</button></div>
+        </div>
+        <div class="stage">
+          <div class="canvasbox"><canvas id="b-gantt" height="330"></canvas></div>
+          <div class="readouts">
+            <span class="ro g"><b id="b-mk">–</b>makespan (tick)</span>
+            <span class="ro a"><b id="b-tc">–</b>Tensor Core 忙碌率</span>
+            <span class="ro v"><b id="b-smu">–</b>softmax 忙碌率</span>
+            <span class="ro c"><b id="b-speed">–</b>vs 串行加速比</span>
+          </div>
+          <div class="legend"><span><i style="background:#22d3ee"></i>TMA load</span><span><i style="background:#ffb454"></i>QK/PV MMA(FA3)</span><span><i style="background:#8fd400"></i>QK/PV MMA(FA4)</span><span><i style="background:#c084fc"></i>softmax</span><span><i style="background:#ff2d78"></i>P 搬运/置换</span><span><i style="background:#4da3ff"></i>correction</span><span><i style="background:#9db0c4"></i>epilogue</span></div>
+          <p class="labnote">机理仿真，tick 为相对单位（FA3 QK=PV=4、P 往返=2；FA4 QK=PV=2、P 写回=1），不代表实测周期。stage 数限制 load 超前量；FA4 的 emu 开关把 softmax 有效成本 ×0.7（FMA 分担 MUFU）。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- LAB C -->
+    <div class="lab rv" id="labC">
+      <div class="lab-head"><span class="idx">LAB C</span><h3>分母一致性：ΣP 用哪份 P，输出差多少</h3>
+        <span class="desc">固定分子 Σ q(P)·V，比较三种分母（未量化和 / 解包精确和 / ones MMA）相对 FP64 参考输出的误差。ones MMA 与解包和数值恒等 —— 它的价值在延迟与 warp 分工，不在精度。</span></div>
+      <div class="lab-body">
+        <div class="rail">
+          <h4>Controls</h4>
+          <div class="ctl"><label>exp2 偏移 <output id="c-off-v">8</output></label><input type="range" id="c-off" min="0" max="9" step="1" value="8"></div>
+          <div class="ctl"><label>尾部权重（离群）<output id="c-tail-v">1.8</output></label><input type="range" id="c-tail" min="0.4" max="3.2" step="0.1" value="1.8"></div>
+          <div class="ctl"><label>P 块大小</label><select id="c-n"><option>64</option><option selected>128</option><option>256</option></select></div>
+          <div class="ctl"><label>输出维度 d</label><select id="c-d"><option>8</option><option selected>16</option><option>32</option></select></div>
+          <label class="tgl">显示饱和截断<input type="checkbox" id="c-sat" checked><span class="sw"></span></label>
+          <div class="btnrow"><button class="btn" id="c-rand">随机种子</button><button class="btn" id="c-reset">重置</button><button class="btn" id="c-png">导出 PNG</button></div>
+        </div>
+        <div class="stage">
+          <div class="canvasbox"><canvas id="c-bars" height="260"></canvas></div>
+          <div class="readouts">
+            <span class="ro c"><b id="c-su">–</b>Σ 未量化 P</span>
+            <span class="ro m"><b id="c-sr">–</b>Σ 量化 P</span>
+            <span class="ro a"><b id="c-ratio">–</b>分母比 Sr/Su</span>
+            <span class="ro g"><b id="c-ones">–</b>ones MMA 误差</span>
+          </div>
+          <p class="labnote">参考输出用未量化 P 与同一 V 计算（FP64 累加）。误差 = ‖O_est − O_ref‖/‖O_ref‖。偏移 0 时量化损失大、三种分母都偏；偏移 8 时解包和/ones 的误差只剩 V 方向上的舍入噪声。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S5 ============ -->
+<section id="s5">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 05</div>
+    <h2 class="rv">两代对照表<span class="tag">一眼看完差异</span></h2>
+    <div class="tblwrap rv">
+      <table>
+        <tr><th style="width:170px"></th><th><span class="hl-hop">FA3 · Hopper (C++/CUTLASS)</span></th><th><span class="hl-bla">FA4 · SM100 (CuTe-DSL)</span></th></tr>
+        <tr><td>P 的存放</td><td>寄存器 → smem → LDSM 读回 + prmt 字节置换</td><td>寄存器 → <b>TMEM</b>（tcgen05.st），PV MMA 直读 A</td></tr>
+        <tr><td>V 布局</td><td>in-kernel LDSM/STSM 转置（128B 粒度，producer warp）</td><td>描述符支持 MN-major，<b>免转置</b>（仅重排 tensormap mode）</td></tr>
+        <tr><td>P 缩放</td><td>exp2 偏移 +8 → [0,256]；row_sum ÷ 2^8</td><td>同左（max_offset=8）；另设 rescale_threshold 饱和警戒</td></tr>
+        <tr><td>ΣP 分母</td><td>软件 FP32 求和（未量化）</td><td>三选一：未量化和 / 解包精确和 / <b>ones MMA</b>（默认 rounded_p）</td></tr>
+        <tr><td>输入量化</td><td>block quant（B×d 每块一 scale）+ Hadamard incoherent processing</td><td>tensorwise descale，或<b>硬件 MXFP8</b>（UE8M0 SF/32 elem）</td></tr>
+        <tr><td>P 的硬件 SF</td><td>—（WGMMA 无 block-scale）</td><td>恒 1.0（0x7F）：动态范围由软件偏移负责</td></tr>
+        <tr><td>累加器位置</td><td>寄存器（FP32）</td><td>TMEM（FP32），寄存器压力解除</td></tr>
+        <tr><td>指数单元</td><td>MUFU exp2</td><td>MUFU + <b>FMA 多项式仿真</b>分流（ex2_emu_freq）</td></tr>
+        <tr><td>MMA 发射</td><td>math warpgroup 集体发射 WGMMA</td><td>单 warp 发射 tcgen05；2-CTA 模式分摊 B tile</td></tr>
+        <tr><td>反向</td><td>FP8 仅前向</td><td>FP8 仅前向（interface 拒绝 requires_grad）</td></tr>
+        <tr><td>公开性能</td><td>~1.2 PFLOPS FP8 fwd @ H100（论文）</td><td>1613 TFLOPS 为 BF16（论文）；FP8 未报数</td></tr>
+      </table>
+    </div>
+    <div class="note blue rv"><b>一句话总结：</b>FA3 的 FP8 是"用 smem 往返 + 字节置换硬补 Hopper 的布局约束"；FA4 的 FP8 是"TMEM 让布局问题消失后，把精力花在量化 P 的分子分母一致性与硬件 block-scale 的分工上"。两代共享同一个数值 trick：把 P 抬到 [0,256] 再量化。</div>
+    <div class="xlinks rv">
+      <a class="xlink" href="flash-attention-v1-to-v4.html">FlashAttention v1→v4 演进<small>本报告的算法主线前置</small></a>
+      <a class="xlink" href="../deepgemm/deepgemm-hopper-fp8.html">DeepGEMM Hopper FP8 全细节<small>同代硬件的 GEMM 侧对照：promotion vs 偏移</small></a>
+      <a class="xlink" href="mbarrier.html">mbarrier 全解<small>FA3/FA4 流水线的屏障基础</small></a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S6 ============ -->
+<section id="s6">
+  <div class="wrap">
+    <div class="sec-no rv">SECTION 06</div>
+    <h2 class="rv">源码附录与出处<span class="tag">逐行核对 · 2026-12</span></h2>
+    <p class="lede rv">FA3 取材本地论文 <code>paper/flash-attention-v3.pdf</code> §3.3（p7-9）与 GitHub <code>hopper/softmax.h</code>；FA4 取材本地论文 <code>paper/flash-attention-v4.pdf</code>（BF16 主线）与 GitHub <code>flash_attn/cute/</code> 源码（main 分支，2026-12-10 抓取）。</p>
+<pre><span class="c"># flash_attn/cute/softmax.py:407-427 —— 解包 E4M3 精确求和（节选）</span>
+<span class="k">def</span> <span class="f">update_row_sum_quantized_streaming</span>(self, p_packed, p_dtype, row_scale, is_first=<span class="k">False</span>):
+    <span class="s">"""Row sum of the quantized P that PV consumes ...
+    Sums of E4M3 P (multiples of 2^-9 below 2^15) are exact in FP32 in any order."""</span>
+    sums = [Float32(<span class="n">0.0</span>)] * <span class="n">4</span>
+    <span class="k">for</span> i <span class="k">in</span> cutlass.range_constexpr(cute.size(p_packed)):
+        sums = list(utils.add_packed_p_to_f32x4(p_packed[i], sums, p_dtype))
+    row_sum = (sums[<span class="n">0</span>] + sums[<span class="n">1</span>]) + (sums[<span class="n">2</span>] + sums[<span class="n">3</span>])
+    <span class="k">if</span> cutlass.const_expr(<span class="k">not</span> is_first):
+        row_sum = self.row_sum[<span class="n">0</span>] * row_scale + row_sum
+    self.row_sum[<span class="n">0</span>] = row_sum</pre>
+<pre><span class="c"># flash_attn/cute/interface.py:750-756 —— 模式分发（节选）</span>
+qk_blockscaled = block_scales <span class="k">is not</span> <span class="k">None</span>
+pv_blockscaled = qk_blockscaled <span class="k">and</span> block_scales.v <span class="k">is not</span> <span class="k">None</span>
+...
+pv_normalizer = block_scales.pv_normalizer <span class="k">if</span> qk_blockscaled <span class="k">else</span> <span class="s">"rounded_p"</span>
+<span class="c"># :843 —— FP8 仅前向</span>
+<span class="k">if</span> is_fp8 <span class="k">and</span> requires_grad: <span class="k">raise</span> ...</pre>
+<pre><span class="c">// flash_attn/cute/flash_fwd_sm100.py:92-96 —— Note [Low Precision Scaling]（节选）</span>
+<span class="c">// P is in (0, 1] and is cast to the input dtype before P @ V, so scaling it by 2^max_offset</span>
+<span class="c">// spends the dtype's unused upper code points on the probability tail. A positive</span>
+<span class="c">// rescale_threshold lets the row max lag by that many log2 units, so P can reach</span>
+<span class="c">// 2^(max_offset + rescale_threshold); above the dtype max the top probabilities saturate</span>
+<span class="c">// while the FP32 denominator still counts them in full, shrinking the output (#2716).</span></pre>
+    <h3 class="rv">参考文献</h3>
+    <ul class="rv">
+      <li>Shah et al., <i>FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</i>, arXiv:2407.08608 —— §3.3 layout transformations / block quantization / incoherent processing；Fig.3/4 寄存器布局。</li>
+      <li>Zadouri, Hoehnerbach, Shah et al., <i>FlashAttention-4: Algorithm and Kernel Pipelining Co-Design for Asymmetric Hardware Scaling</i>, arXiv:2603.05451 —— TMEM / 2-CTA / exp2 仿真 / 条件 rescale（BF16 主线）。</li>
+      <li>Dao-AILab/flash-attention：<code>hopper/softmax.h</code>（FA3 FP8 缩放）、<code>flash_attn/cute/{flash_fwd_sm100,softmax,interface,blockscaled_utils}.py</code>（FA4 FP8）。</li>
+      <li>DeepSeek-V3 技术报告 §3.3（FP8 累加精度）—— 与 DeepGEMM 报告互参：GEMM 侧用 CUDA core promotion，attention 侧用 2^8 偏移 + 一致性分母，思路同源。</li>
+    </ul>
+    <div class="note rv"><b>事实 / 推断边界：</b>三个实验室均为机理仿真（tick 模型与量化误差模型），非硬件实测；E4M3 量化器为 round-to-nearest 实现，与硬件 RN-even 在 ties 处可能差 1 ulp。FA4 FP8 的官方性能数字论文未给出，本页不引用二手 benchmark。</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>FP8·ATTENTION·LAB — llm_study docs/misc/fa3-fa4-fp8.html · 单文件 · 无外部依赖</span>
+    <span>源码核对：flash-attention @ main (2026-12-10) · 论文：本地 paper/ 目录</span>
+  </div>
+</footer>
+
+<script>
+"use strict";
+/* ================= utils ================= */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const clamp = (v,a,b) => Math.min(b, Math.max(a,v));
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let SEED = 20261210;
+const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+function fitCanvas(cv){
+  const r = cv.parentElement.getBoundingClientRect();
+  const w = Math.max(320, r.width), h = parseInt(cv.getAttribute("height"),10);
+  const d = DPR();
+  cv.width = Math.round(w*d); cv.height = Math.round(h*d);
+  cv.style.height = h + "px";
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(d,0,0,d,0,0);
+  return {ctx, w, h};
+}
+function download(name, url){
+  const a = document.createElement("a"); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+const PAL = {hop:"#ffb454", bla:"#8fd400", fp8:"#ff2d78", tmem:"#22d3ee", soft:"#c084fc",
+             ok:"#3ddc84", warn:"#ffb454", danger:"#ff5449", info:"#4da3ff",
+             ink:"#e9f0f8", muted:"#9db0c4", dim:"#6b7f94", grid:"#1c2836", bg:"#0a0f16"};
+
+/* ================= E4M3 codec ================= */
+function e4m3Quant(v){
+  if (!isFinite(v)) return 448;
+  const sign = v < 0 ? -1 : 1;
+  let x = Math.abs(v);
+  if (x === 0) return 0;
+  if (x >= 448) return sign*448;
+  if (x < Math.pow(2,-6)){
+    const step = Math.pow(2,-9);
+    return sign * Math.round(x/step) * step;
+  }
+  let e = Math.floor(Math.log2(x));
+  e = clamp(e, -6, 8);
+  let step = Math.pow(2, e-3);
+  let m = Math.round(x/step);
+  if (m === 16){ e += 1; if (e > 8) return sign*448; step = Math.pow(2,e-3); m = 8; }
+  const val = m*step;
+  return sign * Math.min(448, val);
+}
+function e4m3Bits(v){
+  // returns 8-bit string for widget
+  if (v === 0) return "00000000";
+  const sign = v < 0 ? 1 : 0;
+  let x = Math.abs(v);
+  if (x >= 448) return sign+"1111110";
+  if (x < Math.pow(2,-6)){
+    let m = Math.round(x/Math.pow(2,-9));
+    m = clamp(m,0,7);
+    return sign+"0000"+m.toString(2).padStart(3,"0");
+  }
+  let e = Math.floor(Math.log2(x));
+  let m = Math.round(x/Math.pow(2,e-3));
+  if (m === 16){ e += 1; m = 8; }
+  if (e > 8) return sign+"1111110";
+  return sign + (e+7).toString(2).padStart(4,"0") + (m-8).toString(2).padStart(3,"0");
+}
+function bitsToValue(bits){
+  const s = bits[0]==="1" ? -1 : 1;
+  const e = parseInt(bits.slice(1,5),2), m = parseInt(bits.slice(5),2);
+  if (e === 0) return s * m * Math.pow(2,-9);
+  if (e === 15 && m === 7) return NaN;
+  return s * Math.pow(2, e-7) * (1 + m/8);
+}
+
+/* ================= bit widget ================= */
+let bitState = "00111000"; // 1.0
+function renderBits(){
+  const box = $("#bits"); box.innerHTML = "";
+  const labels = ["sign","e3","e2","e1","e0","m2","m1","m0"];
+  bitState.split("").forEach((b,i)=>{
+    const cls = i===0 ? "sign" : (i<5 ? "exp" : "man");
+    const el = document.createElement("button");
+    el.className = "bit "+cls+(b==="1"?" on":"");
+    el.innerHTML = '<span class="v">'+b+'</span><span class="l">'+labels[i]+'</span>';
+    el.setAttribute("aria-label","bit "+labels[i]);
+    el.addEventListener("click",()=>{
+      bitState = bitState.slice(0,i) + (b==="1"?"0":"1") + bitState.slice(i+1);
+      renderBits();
+    });
+    box.appendChild(el);
+  });
+  const v = bitsToValue(bitState);
+  $("#bitval").textContent = isNaN(v) ? "NaN" : (Math.abs(v)>=1e-4 && Math.abs(v)<1e5 ? v.toPrecision(6).replace(/\.?0+$/,"") : v.toExponential(3));
+  const e = parseInt(bitState.slice(1,5),2);
+  $("#bitnote").textContent = isNaN(v) ? "（E4M3FN 的唯一 NaN 编码）" :
+    (e===0 ? "（次正规：步长 2^-9）" : "（指数域 "+e+" → 2^"+(e-7)+"）");
+}
+$$("[data-preset]").forEach(btn=>btn.addEventListener("click",()=>{
+  const p = btn.dataset.preset;
+  if (p === "rand"){
+    const r = mulberry32((Math.random()*1e9)|0);
+    bitState = e4m3Bits(Math.pow(2, r()*18-12));
+  } else {
+    bitState = e4m3Bits(parseFloat(p));
+  }
+  renderBits();
+}));
+
+/* ================= score / P generation ================= */
+function genScores(n, sigma, dist, rnd){
+  const out = new Array(n);
+  for (let i=0;i<n;i++){
+    let g;
+    const u1 = Math.max(1e-12, rnd()), u2 = rnd();
+    const gauss = Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);
+    if (dist === "gauss") g = gauss;
+    else if (dist === "heavy"){
+      // t(3)-like: gauss / sqrt(chi2_3/3)
+      let c = 0; for (let k=0;k<3;k++){ const a=rnd(),b=rnd(); const z=Math.sqrt(-2*Math.log(Math.max(1e-12,a)))*Math.cos(2*Math.PI*b); c+=z*z; }
+      g = gauss / Math.sqrt(Math.max(0.15,c)/3);
+    } else {
+      g = gauss*0.35 + (rnd() < 0.04 ? (rnd()<0.5?-1:1)*(3+3*rnd()) : 0);
+    }
+    out[i] = g*sigma;
+  }
+  return out;
+}
+function probsFromScores(scores, offset){
+  const mx = Math.max.apply(null, scores);
+  return scores.map(s => Math.pow(2, (s-mx)*1.0 + offset)); // log2 domain, scale=1
+}
+
+/* ================= LAB A ================= */
+const A = {off:8, sigma:1.6, n:256, dist:"heavy", log:true, overlay:true, seed:SEED};
+function labACompute(){
+  const rnd = mulberry32(A.seed);
+  const scores = genScores(A.n, A.sigma, A.dist, rnd);
+  const pTrue = probsFromScores(scores, 0);
+  const pScaled = probsFromScores(scores, A.off);
+  const q = pScaled.map(v => e4m3Quant(v));
+  const back = q.map(v => v / Math.pow(2,A.off));
+  let se=0, under=0, sat=0, emin=99, emax=-99;
+  for (let i=0;i<A.n;i++){
+    const d = back[i]-pTrue[i]; se += d*d;
+    if (q[i] === 0 && pScaled[i] > 0) under++;
+    if (pScaled[i] > 448) sat++;
+    if (pTrue[i] > 0){ const e = Math.floor(Math.log2(pTrue[i])); emin=Math.min(emin,e); emax=Math.max(emax,e); }
+  }
+  return {pTrue, back, q, rmse:Math.sqrt(se/A.n), under:under/A.n, sat:sat/A.n, span:emax-emin+1};
+}
+function labACurve(){
+  const pts = [];
+  for (let off=0; off<=8; off++){
+    const saved = A.off; A.off = off;
+    const r = labACompute();
+    pts.push({off, rmse:r.rmse, under:r.under});
+    A.off = saved;
+  }
+  return pts;
+}
+function drawLabA(){
+  const r = labACompute();
+  // histogram
+  let {ctx,w,h} = fitCanvas($("#a-hist"));
+  ctx.clearRect(0,0,w,h);
+  const L=46,R=14,T=16,B=30, pw=w-L-R, ph=h-T-B;
+  const bins=44, lo=-14, hi=0.5;
+  const cntT=new Array(bins).fill(0), cntQ=new Array(bins).fill(0);
+  const binOf = v => v<=0 ? -1 : clamp(Math.floor((Math.log2(v)-lo)/(hi-lo)*bins),0,bins-1);
+  r.pTrue.forEach(v=>{const b=binOf(v); if(b>=0)cntT[b]++;});
+  r.back.forEach(v=>{const b=binOf(v); if(b>=0)cntQ[b]++;});
+  const maxC = Math.max(1,...cntT,...cntQ);
+  ctx.strokeStyle=PAL.grid; ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=T+ph*i/4;ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(L+pw,y);ctx.stroke();}
+  const bw = pw/bins;
+  for(let i=0;i<bins;i++){
+    const x=L+i*bw;
+    const hT=cntT[i]/maxC*ph;
+    ctx.fillStyle="rgba(34,211,238,.55)";
+    ctx.fillRect(x+1,T+ph-hT,bw-2,hT);
+    if(A.overlay){
+      const hQ=cntQ[i]/maxC*ph;
+      ctx.fillStyle="rgba(255,45,120,.5)";
+      ctx.fillRect(x+1,T+ph-hQ,bw-2,hQ);
+    }
+  }
+  // underflow marker
+  const uf = r.under*A.n;
+  ctx.fillStyle=PAL.fp8; ctx.font="11px "+getComputedStyle(document.body).getPropertyValue("--mono");
+  ctx.fillText("下溢→0: "+uf.toFixed(0)+" 个", L+4, T+12);
+  ctx.fillStyle=PAL.dim;
+  for(let i=0;i<=4;i++){
+    const e = lo + (hi-lo)*i/4;
+    const x = L + pw*i/4;
+    ctx.fillText(A.log ? ("2^"+e.toFixed(1)) : e.toFixed(2), x-14, h-10);
+  }
+  ctx.fillText("P 值"+(A.log?"（log2 横轴）":""), L+pw-90, h-10);
+  // curve
+  const pts = labACurve();
+  ({ctx,w,h} = fitCanvas($("#a-curve")));
+  ctx.clearRect(0,0,w,h);
+  const L2=52,R2=46,T2=16,B2=30, pw2=w-L2-R2, ph2=h-T2-B2;
+  const maxR = Math.max(1e-6,...pts.map(p=>p.rmse));
+  ctx.strokeStyle=PAL.grid;
+  for(let i=0;i<=4;i++){const y=T2+ph2*i/4;ctx.beginPath();ctx.moveTo(L2,y);ctx.lineTo(L2+pw2,y);ctx.stroke();}
+  const X = off => L2 + off/8*pw2;
+  // rmse line
+  ctx.strokeStyle=PAL.hop; ctx.lineWidth=2; ctx.beginPath();
+  pts.forEach((p,i)=>{const y=T2+ph2-(p.rmse/maxR)*ph2; i?ctx.lineTo(X(p.off),y):ctx.moveTo(X(p.off),y);});
+  ctx.stroke();
+  // underflow line (0..1)
+  ctx.strokeStyle=PAL.bla; ctx.lineWidth=2; ctx.setLineDash([5,4]); ctx.beginPath();
+  pts.forEach((p,i)=>{const y=T2+ph2-p.under*ph2; i?ctx.lineTo(X(p.off),y):ctx.moveTo(X(p.off),y);});
+  ctx.stroke(); ctx.setLineDash([]);
+  // marker
+  const mx = X(A.off);
+  ctx.strokeStyle="rgba(233,240,248,.35)"; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(mx,T2); ctx.lineTo(mx,T2+ph2); ctx.stroke();
+  const cur = pts[A.off];
+  ctx.fillStyle=PAL.hop; ctx.beginPath(); ctx.arc(mx,T2+ph2-(cur.rmse/maxR)*ph2,4.5,0,7); ctx.fill();
+  ctx.fillStyle=PAL.bla; ctx.beginPath(); ctx.arc(mx,T2+ph2-cur.under*ph2,4.5,0,7); ctx.fill();
+  ctx.fillStyle=PAL.dim; ctx.font="11px monospace";
+  for(let off=0;off<=8;off+=2) ctx.fillText(String(off), X(off)-3, h-10);
+  ctx.fillText("max_offset", L2+pw2-64, h-10);
+  ctx.fillStyle=PAL.hop; ctx.fillText("RMSE "+maxR.toExponential(1), 6, T2+10);
+  ctx.fillStyle=PAL.bla; ctx.fillText("下溢 100%", w-R2-4, T2+10);
+  // readouts
+  $("#a-rmse").textContent = r.rmse.toExponential(2);
+  $("#a-under").textContent = (r.under*100).toFixed(1)+"%";
+  $("#a-sat").textContent = (r.sat*100).toFixed(1)+"%";
+  $("#a-range").textContent = r.span+" 个 binade";
+}
+
+/* ================= LAB B ================= */
+const B = {arch:"fa4", stages:3, tsm:10, speed:12, pp:true, emu:false, n8:true, playing:false, t:0};
+function buildSchedule(){
+  const n = B.n8 ? 8 : 5;
+  const rows = [];
+  const mk = name => {const r={name,bars:[]};rows.push(r);return r;};
+  const tsm = Math.round(B.tsm * (B.arch==="fa4" && B.emu ? 0.7 : 1));
+  const tqk = B.arch==="fa3" ? 4 : 2, tpv = tqk, tp = B.arch==="fa3" ? 2 : 1, tld = B.arch==="fa3" ? 3 : 2;
+  const loadEnd=[], pvEnd=[];
+  if (B.arch === "fa3"){
+    const TMA=mk("TMA producer"), W0=mk("math WG0"), W1=mk("math WG1");
+    const wgFree=[0,0]; let ldCursor=0;
+    for(let i=0;i<n;i++){
+      const release = i>=B.stages ? pvEnd[i-B.stages] : 0;
+      const ls = Math.max(ldCursor, release);
+      TMA.bars.push({s:ls,e:ls+tld,type:"load",label:"K/V"+i});
+      ldCursor = ls+tld; loadEnd[i]=ldCursor;
+      const w = B.pp ? i%2 : 0;
+      const WG = w===0?W0:W1;
+      const qs = Math.max(wgFree[w], loadEnd[i]);
+      const qe = qs+tqk, se2 = qe+tsm, pe = se2+tp, pv_e = pe+tpv;
+      WG.bars.push({s:qs,e:qe,type:"mma",label:"QK"+i});
+      WG.bars.push({s:qe,e:se2,type:"sm",label:"sm"+i});
+      WG.bars.push({s:se2,e:pe,type:"p",label:"P"+i});
+      WG.bars.push({s:pe,e:pv_e,type:"mma",label:"PV"+i});
+      wgFree[w]=pv_e; pvEnd[i]=pv_e;
+    }
+  } else {
+    const LD=mk("load warp"), MMA=mk("mma warp"), S0=mk("softmax0"), S1=mk("softmax1"), CO=mk("correction"), EP=mk("epilogue");
+    let ldCursor=0, mmaFree=0, coFree=0; const smFree=[0,0];
+    for(let i=0;i<n;i++){
+      const release = i>=B.stages ? pvEnd[i-B.stages] : 0;
+      const ls = Math.max(ldCursor, release);
+      LD.bars.push({s:ls,e:ls+tld,type:"load",label:"KV"+i});
+      ldCursor=ls+tld; loadEnd[i]=ldCursor;
+      const qs=Math.max(mmaFree,loadEnd[i]), qe=qs+tqk; mmaFree=qe;
+      MMA.bars.push({s:qs,e:qe,type:"mma",label:"QK"+i});
+      const w = B.pp ? i%2 : 0; const SW = w===0?S0:S1;
+      const ss=Math.max(smFree[w],qe), se2=ss+tsm, pe=se2+tp; smFree[w]=pe;
+      SW.bars.push({s:ss,e:se2,type:"sm",label:"sm"+i});
+      SW.bars.push({s:se2,e:pe,type:"p",label:"P→TMEM"+i});
+      const ps=Math.max(mmaFree,pe), pve=ps+tpv; mmaFree=pve;
+      MMA.bars.push({s:ps,e:pve,type:"mma",label:"PV"+i});
+      pvEnd[i]=pve;
+      const cs=Math.max(coFree,pve), ce=cs+2; coFree=ce;
+      CO.bars.push({s:cs,e:ce,type:"co",label:"rescale"+i});
+    }
+    EP.bars.push({s:coFree,e:coFree+3,type:"ep",label:"O store"});
+  }
+  const makespan = Math.max(...rows.map(r=>Math.max(0,...r.bars.map(b=>b.e))));
+  let tc=0, sm=0;
+  rows.forEach(r=>r.bars.forEach(b=>{if(b.type==="mma")tc+=b.e-b.s; if(b.type==="sm")sm+=b.e-b.s;}));
+  const serial = n*(tld+tqk+tsm+tp+tpv);
+  return {rows, makespan, tcBusy:tc/makespan, smBusy:sm/(makespan*(B.arch==="fa3"?(B.pp?2:1):(B.pp?2:1))), speedup:serial/makespan};
+}
+let SCHED = null;
+const TYPE_COL = {load:PAL.tmem, mma:null, sm:PAL.soft, p:PAL.fp8, co:PAL.info, ep:PAL.muted};
+function drawLabB(){
+  if (!SCHED) SCHED = buildSchedule();
+  const {ctx,w,h} = fitCanvas($("#b-gantt"));
+  ctx.clearRect(0,0,w,h);
+  const L=104,R=16,T=26,Bm=26, pw=w-L-R;
+  const rows=SCHED.rows, rh=Math.min(44,(h-T-Bm)/rows.length);
+  const X = t => L + t/SCHED.makespan*pw;
+  ctx.font="11px monospace";
+  // tick grid
+  const step = SCHED.makespan>60?10:5;
+  for(let t=0;t<=SCHED.makespan;t+=step){
+    ctx.strokeStyle=PAL.grid; ctx.beginPath(); ctx.moveTo(X(t),T); ctx.lineTo(X(t),T+rh*rows.length); ctx.stroke();
+    ctx.fillStyle=PAL.dim; ctx.fillText(String(t), X(t)-6, h-9);
+  }
+  rows.forEach((r,ri)=>{
+    const y=T+ri*rh;
+    ctx.fillStyle=PAL.muted; ctx.fillText(r.name, 8, y+rh/2+4);
+    ctx.strokeStyle="rgba(28,40,54,.7)"; ctx.beginPath(); ctx.moveTo(L,y+rh-1); ctx.lineTo(L+pw,y+rh-1); ctx.stroke();
+    r.bars.forEach(b=>{
+      const col = b.type==="mma" ? (B.arch==="fa3"?PAL.hop:PAL.bla) : TYPE_COL[b.type];
+      const x=X(b.s), bw=Math.max(2,X(b.e)-x-1.5);
+      ctx.fillStyle=col; ctx.globalAlpha=.88;
+      ctx.beginPath();
+      const rr=3, yy=y+5, hh=rh-11;
+      ctx.roundRect ? ctx.roundRect(x,yy,bw,hh,rr) : ctx.rect(x,yy,bw,hh);
+      ctx.fill(); ctx.globalAlpha=1;
+      if (bw>34){ ctx.fillStyle="#07090d"; ctx.font="10px monospace"; ctx.fillText(b.label, x+4, yy+hh/2+3); ctx.font="11px monospace"; }
+    });
+  });
+  // playhead
+  const px=X(clamp(B.t,0,SCHED.makespan));
+  ctx.strokeStyle=PAL.fp8; ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.moveTo(px,T-6); ctx.lineTo(px,T+rh*rows.length); ctx.stroke();
+  ctx.fillStyle=PAL.fp8; ctx.beginPath(); ctx.moveTo(px-4,T-8); ctx.lineTo(px+4,T-8); ctx.lineTo(px,T-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle=PAL.dim; ctx.fillText("t="+B.t.toFixed(1), px+6, T-10);
+  $("#b-mk").textContent = SCHED.makespan;
+  $("#b-tc").textContent = (SCHED.tcBusy*100).toFixed(0)+"%";
+  $("#b-smu").textContent = (SCHED.smBusy*100).toFixed(0)+"%";
+  $("#b-speed").textContent = SCHED.speedup.toFixed(2)+"×";
+}
+function rebuildB(){ SCHED = buildSchedule(); B.t = 0; drawLabB(); }
+
+/* ================= LAB C ================= */
+const C = {off:8, tail:1.8, n:128, d:16, sat:true, seed:SEED+7};
+function labCCompute(){
+  const rnd = mulberry32(C.seed);
+  const scores = genScores(C.n, C.tail, "heavy", rnd);
+  const pTrue = probsFromScores(scores, 0);
+  const pScaled = probsFromScores(scores, C.off);
+  const q = pScaled.map(v => C.sat ? e4m3Quant(v) : Math.min(448, v));
+  const back = q.map(v => v/Math.pow(2,C.off));
+  const V = []; for(let i=0;i<C.n;i++){const row=[];for(let j=0;j<C.d;j++)row.push(rnd()*2-1);V.push(row);}
+  const Su = pTrue.reduce((a,b)=>a+b,0);
+  const Sr = back.reduce((a,b)=>a+b,0);
+  const Oref=new Array(C.d).fill(0), Onum=new Array(C.d).fill(0);
+  for(let i=0;i<C.n;i++)for(let j=0;j<C.d;j++){Oref[j]+=pTrue[i]*V[i][j];Onum[j]+=back[i]*V[i][j];}
+  const norm = Math.sqrt(Oref.reduce((a,b)=>a+b*b,0)) || 1;
+  const err = den => {
+    let e=0; for(let j=0;j<C.d;j++){const d=Onum[j]/den - Oref[j]/Su; e+=d*d;}
+    return Math.sqrt(e)/norm;
+  };
+  return {Su, Sr, eU:err(Su), eR:err(Sr), eO:err(Sr)};
+}
+function drawLabC(){
+  const r = labCCompute();
+  const {ctx,w,h} = fitCanvas($("#c-bars"));
+  ctx.clearRect(0,0,w,h);
+  const L=60,R=20,T=24,Bm=44, pw=w-L-R, ph=h-T-Bm;
+  const items=[
+    {label:"分母=Σ未量化P", v:r.eU, col:PAL.soft},
+    {label:"分母=Σ量化P(解包)", v:r.eR, col:PAL.fp8},
+    {label:"分母=ones MMA", v:r.eO, col:PAL.bla}
+  ];
+  const maxV=Math.max(1e-6,...items.map(i=>i.v))*1.15;
+  ctx.strokeStyle=PAL.grid;
+  for(let i=0;i<=4;i++){const y=T+ph*i/4;ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(L+pw,y);ctx.stroke();
+    ctx.fillStyle=PAL.dim;ctx.font="10px monospace";ctx.fillText((maxV*(1-i/4)*100).toFixed(2)+"%",4,y+3);}
+  const bw=pw/3;
+  items.forEach((it,i)=>{
+    const x=L+i*bw+bw*0.22, ww=bw*0.56;
+    const bh=Math.max(2,it.v/maxV*ph);
+    const g=ctx.createLinearGradient(0,T+ph-bh,0,T+ph);
+    g.addColorStop(0,it.col); g.addColorStop(1,it.col+"33");
+    ctx.fillStyle=g; ctx.fillRect(x,T+ph-bh,ww,bh);
+    ctx.strokeStyle=it.col; ctx.strokeRect(x,T+ph-bh,ww,bh);
+    ctx.fillStyle=PAL.ink; ctx.font="12px monospace";
+    ctx.fillText((it.v*100).toFixed(3)+"%", x, T+ph-bh-7);
+    ctx.fillStyle=PAL.muted; ctx.font="11px sans-serif";
+    ctx.fillText(it.label, x-6, h-24);
+  });
+  ctx.fillStyle=PAL.dim; ctx.font="10px monospace";
+  ctx.fillText("相对输出误差 ‖O_est−O_ref‖/‖O_ref‖（越低越好）", L, 14);
+  $("#c-su").textContent = r.Su.toFixed(3);
+  $("#c-sr").textContent = r.Sr.toFixed(3);
+  $("#c-ratio").textContent = (r.Sr/r.Su).toFixed(4);
+  $("#c-ones").textContent = (r.eO*100).toFixed(3)+"%";
+}
+
+/* ================= wiring ================= */
+function bindRange(id, out, setter, fmt){
+  const el=$(id);
+  const f = ()=>{ const v=parseFloat(el.value); if(out)$(out).textContent = fmt?fmt(v):v; setter(v); };
+  el.addEventListener("input", f); f();
+}
+function bindSel(id, setter){ const el=$(id); el.addEventListener("change",()=>setter(el.value)); setter(el.value); }
+function bindTgl(id, setter){ const el=$(id); el.addEventListener("change",()=>setter(el.checked)); setter(el.checked); }
+
+bindRange("#a-off","#a-off-v",v=>{A.off=v;drawLabA();});
+bindRange("#a-out","#a-out-v",v=>{A.sigma=v;drawLabA();},v=>v.toFixed(1));
+bindSel("#a-len",v=>{A.n=parseInt(v,10);drawLabA();});
+bindSel("#a-dist",v=>{A.dist=v;drawLabA();});
+bindTgl("#a-log",v=>{A.log=v;drawLabA();});
+bindTgl("#a-overlay",v=>{A.overlay=v;drawLabA();});
+$("#a-rand").addEventListener("click",()=>{A.seed=(Math.random()*1e9)|0;drawLabA();});
+$("#a-reset").addEventListener("click",()=>{
+  A.off=8;A.sigma=1.6;A.n=256;A.dist="heavy";A.log=true;A.overlay=true;A.seed=SEED;
+  $("#a-off").value=8;$("#a-out").value=1.6;$("#a-len").value="256";$("#a-dist").value="heavy";
+  $("#a-log").checked=true;$("#a-overlay").checked=true;
+  $("#a-off-v").textContent=8;$("#a-out-v").textContent="1.6";drawLabA();
+});
+$("#a-png").addEventListener("click",()=>download("labA-hist.png",$("#a-hist").toDataURL("image/png")));
+
+bindSel("#b-arch",v=>{B.arch=v;rebuildB();});
+bindRange("#b-st","#b-st-v",v=>{B.stages=v;rebuildB();});
+bindRange("#b-sm","#b-sm-v",v=>{B.tsm=v;rebuildB();});
+bindRange("#b-sp","#b-sp-v",v=>{B.speed=v;});
+bindTgl("#b-pp",v=>{B.pp=v;rebuildB();});
+bindTgl("#b-emu",v=>{B.emu=v;rebuildB();});
+bindTgl("#b-n8",v=>{B.n8=v;rebuildB();});
+$("#b-play").addEventListener("click",()=>{
+  B.playing=!B.playing;
+  if (B.playing && B.t>=SCHED.makespan) B.t=0;
+  $("#b-play").textContent = B.playing?"暂停":"播放";
+});
+$("#b-step").addEventListener("click",()=>{B.playing=false;$("#b-play").textContent="播放";B.t=clamp(B.t+1,0,SCHED.makespan);drawLabB();});
+$("#b-reset").addEventListener("click",()=>{B.playing=false;$("#b-play").textContent="播放";rebuildB();});
+$("#b-png").addEventListener("click",()=>download("labB-gantt.png",$("#b-gantt").toDataURL("image/png")));
+
+bindRange("#c-off","#c-off-v",v=>{C.off=v;drawLabC();});
+bindRange("#c-tail","#c-tail-v",v=>{C.tail=v;drawLabC();},v=>v.toFixed(1));
+bindSel("#c-n",v=>{C.n=parseInt(v,10);drawLabC();});
+bindSel("#c-d",v=>{C.d=parseInt(v,10);drawLabC();});
+bindTgl("#c-sat",v=>{C.sat=v;drawLabC();});
+$("#c-rand").addEventListener("click",()=>{C.seed=(Math.random()*1e9)|0;drawLabC();});
+$("#c-reset").addEventListener("click",()=>{
+  C.off=8;C.tail=1.8;C.n=128;C.d=16;C.sat=true;C.seed=SEED+7;
+  $("#c-off").value=8;$("#c-tail").value=1.8;$("#c-n").value="128";$("#c-d").value="16";$("#c-sat").checked=true;
+  $("#c-off-v").textContent=8;$("#c-tail-v").textContent="1.8";drawLabC();
+});
+$("#c-png").addEventListener("click",()=>download("labC-bars.png",$("#c-bars").toDataURL("image/png")));
+
+$("#g-reset").addEventListener("click",()=>{ $("#a-reset").click(); $("#b-reset").click(); $("#c-reset").click();
+  B.arch="fa4";B.stages=3;B.tsm=10;B.pp=true;B.emu=false;B.n8=true;
+  $("#b-arch").value="fa4";$("#b-st").value=3;$("#b-sm").value=10;$("#b-pp").checked=true;$("#b-emu").checked=false;$("#b-n8").checked=true;
+  $("#b-st-v").textContent=3;$("#b-sm-v").textContent=10;rebuildB();
+});
+$("#g-seed").addEventListener("click",()=>{
+  SEED=(Math.random()*1e9)|0; A.seed=SEED; C.seed=SEED+7; drawLabA(); drawLabC();
+});
+$("#g-export").addEventListener("click",()=>{
+  const state={seed:SEED,labA:A,labB:{arch:B.arch,stages:B.stages,tsm:B.tsm,pp:B.pp,emu:B.emu,n8:B.n8},labC:C,
+    schedule:SCHED?{makespan:SCHED.makespan,tcBusy:SCHED.tcBusy,speedup:SCHED.speedup}:null};
+  download("fp8-attention-lab-state.json","data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(state,null,2)));
+});
+
+/* ================= hero particles + master loop ================= */
+const starCv = $("#stars");
+let stars=[], starW=0, starH=0;
+function initStars(){
+  const r = starCv.parentElement.getBoundingClientRect();
+  const d = DPR();
+  starW=r.width; starH=r.height;
+  starCv.width=Math.round(starW*d); starCv.height=Math.round(starH*d);
+  starCv.getContext("2d").setTransform(d,0,0,d,0,0);
+  const rnd = mulberry32(42);
+  stars = Array.from({length:70},()=>({
+    x:rnd()*starW, y:rnd()*starH, r:0.6+rnd()*1.7,
+    vx:(rnd()-0.5)*0.12, vy:(rnd()-0.5)*0.08,
+    col:[PAL.tmem,PAL.fp8,PAL.bla,PAL.hop][Math.floor(rnd()*4)], ph:rnd()*6.28
+  }));
+}
+function drawStars(t){
+  const ctx=starCv.getContext("2d");
+  ctx.clearRect(0,0,starW,starH);
+  stars.forEach(s=>{
+    s.x+=s.vx; s.y+=s.vy;
+    if(s.x<-4)s.x=starW+4; if(s.x>starW+4)s.x=-4;
+    if(s.y<-4)s.y=starH+4; if(s.y>starH+4)s.y=-4;
+    const a=0.25+0.35*(0.5+0.5*Math.sin(t/900+s.ph));
+    ctx.globalAlpha=a; ctx.fillStyle=s.col;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,7); ctx.fill();
+  });
+  ctx.globalAlpha=1;
+}
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let lastTs=0;
+function loop(ts){
+  const dt = lastTs?Math.min(0.05,(ts-lastTs)/1000):0; lastTs=ts;
+  if (!document.hidden){
+    if (!reduced) drawStars(ts);
+    if (B.playing && SCHED){
+      B.t += dt*B.speed;
+      if (B.t>=SCHED.makespan){ B.t=SCHED.makespan; B.playing=false; $("#b-play").textContent="播放"; }
+      drawLabB();
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ================= nav / reveal / resize ================= */
+const secs = $$("section[id]");
+const navA = $$(".navlinks a");
+function spy(){
+  const y = window.scrollY + 90;
+  let cur = secs[0].id;
+  secs.forEach(s=>{ if (s.offsetTop <= y) cur = s.id; });
+  navA.forEach(a=>a.classList.toggle("on", a.getAttribute("href")==="#"+cur));
+  const dh = document.documentElement.scrollHeight - window.innerHeight;
+  $("#prog").style.width = (dh>0 ? (window.scrollY/dh*100) : 0) + "%";
+}
+window.addEventListener("scroll", spy, {passive:true});
+const io = ("IntersectionObserver" in window) ? new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting){e.target.classList.add("in"); io.unobserve(e.target);} }),{threshold:0.08}) : null;
+if (io){ document.documentElement.classList.add("js"); $$(".rv").forEach(el=>io.observe(el)); }
+let rzT=null;
+window.addEventListener("resize",()=>{
+  clearTimeout(rzT);
+  rzT=setTimeout(()=>{ initStars(); drawLabA(); drawLabB(); drawLabC(); },140);
+});
+
+/* ================= init ================= */
+renderBits();
+initStars();
+drawLabA();
+rebuildB();
+drawLabC();
+spy();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

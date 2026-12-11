@@ -1,0 +1,1681 @@
+<!DOCTYPE html>
+<!-- paper-research 报告模板：复制本文件，替换 {{TITLE}} / {{DATE}} / {{CONTENT}} 三个占位符后写入 docs/<系列子目录>/<slug>.html
+     （系列子目录：deepseek-v4 / deepseek-v41 / moe / quantization / rl / misc，单篇专题解读放 deepseek-v4，无法归系列的放 misc）。
+     head 中的内联 CSS 与钉死版本 + SRI 的 CDN 引用必须原样保留，不得更换 CDN、升级版本或去掉 integrity/crossorigin。 -->
+<!-- 跨报告链接写相对路径：同系列直接文件名，跨系列用 ../<目录>/<文件>.html；新增报告需同步 docs/reports.js。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepGEMM Hopper FP8 GEMM 全细节：从量化到 WGMMA Epilogue</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap {
+    color: var(--muted); font-size: 0.85em; margin: -6px 0 18px;
+  }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+</style>
+<style>
+  /* ===== 本报告附加样式（沿用 mbarrier.html 约定）===== */
+  h2, h3 { scroll-margin-top: 64px; }
+  td code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.88em; font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .pill.nv { background: #eef7dd; color: #4c7a00; }
+  .pill.tx { background: #fbe3cc; color: #b05f0d; }
+  .toc { background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 20px; margin: 16px 0; font-size: 0.93em; }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  .keypoint { background: #d9f0e2; border-radius: 8px; padding: 10px 16px; margin: 14px 0; font-size: 0.95em; }
+  .keypoint b { color: #1f7a49; }
+  .infer.trap { border-color: #b3261e; background: #fff2f0; }
+  .infer.trap::before { content: "陷阱"; color: #b3261e; }
+  .tablewrap { overflow-x: auto; margin: 14px 0; }
+  .tablewrap table { margin: 0; min-width: 560px; }
+  .topnav { position: sticky; top: 0; z-index: 50; background: rgba(251,251,253,0.94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  .topnav .inner { max-width: 900px; margin: 0 auto; padding: 0 24px; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
+  .topnav a { flex: none; padding: 10px 10px; font-size: 0.82em; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .topnav a:hover { color: var(--accent); text-decoration: none; }
+  .topnav a.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .fig svg { max-width: 100%; height: auto; display: block; }
+  /* 交互组件 */
+  .demo { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .demo h4 { margin: 0 0 10px; color: var(--accent); }
+  .demo .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 8px 0 12px; font-size: 0.88em; }
+  .demo .controls label { display: inline-flex; align-items: center; gap: 6px; color: #2a3040; }
+  .demo input[type="number"], .demo select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 0.95em; width: 90px; background: #fbfbfd; color: var(--ink); }
+  .demo select { width: auto; }
+  .demo input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .btn { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 4px 14px; font-size: 0.9em; cursor: pointer; }
+  .btn:hover { background: #dfe9fb; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #1d47a3; }
+  .stat { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 0.86em; color: var(--muted); margin: 8px 0; }
+  .stat b { color: var(--ink); font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .schips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .schip { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.8em; min-width: 96px; background: #f6f8fa; font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .schip .st { font-weight: 700; }
+  .schip.loading { background: #eef3fc; border-color: #2456c4; }
+  .schip.full { background: #d9f0e2; border-color: #2f9e63; }
+  .schip.busy { background: #fbe3cc; border-color: #e8862a; }
+  .ganttwrap { overflow-x: auto; margin: 10px 0; }
+  .gantt { display: grid; gap: 2px; font-size: 0.72em; font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .gantt .cell { width: 16px; height: 18px; border-radius: 3px; background: #eef1f6; display: flex; align-items: center; justify-content: center; color: #5a6272; }
+  .gantt .cell.issue { background: #2456c4; color: #fff; }
+  .gantt .cell.load { background: #a8bce6; color: #163a86; }
+  .gantt .cell.comp { background: #e8862a; color: #fff; }
+  .gantt .cell.wait { background: #e3e7ee; color: #9aa2b1; }
+  .gantt .rowlabel { width: 74px; font-size: 0.95em; color: var(--muted); display: flex; align-items: center; }
+  .plog { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 0.78em; font-family: "SF Mono", Menlo, Consolas, monospace; max-height: 150px; overflow-y: auto; margin: 8px 0; line-height: 1.6; }
+  .pbar { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 0.86em; }
+  .pbar .lbl { width: 250px; flex: none; color: #2a3040; }
+  .pbar .track { flex: 1; height: 16px; background: #f2f5fb; border-radius: 4px; overflow: hidden; }
+  .pbar .fill { height: 100%; border-radius: 4px; }
+  .pbar .val { width: 130px; flex: none; font-family: "SF Mono", Menlo, Consolas, monospace; color: var(--muted); }
+  .verdict { font-size: 0.88em; background: var(--quote-bg); border-radius: 8px; padding: 8px 14px; margin: 10px 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.78em; color: var(--muted); margin: 6px 0; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+
+<nav class="topnav" id="topnav">
+  <div class="inner">
+    <a href="#why">为什么</a>
+    <a href="#overview">总览</a>
+    <a href="#quant">量化与SF</a>
+    <a href="#host">分发与启发式</a>
+    <a href="#jit">JIT与启动</a>
+    <a href="#kernel">线程与SMEM</a>
+    <a href="#pipeline">流水线</a>
+    <a href="#wgmma">WGMMA</a>
+    <a href="#promotion">两级累加</a>
+    <a href="#bn112">非对齐BN</a>
+    <a href="#epilogue">Epilogue</a>
+    <a href="#sched">调度与MoE</a>
+    <a href="#compare">1D2D vs 1D1D</a>
+    <a href="#facts">事实边界</a>
+    <a href="#refs">参考</a>
+  </div>
+</nav>
+
+<main>
+
+<h1>DeepGEMM Hopper FP8 GEMM 全细节：从量化到 WGMMA Epilogue</h1>
+<p class="cap"><b>以本地 DeepGEMM 源码（C++ host + DeepJIT 架构）为唯一事实来源，逐行拆解 SM90 上的 FP8 细粒度缩放 GEMM</b></p>
+
+<div class="meta">
+  <span class="pill">SM90 / Hopper</span><span class="pill nv">FP8 E4M3 · WGMMA · TMA</span><span class="pill tx">warp specialization · mbarrier</span><br>
+  <b>生成日期</b>：2026-12-10 ·
+  <b>源码</b>：本地 <code>/Users/mingshan.yao/DeepGEMM</code>，commit <code>09e7d8e</code>（2026-11-26 "Public release 26/11/26"，2026-12-10 抓取核对）·
+  <b>上游仓库</b>：<a href="https://github.com/deepseek-ai/DeepGEMM">deepseek-ai/DeepGEMM</a><br>
+  <b>论文</b>：DeepSeek-V3 Technical Report（arXiv:2412.19437，本地归档 <code>paper/deepseek_v3.pdf</code>），§3.3 混合精度训练与 §3.5.2 累加精度讨论 ·
+  <b>前置阅读</b>：<a href="../misc/mbarrier.html">mbarrier 全解</a>（本文直接复用其 phase / tx-count / arrive-wait 概念，不再展开）<br>
+  <b>配套交互</b>：① <a href="#calc">BLOCK 配置 / SMEM stage / 代价模型计算器</a>；② <a href="#pipesim">生产者-消费者流水线逐 tick 模拟器</a>；③ <a href="#promodemo">FP8 + 14-bit 累加 vs FP32 promotion 数值实验</a>。<br>
+  <b>范围声明</b>：本文只讲 SM90 的 FP8 1D2D kernel（<code>sm90_fp8_gemm_1d2d.cuh</code>，452 行）及其 host 路径，1D1D 作对照；SM100 / FP4 / Mega MoE 不在范围内。所有代码片段均摘自上述 commit 的真实文件并标注 <code>文件:行号</code>；无法本地验证的内容（如 deep_jit 子模块内部）在 <a href="#facts">§14</a> 明确标注。
+</div>
+
+<div class="tldr">
+  <p><b>一句话</b>：DeepGEMM 在 Hopper 上把「FP8 细粒度量化 + 14-bit 低精度 WGMMA 累加」这对矛盾，用<b>每 128 个 K 元素把部分和 promote 到 CUDA core 做 FP32 乘加</b>的两级累加解决，再配上 warp specialization + TMA 多 stage 流水线 + persistent 调度 + 运行时 JIT，做到 H800 上最高 1550 TFLOPS（README News，2025-04-18）。</p>
+  <p><b>核心公式</b>：\(D[m,n] = \sum_{kb} \mathrm{SFA}[m,kb]\cdot \mathrm{SFB}[\lfloor n/128\rfloor,kb]\cdot \big(\sum_{k\in kb} A_{fp8}[m,k]\cdot B_{fp8}[n,k]\big)\)——内层括号是 Tensor Core 的 14-bit WGMMA，外层求和是 CUDA core 的 FP32 FMA。</p>
+  <p><b>三个关键设计</b>：① 128 个 TMA 线程里只有 1 个线程真正发 TMA，math 线程用 <code>warpgroup_reg_alloc</code> 抢到 232/248 个寄存器；② full/empty 两组 mbarrier 驱动 SMEM 环形缓冲，SFB 不走 TMA 而由 math 线程普通 load；③ BLOCK_N 不必整除 128（如 112），靠谓词选择两套 scale 而不是拆两个循环。</p>
+</div>
+
+<div class="toc">
+  <b>目录</b>
+  <ol>
+    <li><a href="#why">解决什么问题：FP8 的速度与 14-bit 累加的精度</a></li>
+    <li><a href="#overview">端到端总览：一次 fp8_gemm_nt 调用发生了什么</a></li>
+    <li><a href="#quant">量化与 SF 布局：1×128 / 128×128 与 MN-major 变换</a></li>
+    <li><a href="#host">Host 分发与启发式：候选枚举 + L1/L2 代价模型</a> · <a href="#calc">交互：配置计算器</a></li>
+    <li><a href="#jit">JIT 编译与启动：模板实例化、TMA 描述符、PDL</a></li>
+    <li><a href="#kernel">Kernel 骨架：线程组织与 SMEM 布局</a></li>
+    <li><a href="#pipeline">mbarrier 流水线：full/empty 握手与 phase</a> · <a href="#pipesim">交互：流水线模拟器</a></li>
+    <li><a href="#wgmma">WGMMA：SMEM 描述符与 C fragment 寄存器布局</a></li>
+    <li><a href="#promotion">两级累加：为什么每 128-K promote 一次</a> · <a href="#promodemo">交互：数值实验</a></li>
+    <li><a href="#bn112">非对齐 BLOCK_N=112：跨 scale 列的谓词选择</a></li>
+    <li><a href="#epilogue">Epilogue：STSM + 128B swizzle + TMA store</a></li>
+    <li><a href="#sched">Persistent 调度器与 MoE grouped GEMM</a></li>
+    <li><a href="#compare">1D2D vs 1D1D 对照表</a></li>
+    <li><a href="#facts">事实与推断的边界</a></li>
+    <li><a href="#refs">参考来源</a></li>
+  </ol>
+</div>
+
+<h2 id="why">1. 解决什么问题：FP8 的速度与 14-bit 累加的精度</h2>
+
+<p>Hopper 的第四代 Tensor Core 支持 FP8 WGMMA，稠密算力是 BF16 的 2 倍。但 LLM 训练/推理直接吃 FP8 有两个拦路虎：</p>
+
+<h3>1.1 FP8 E4M3 的动态范围太小，必须细粒度缩放</h3>
+<p>E4M3 只有 4 位指数、3 位尾数，最大正规数 448。LLM 激活里常见的 outlier 会让 per-tensor 单一 scale 把绝大多数元素压到 0 附近。DeepSeek-V3 §3.3 的方案是<b>细粒度量化</b>：激活 A 按 <b>1×128</b>（每 token 每 128 个通道）分组、权重 B 按 <b>128×128</b> 块分组，每组一个 FP32 scale（<code>sf = amax / 448</code>）。这样 outlier 只污染它所在的 128 元素小组。代价是 GEMM 不能再把整条 K 一次性累加完——<b>每跨越一个 128-K 边界，部分和就要乘上对应的 scale 对</b>，这直接决定了 kernel 的主循环结构。</p>
+
+<h3>1.2 Hopper FP8 WGMMA 的累加器只有约 14-bit</h3>
+<p>DeepSeek-V3 论文 §3.3.2（p17）实测：</p>
+<blockquote style="margin:10px 0;padding:8px 16px;border-left:3px solid var(--line);color:var(--muted);font-size:0.93em">
+"the accumulation precision of FP8 GEMM on NVIDIA H800 GPUs is limited to retaining around 14 bits … Taking GEMM operations of two random matrices with K = 4096 for example … the limited accumulation precision in Tensor Cores results in a maximum relative error of nearly 2%."
+</blockquote>
+<p>§3.5.2（p20–21）进一步解释了机理：Tensor Core 把 32 个尾数积按最大指数右移对齐后，<b>只取每个积的最高 14 位参与加法，超出部分直接截断</b>，寄存器里的累加也是 14-bit。K 越大，被截掉的小积越多，误差系统性累积。</p>
+<p>论文的解法（§3.3.2）：<b>promotion to CUDA Cores</b>——每累加 \(N_C = 128\) 个元素（恰好 4 条 K=32 的 WGMMA），就把 Tensor Core 的部分和搬到 CUDA core 用 FP32 乘加合并；两个 warpgroup 交替，一个做 promotion 时另一个发 WGMMA，互相掩盖开销。论文称这是"能显著提升精度、又不引入明显开销的最小累加间隔"，最终 FP8 训练相对 BF16 基线的精度损失 &lt;0.25%。</p>
+
+<div class="keypoint"><b>DeepGEMM 就是把这套方案做成极致工程</b>：细粒度 scale 的搬运与乘法被塞进 TMA 流水线和 WGMMA 的阴影里，promotion 用寄存器谓词而非分支循环实现，再叠加 persistent 调度、L2 swizzle、运行时 JIT 特化。README 报告 H800 上最高 <b>1550 TFLOPS</b>（2025-04-18 News，对应早期版本；当前架构性能未在本地实测）。</div>
+
+<p>对读者的要求：熟悉 <a href="../misc/mbarrier.html">mbarrier 的 phase / pending count / tx-count</a>、TMA 描述符与 warp specialization 的基本概念。本文所有 SMEM 屏障语义都建立在那篇报告之上。</p>
+
+<h2 id="overview">2. 端到端总览：一次 fp8_gemm_nt 调用发生了什么</h2>
+
+<p>Python 侧 <code>deep_gemm.fp8_gemm_nt((a, sfa), (b, sfb), d)</code> 是 <code>fp8_fp4_gemm_nt</code> 的别名（<code>csrc/apis/gemm.hpp:927</code>）。整条链路分主机端与设备端两半：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 320" role="img" aria-label="DeepGEMM 端到端流程">
+  <defs>
+    <marker id="m1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2456c4"/></marker>
+    <marker id="m1o" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#e8862a"/></marker>
+  </defs>
+  <text x="20" y="30" font-size="11" fill="#5a6272">主机端（csrc/，每次调用执行）</text>
+  <rect x="20" y="40" width="180" height="64" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="110" y="60" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">① FP8 量化</text>
+  <text x="110" y="78" font-size="11" fill="#2a3040" text-anchor="middle">A: 1×128 / B: 128×128</text>
+  <text x="110" y="94" font-size="10" fill="#5a6272" text-anchor="middle">sf = amax / 448</text>
+  <rect x="240" y="40" width="180" height="64" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="330" y="60" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">② SF 布局变换</text>
+  <text x="330" y="78" font-size="11" fill="#2a3040" text-anchor="middle">MN-major + TMA 对齐</text>
+  <text x="330" y="94" font-size="10" fill="#5a6272" text-anchor="middle">SM90 配方 {1,128,128}</text>
+  <rect x="460" y="40" width="180" height="64" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="550" y="60" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">③ 分发 + 启发式</text>
+  <text x="550" y="78" font-size="11" fill="#2a3040" text-anchor="middle">1d2d / 1d1d / grouped</text>
+  <text x="550" y="94" font-size="10" fill="#5a6272" text-anchor="middle">BM/BN/stages 代价模型</text>
+  <rect x="680" y="40" width="180" height="64" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="770" y="60" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">④ TMA 描述符 + JIT</text>
+  <text x="770" y="78" font-size="11" fill="#2a3040" text-anchor="middle">4 个 CUtensorMap</text>
+  <text x="770" y="94" font-size="10" fill="#5a6272" text-anchor="middle">运行时编译 .cubin</text>
+  <line x1="202" y1="72" x2="238" y2="72" stroke="#2456c4" stroke-width="1.5" marker-end="url(#m1)"/>
+  <line x1="422" y1="72" x2="458" y2="72" stroke="#2456c4" stroke-width="1.5" marker-end="url(#m1)"/>
+  <line x1="642" y1="72" x2="678" y2="72" stroke="#2456c4" stroke-width="1.5" marker-end="url(#m1)"/>
+  <line x1="770" y1="106" x2="770" y2="198" stroke="#2456c4" stroke-width="1.5" marker-end="url(#m1)"/>
+  <text x="20" y="190" font-size="11" fill="#5a6272">设备端（persistent kernel，deep_gemm/include/）</text>
+  <rect x="680" y="200" width="180" height="64" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="770" y="220" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">⑤ Persistent 调度</text>
+  <text x="770" y="238" font-size="11" fill="#2a3040" text-anchor="middle">grid = num_sms</text>
+  <text x="770" y="254" font-size="10" fill="#5a6272" text-anchor="middle">L2 raster swizzle</text>
+  <rect x="460" y="200" width="180" height="64" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="550" y="220" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">⑥ TMA→SMEM 流水线</text>
+  <text x="550" y="238" font-size="11" fill="#2a3040" text-anchor="middle">full/empty mbarrier</text>
+  <text x="550" y="254" font-size="10" fill="#5a6272" text-anchor="middle">多 stage 环形缓冲</text>
+  <rect x="240" y="200" width="180" height="64" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="330" y="220" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">⑦ WGMMA + promotion</text>
+  <text x="330" y="238" font-size="11" fill="#2a3040" text-anchor="middle">FP8 WGMMA (~14-bit)</text>
+  <text x="330" y="254" font-size="10" fill="#5a6272" text-anchor="middle">每 128-K FP32 promotion</text>
+  <rect x="20" y="200" width="180" height="64" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="110" y="220" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">⑧ Epilogue 写回</text>
+  <text x="110" y="238" font-size="11" fill="#2a3040" text-anchor="middle">FP32→BF16 + STSM</text>
+  <text x="110" y="254" font-size="10" fill="#5a6272" text-anchor="middle">TMA store → D</text>
+  <line x1="678" y1="232" x2="642" y2="232" stroke="#e8862a" stroke-width="1.5" marker-end="url(#m1o)"/>
+  <line x1="458" y1="232" x2="422" y2="232" stroke="#e8862a" stroke-width="1.5" marker-end="url(#m1o)"/>
+  <line x1="238" y1="232" x2="202" y2="232" stroke="#e8862a" stroke-width="1.5" marker-end="url(#m1o)"/>
+  <text x="430" y="300" font-size="11" fill="#5a6272" text-anchor="middle">①–④ 在 CPU 上每次调用执行；⑤–⑧ 在 kernel 内循环遍历所有输出 tile</text>
+</svg>
+</div>
+<p class="cap"><b>图 1</b>：端到端数据流。主机端对应 <code>csrc/apis/gemm.hpp</code> → <code>csrc/jit_kernels/heuristics/sm90.hpp</code> → <code>csrc/jit_kernels/impls/sm90_fp8_gemm_1d2d.hpp</code>；设备端对应 <code>deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh</code> 与 <code>scheduler/gemm.cuh</code>。①量化通常在调用方完成（库提供 <code>deep_gemm/utils/math.py</code> 参考实现）。</p>
+
+<p>源码地图（后文按此顺序展开）：</p>
+<div class="tablewrap">
+<table>
+  <tr><th>文件</th><th>职责</th><th>本文章节</th></tr>
+  <tr><td><code>deep_gemm/utils/math.py</code></td><td>FP8 量化参考实现（per-token / per-block）</td><td>§3</td></tr>
+  <tr><td><code>csrc/apis/gemm.hpp</code> · <code>csrc/apis/layout.hpp</code></td><td>API 入口、SF 布局变换、按架构/粒度分发</td><td>§3–4</td></tr>
+  <tr><td><code>csrc/jit_kernels/heuristics/sm90.hpp</code> · <code>common.hpp</code></td><td>BLOCK 候选枚举、SMEM stage 计算、L1/L2 代价模型</td><td>§4</td></tr>
+  <tr><td><code>csrc/jit_kernels/impls/sm90_fp8_gemm_1d2d.hpp</code> · <code>runtime_utils.hpp</code></td><td>模板实例化字符串、TMA 描述符、launch</td><td>§5</td></tr>
+  <tr><td><code>deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh</code></td><td>452 行主 kernel：流水线 + WGMMA + promotion + epilogue</td><td>§6–11</td></tr>
+  <tr><td><code>deep_gemm/include/deep_gemm/mma/sm90.cuh</code> · <code>ptx/wgmma.cuh</code> · <code>ptx/ld_st.cuh</code></td><td>WGMMA 选择器、SMEM 描述符、STSM</td><td>§8, §11</td></tr>
+  <tr><td><code>deep_gemm/include/deep_gemm/scheduler/gemm.cuh</code></td><td>persistent 调度、L2 swizzle、grouped 布局</td><td>§12</td></tr>
+  <tr><td><code>deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d1d.cuh</code></td><td>1D1D 对照 kernel（FP32 输出 + TMA reduce）</td><td>§13</td></tr>
+</table>
+</div>
+
+<h2 id="quant">3. 量化与 SF 布局：1×128 / 128×128 与 MN-major 变换</h2>
+
+<h3>3.1 量化公式与参考实现</h3>
+<p>记激活 \(A\in\mathbb{R}^{M\times K}\)、权重 \(B\in\mathbb{R}^{N\times K}\)（NT 布局，两者都 K-major）。量化粒度（SM90 默认 recipe <code>{1, 128, 128}</code>，见 <code>csrc/utils/layout.hpp:88-90</code>）：</p>
+<div class="formula">
+\[ \mathrm{SFA}[m, kb] = \frac{\max_{k\in kb}|A[m,k]|}{448},\quad A_{fp8}[m,k] = \mathrm{cast}_{e4m3}\!\Big(\frac{A[m,k]}{\mathrm{SFA}[m,\lfloor k/128\rfloor]}\Big) \]
+\[ \mathrm{SFB}[nb, kb] = \frac{\max_{(n,k)\in \text{block}}|B[n,k]|}{448},\quad B_{fp8}[n,k] = \mathrm{cast}_{e4m3}\!\Big(\frac{B[n,k]}{\mathrm{SFB}[\lfloor n/128\rfloor,\lfloor k/128\rfloor]}\Big) \]
+</div>
+<p>其中 \(kb\) 是 128 元素的 K 组，\(nb\) 是 128 行的 N 块。参考实现（真实源码，<code>deep_gemm/utils/math.py:34-38</code>，per-token）：</p>
+<pre><code class="language-python">x_view = x_padded.view(m, padded_n // gran_k, gran_k)
+x_amax = x_view.abs().float().amax(dim=2).view(m, padded_n // gran_k).clamp(1e-4)
+sf = x_amax / 448.0
+sf = ceil_to_ue8m0(sf) if use_ue8m0 else sf
+x_fp8 = (x_view * (1.0 / sf.unsqueeze(2))).to(torch.float8_e4m3fn).view(m, padded_n)[:, :n].contiguous()</code></pre>
+<p>per-block（权重）版本在 <code>math.py:67-72</code>：把 <code>(m, n)</code> reshape 成 <code>(m/128, 128, n/128, 128)</code> 后对第 1、3 维取 amax，其余完全一致。两个细节：</p>
+<ul>
+  <li><code>clamp(1e-4)</code> 防止全零组产生 sf=0 除零；</li>
+  <li><code>ceil_to_ue8m0</code>（<code>math.py:13-16</code>）把 scale 向上取整到 2 的幂（只留指数位），这是 SM100 MX 格式的要求；<b>SM90 路径 scale 保持普通 FP32</b>，不做 ue8m0 取整。</li>
+</ul>
+
+<h3>3.2 目标数学形式：两级求和</h3>
+<p>量化之后，GEMM 的精确数学形式是（论文 §3.3 的 tile/block-wise scaling 在 NT 布局下的展开）：</p>
+<div class="formula">
+\[ D[m,n] \;=\; \sum_{kb=0}^{K/128-1} \mathrm{SFA}[m,kb]\cdot \mathrm{SFB}\big[\lfloor n/128\rfloor, kb\big]\cdot \underbrace{\Big(\sum_{k=128\,kb}^{128\,kb+127} A_{fp8}[m,k]\cdot B_{fp8}[n,k]\Big)}_{\text{Tensor Core：4 条 } 64\times N\times 32 \text{ WGMMA，}\sim 14\text{-bit 累加}} \]
+</div>
+<p>外层求和与 scale 乘法在 CUDA core 上用 FP32 完成（§9 的 promotion）。注意 <b>SFB 的下标是 \(\lfloor n/128\rfloor\)</b>：当 BLOCK_N 不整除 128 时，一个输出 tile 会横跨两个 scale 列——这正是 §10 的主题。</p>
+
+<h3>3.3 SF 的内存布局：SFA 要转置，SFB 不用</h3>
+<p>kernel 里每个线程要按<b>行号</b>随机读 SFA（<code>smem_sfa[r_0]</code>），所以 SFA 必须是 <b>MN-major</b>（M 维连续）且 M 维长度按 TMA 要求对齐（16B 的倍数，FP32 即 4 个元素）。host 入口统一做变换（<code>csrc/apis/layout.hpp:37-43</code>）：</p>
+<pre><code class="language-cpp">// (FP32, 1, 128) on SM90: transform to TMA-aligned and MN-major
+if (sf.scalar_type() == torch::kFloat and gran_mn == 1 and gran_k == 128 and (arch_major == 9 or disable_ue8m0_cast))
+    return get_mn_major_tma_aligned_tensor(sf);
+
+// (FP32, 128, 128) on SM90: no need to transform, check SFB requirements
+if (sf.scalar_type() == torch::kFloat and gran_mn == 128 and gran_k == 128 and (arch_major == 9 or disable_ue8m0_cast))
+    return check_sf_layout(sf, mn, k, gran_mn, gran_k, num_groups, false, true, torch::kFloat);</code></pre>
+<p><code>get_mn_major_tma_aligned_tensor</code>（<code>csrc/jit_kernels/impls/smxx_layout.hpp:60-69</code>）先检查现有 stride 是否已经满足 <code>(stride_m=1, stride_k=aligned_m)</code>，满足就零拷贝返回；否则分配 <code>empty_strided</code> 新张量并拷贝（contiguous 输入走专用转置 kernel，非 contiguous 退回 PyTorch copy）。<b>SFB 保持 K-major 原样</b>——因为 1D2D kernel 里它不走 TMA，由 math 线程用普通 global load 按列读入 SMEM（§6.3），任何 stride 都能处理（kernel 模板参数 <code>kMajorSFB</code> 两种都支持）。</p>
+
+<div class="tablewrap">
+<table>
+  <tr><th>张量</th><th>粒度</th><th>SF 形状</th><th>布局要求</th><th>进 SMEM 的方式（1D2D）</th></tr>
+  <tr><td>A（激活）</td><td>1×128</td><td><code>(M, K/128)</code></td><td>MN-major，M 维 TMA 对齐</td><td>TMA，每 stage 一列 <code>BLOCK_M</code> 个 float，128B 对齐</td></tr>
+  <tr><td>B（权重）</td><td>128×128</td><td><code>(N/128, K/128)</code></td><td>K-major 或 MN-major 均可</td><td><b>不走 TMA</b>：math 线程普通 load → <code>st_shared</code>，整个 tile 生命周期只装一次</td></tr>
+  <tr><td>D（输出）</td><td>—</td><td>—</td><td>行-major BF16</td><td>TMA store（经 SMEM D 缓冲 + STSM）</td></tr>
+</table>
+</div>
+
+<h2 id="host">4. Host 分发与启发式：候选枚举 + L1/L2 代价模型</h2>
+
+<h3>4.1 分发：arch × scale 粒度 → kernel 家族</h3>
+<p><code>csrc/apis/gemm.hpp:119-129</code>（真实源码）：</p>
+<pre><code class="language-cpp">// Dispatch into different implements
+if (arch_major == 9 and sfa.scalar_type() == torch::kFloat) {
+    DG_HOST_ASSERT(not alpha.has_value() and "FP8 GEMM alpha requires SM100");
+    DG_HOST_ASSERT(epilogue_class == nullptr and "Custom epilogues require SM100");
+    const int gran_n = recipe.has_value() ? std::get&lt;1&gt;(recipe.value()) : std::get&lt;0&gt;(recipe_b.value());
+    if (gran_n == 1) {
+        sm90_fp8_gemm_1d1d(a.first, sfa, b.first, sfb, c, d, m, n, k, major_a, major_b, compiled_dims);
+    } else {
+        const auto major_sfb = get_major_type_ab(sfb);
+        sm90_fp8_gemm_1d2d(a.first, sfa, b.first, sfb, c, d, m, n, k, major_a, major_b, major_sfb, compiled_dims);
+    }
+}</code></pre>
+<p>即：SM90 + FP32 scale 时，B 的 N 维粒度为 1（per-column，1D1D）走 <code>sm90_fp8_gemm_1d1d</code>；粒度 128（默认，1D2D）走本文主角。MoE 的 contiguous / masked 入口（<code>gemm.hpp:184</code> / <code>gemm.hpp:272</code>）最终汇入同一 kernel 模板，只是 <code>GemmType</code> 不同（§12）。</p>
+
+<h3>4.2 候选枚举：BLOCK_M / BLOCK_N / cluster</h3>
+<p><code>SM90ArchSpec::get_layout_candidates</code>（<code>csrc/jit_kernels/heuristics/sm90.hpp:16-118</code>）枚举所有合法配置：</p>
+<ul>
+  <li><b>BLOCK_M</b>：Normal/Batched 为 <code>{64, 128}</code>；<code>m≤16</code> 追加 16、<code>m≤32</code> 追加 32（小 M 避免 TMA L2 越界）；<b>BF16 输出再追加 256</b>（L23-30）。MGroupedContiguous 固定为 MK 对齐值（默认 128，<code>heuristics/runtime.hpp:12,18</code>）。</li>
+  <li><b>BLOCK_N</b>：步长 <code>lcm(16, block_n_multiple_of)</code>（默认 16），1D2D 上限 192、1D1D 上限 160（寄存器溢出考虑，L50-54）。所以 1D2D 候选是 16, 32, …, 192。</li>
+  <li><b>BLOCK_K</b>：恒为 128（FP8 时 <code>128*8/8</code>，L60）。</li>
+  <li><b>cluster</b>：<code>(1,1)</code>、<code>(2,1)</code>、<code>(1,2)</code>，要求 <code>num_sms</code> 能被 cluster 大小整除；Batched 与多组 KGrouped 禁用 multicast（L63-67）。</li>
+</ul>
+<p>然后逐候选过滤（L83-108，真实源码节选）：</p>
+<pre><code class="language-cpp">// 1D2D kernel unroll requirement
+if (desc.kernel_type == KernelType::Kernel1D2D and block_n &gt; block_k and (block_n % (block_n - block_k) != 0 and block_k % (block_n - block_k) != 0))
+    continue;
+...
+// The block sizes cannot be too large (for enough registers), so at least one dim less than 128
+if (block_m &gt; 128 and block_n &gt; 128)
+    continue;
+...
+// Make sure swizzling is large enough (32B's performance is low)
+if (storage_config.swizzle_a_mode % 64 != 0 or storage_config.swizzle_b_mode % 64 != 0)
+    continue;
+
+// To hide TMA latency, the stage count should be at least 3; for small matrices, at least 4
+int num_stages = get_pipeline_config(desc, layout, storage_config).num_stages;
+if (num_stages &lt; 3 or (block_m * block_n &lt; 128 * 192 and num_stages &lt; 4))
+    continue;</code></pre>
+<p>逐条解读：</p>
+<ul>
+  <li><b>unroll 过滤</b>：BLOCK_N&gt;128 时要求 <code>BN % (BN−128) == 0</code> 或 <code>128 % (BN−128) == 0</code>。代入：144（余 16，144%16=0 ✓）、160（余 32 ✓）、192（余 64 ✓）合法；<b>176（余 48，176%48≠0 且 128%48≠0）被拒绝</b>。这个条件保证跨 scale 列的"前段列数"只有少数几种取值，可以编译期展开（§10 的 <code>kShouldOptimize</code>）。</li>
+  <li><b>BM、BN 不能同时 &gt;128</b>：累加器寄存器 <code>final_accum</code> 放不下（BM=256 时 BN 只能 ≤128）。</li>
+  <li><b>swizzle 过滤只查 A/B</b>：A/B 的内维是 BLOCK_K=128 字节，恒得 128B swizzle；D 的 swizzle 可以是 32B（如 BN=112 时 224B → 32B），不被此条拒绝。</li>
+  <li><b>stage 下限</b>：≥3 才能掩盖 TMA 延迟；小 tile（BM×BN&lt;128×192）要求 ≥4。</li>
+</ul>
+
+<h3>4.3 SMEM stage 数：一道除法</h3>
+<p><code>get_pipeline_config</code>（<code>sm90.hpp:148-188</code>）的核心（真实源码节选，L154-182）：</p>
+<pre><code class="language-cpp">const int smem_cd =
+    align(layout.block_m * layout.block_n * static_cast&lt;int&gt;(c10::elementSize(desc.cd_dtype)), 1024);
+const int smem_barriers = kNumMaxStages * 8 * 2;
+...
+const int smem_sfa_per_stage = desc.kernel_type == KernelType::KernelNoSF ?
+    0 : align(layout.block_m * static_cast&lt;int&gt;(sizeof(float)), 128);
+...
+// Extra SFB sizes for 1D2D kernels
+const int use_uniform_sfb = layout.block_k % layout.block_n == 0 ? 1 : 2;
+const int smem_extra_sfb = desc.kernel_type != KernelType::Kernel1D2D ?
+    0 : align&lt;int&gt;(ceil_div(desc.k, layout.block_k) * static_cast&lt;int&gt;(sizeof(float)) * use_uniform_sfb, 8);
+...
+const int smem_extra = smem_cd + smem_barriers + smem_extra_sfb + smem_tensormap;
+const int smem_per_stage = smem_a_per_stage + smem_b_per_stage + smem_sfa_per_stage + smem_sfb_per_stage;
+const int num_stages = std::min(
+    (smem_capacity - smem_extra) / smem_per_stage,
+    kNumMaxStages);</code></pre>
+<p>其中 <code>smem_capacity = 232448</code> B（<code>sm90.hpp:14</code>，Hopper 每 SM 228KB 可用 SMEM），barrier 区按最大 16 stage × 2 组 × 8B = 256B 预留。以 <b>BM=128, BN=128, K=7168, BF16 输出</b>为例：D=32768B，SFB=⌈7168/128⌉×4=224B，extra=33248B；每 stage = 16384(A)+16384(B)+512(SFA) = 33280B；<code>(232448−33248)/33280 = 5.99 → 5 stages</code>，总占用 199648B。BM=64 时每 stage 24832B，可得 8 stages。</p>
+
+<h3>4.4 代价模型：只比 L1/L2 周期，除以 wave 效率</h3>
+<p><code>get_layout_info</code>（<code>sm90.hpp:202-239</code>）给每个候选打分（真实源码节选，L212-232）：</p>
+<pre><code class="language-cpp">const int l2_bandwidth_per_cycle = std::min(64. * desc.num_sms, 8e6 / (1.3e3)); // B/cycle
+const int l1_bandwidth_per_cycle = 128 * desc.num_sms; // B/cycle
+...
+int64_t num_bytes_l2_ab = expected_k * (layout.block_m / layout.cluster_n + layout.block_n / layout.cluster_m) * elem_size_ab;
+int64_t num_bytes_l1_ab = expected_k * (layout.block_m + layout.block_n) * elem_size_ab;
+int64_t num_bytes_l1_tc = expected_k * (std::max(wgmma_m, layout.block_m) + layout.block_n) * elem_size_ab
+                          + layout.block_m * layout.block_n * elem_size_cd;
+int64_t num_bytes_l1_l2_cd = layout.block_m * layout.block_n * elem_size_cd * (desc.with_accumulation ? 2 : 1);
+
+// HBM bandwidth and total compute (Tensor/CUDA cores) are constant across configs
+// We only model L1/L2 cycles as they are the primary variables between configs
+int64_t num_l2_cycles = (num_bytes_l2_ab + num_bytes_l1_l2_cd) * num_blocks / l2_bandwidth_per_cycle;
+int64_t num_l1_cycles = (num_bytes_l1_ab + num_bytes_l1_tc + num_bytes_l1_l2_cd) * num_blocks / l1_bandwidth_per_cycle;
+float wave_efficiency = static_cast<float&gt;(num_blocks) / (num_waves * desc.num_sms);
+int64_t num_cycles = std::max(num_l1_cycles, num_l2_cycles) / wave_efficiency;</code></pre>
+<p>设计逻辑（源码注释直接说明）：<b>HBM 总流量和 Tensor/CUDA core 总计算量与分块方式无关</b>（都是 \(O(MNK)\)），配置之间真正的差异在 L1/L2 的重复搬运量与尾部 wave 浪费，所以只建模这两项：</p>
+<ul>
+  <li><b>L2 流量</b>：A tile 被同一列的 N-block 重复读、B tile 被同一行的 M-block 重复读；multicast（cluster_n&gt;1 共享 A，cluster_m&gt;1 共享 B）把对应项除以 cluster 尺寸。</li>
+  <li><b>L1 流量</b>：SMEM→Tensor Core 的 WGMMA 读（<code>max(64, BM)</code> 是 WGMMA 最小 M=64 的 padding 开销）+ D 写回。</li>
+  <li><b>wave 效率</b>：persistent grid 固定为 num_sms 个 CTA，<code>num_blocks/(waves×num_sms)</code> 惩罚最后一个不满的 wave。单 wave 时 multicast 直接判负（L235-236，没有重复读可省）。</li>
+</ul>
+<p>具体例子（<code>M=4096, N=2112, K=7168, BM=128, 132 SM</code>，BF16 输出、cluster=1，用下方计算器可复现）：</p>
+<div class="tablewrap">
+<table>
+  <tr><th>BLOCK_N</th><th>stages</th><th>输出 blocks</th><th>waves</th><th>wave 效率</th><th>模型周期数</th></tr>
+  <tr><td>96</td><td>7</td><td>704</td><td>6</td><td>0.889</td><td>209808</td></tr>
+  <tr><td>112</td><td>6</td><td>608</td><td>5</td><td>0.921</td><td>187579</td></tr>
+  <tr><td>128</td><td>5</td><td>544</td><td>5</td><td>0.824</td><td>200319</td></tr>
+  <tr><td>144</td><td>5</td><td>480</td><td>4</td><td>0.909</td><td>170447</td></tr>
+  <tr><td>160</td><td>5</td><td>448</td><td>4</td><td>0.848</td><td>180639</td></tr>
+  <tr><td><b>192</b></td><td>4</td><td>352</td><td>3</td><td>0.889</td><td><b>150766</b>（最优）</td></tr>
+</table>
+</div>
+<p>2112 = 11×192 恰好整除，BN=192 比"想当然"的 128 少约 <b>24.7%</b> 模型周期：block 数从 544 降到 352（N 维 17 块含 padding → 11 块无浪费），wave 效率也更高。这就是"为什么 BLOCK_N=112/144/160/192 这些非 128 对齐的值被允许"的答案——<b>N 维形状千奇百怪，允许非对齐 BN 才能消掉 N 维 padding 与尾部 wave</b>；跨 scale 列的正确性由 §10 的谓词机制兜底。注意 176 虽能整除某些 N，但被 unroll 过滤拒绝。</p>
+
+<div class="demo" id="calc">
+  <h4>交互 ①：BLOCK 配置 / SMEM stage / 代价模型计算器</h4>
+  <p style="font-size:0.85em;color:var(--muted);margin:4px 0">逐式复刻 <code>sm90.hpp</code> 的枚举、过滤、stage 除法与 L1/L2 代价模型（1D2D、BF16 输出、cluster=1）。改形状看最优 BLOCK_N 如何变化。</p>
+  <div class="controls">
+    <label>M <input type="number" id="calc-m" value="4096" min="16" step="16"></label>
+    <label>N <input type="number" id="calc-n" value="2112" min="16" step="16"></label>
+    <label>K <input type="number" id="calc-k" value="7168" min="128" step="128"></label>
+    <label>BLOCK_M <select id="calc-bm"><option>64</option><option selected>128</option><option>256</option></select></label>
+    <label>SMs <input type="number" id="calc-sms" value="132" min="1"></label>
+    <button class="btn primary" id="calc-run">重新计算</button>
+  </div>
+  <div class="stat" id="calc-stat"></div>
+  <div class="tablewrap"><table id="calc-table"></table></div>
+  <div class="verdict" id="calc-verdict"></div>
+</div>
+
+<h2 id="jit">5. JIT 编译与启动：模板实例化、TMA 描述符、PDL</h2>
+
+<h3>5.1 用 std::format 生成模板实例化代码</h3>
+<p>DeepGEMM 不在安装期编译任何 kernel。<code>SM90FP8Gemm1D2DRuntime::compile_and_launch</code>（<code>csrc/jit_kernels/impls/sm90_fp8_gemm_1d2d.hpp:29-61</code>）把约 20 个配置参数填进一段 C++ 字符串交给 DeepJIT 运行时编译：</p>
+<pre><code class="language-cpp">const auto kernel = jit->compile(tag, std::format(R"(
+#include &lt;deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh&gt;
+
+using namespace deep_gemm;
+
+static void __instantiate_kernel() {{
+    auto ptr = reinterpret_cast&lt;void*&gt;(&amp;sm90_fp8_gemm_1d2d_impl&lt;
+        {},
+        {}, {}, {},
+        {},
+        {}, {}, {},
+        {}, {}, {},
+        {},
+        {}, {},
+        {}, {},
+        {}, {},
+        {}
+    &gt;);
+}};
+)",
+    to_string(args.major_sfb),
+    get_compiled_dim(args.gemm_desc.m, 'm', args.gemm_desc.compiled_dims),
+    get_compiled_dim(args.gemm_desc.n, 'n', args.gemm_desc.compiled_dims),
+    get_compiled_dim(args.gemm_desc.k, 'k', args.gemm_desc.compiled_dims),
+    args.gemm_desc.num_groups,
+    args.gemm_config.layout.block_m, args.gemm_config.layout.block_n, args.gemm_config.layout.block_k,
+    args.gemm_config.storage_config.swizzle_a_mode, args.gemm_config.storage_config.swizzle_b_mode, args.gemm_config.storage_config.swizzle_cd_mode,
+    args.gemm_config.pipeline_config.num_stages,
+    args.gemm_config.launch_config.num_tma_threads, args.gemm_config.launch_config.num_math_threads,
+    args.gemm_config.layout.get_cluster_size(), args.gemm_config.layout.cluster_n &gt; 1,
+    args.gemm_config.launch_config.num_sms, to_string(args.gemm_desc.gemm_type),
+    to_string(args.gemm_desc.cd_dtype)));</code></pre>
+<p>要点：</p>
+<ul>
+  <li><b>形状特化</b>：<code>get_compiled_dim</code>（<code>runtime_utils.hpp:31-40</code>）只有当维度名出现在 <code>compiled_dims</code> 字符串（如 <code>"nk"</code>）里才把真实值烧进模板，否则填 0。kernel 内 <code>shape_m = SHAPE_M != 0 ? SHAPE_M : shape_m</code>（<code>sm90_fp8_gemm_1d2d.cuh:70-72</code>）——编译期常量让编译器把循环边界、SFB 大小等全部常量折叠；默认不特化 M（动态 batch），可特化 N/K（权重形状固定）。</li>
+  <li><b>multicast 方向</b>：<code>kIsTMAMulticastOnA = cluster_n &gt; 1</code>——cluster 沿 N 排布时，相邻 CTA 算不同的 N 但共享同一块 A，于是 multicast A。</li>
+  <li><b>JIT 后端</b>：<code>jit</code> 是 <code>deep_jit::Runtime&lt;deep_jit::CUDA&gt;</code>（<code>csrc/runtime/jit.hpp:12</code>），初始化时追加 NVCC 选项（<code>jit.hpp:26-29</code>）。README 提供 <code>DG_JIT_NVCC_COMPILER</code>、缓存目录 <code>$HOME/.dj</code>（<code>DG_JIT_CACHE_DIR</code>）、<code>DG_JIT_DUMP_SASS</code> 等开关。<span style="color:#9a7b1c">deep_jit 子模块本地未 checkout，其内部编译流程无法核验，见 §14。</span></li>
+</ul>
+
+<h3>5.2 四个 TMA 描述符与 launch 配置</h3>
+<p>host 侧为 A/B/D/SFA 各建一个 <code>CUtensorMap</code>（<code>sm90_fp8_gemm_1d2d.hpp:98-117</code>）：</p>
+<pre><code class="language-cpp">// Requires no TMA splits
+DG_HOST_ASSERT(config.storage_config.swizzle_a_mode == config.layout.block_k);
+DG_HOST_ASSERT(config.storage_config.swizzle_b_mode == config.layout.block_k);
+const auto tensor_map_a = make_tma_a_desc(major_a, a, m, k,
+                                          config.storage_config.load_block_m,
+                                          config.layout.block_k,
+                                          static_cast&lt;int&gt;(a.stride(get_non_contiguous_dim(major_a))), 1,
+                                          config.storage_config.swizzle_a_mode);
+...
+const auto tensor_map_sfa = make_tma_sf_desc(cute::UMMA::Major::MN, sfa, m, k,
+                                             config.layout.block_m, config.layout.block_k, 1, 0);</code></pre>
+<p>A/B 的 box 是 <code>BLOCK_K×BLOCK_M/N</code>、128B swizzle（内维 128 字节恰好一个 swizzle atom，断言保证无需拆分）；SFA 的 box 是 <code>BLOCK_M×1</code>、无 swizzle、MN-major。D 的 box 是 <code>store_block_m × TMA_D_BLOCK_N</code>（§11）。launch 参数（L123-128）：<code>grid = num_sms</code>（persistent）、<code>block = num_tma_threads + num_math_threads</code>、<code>cluster = cluster_size</code>、动态 SMEM = <code>pipeline_config.smem_size</code>。</p>
+<p><b>PDL（Programmatic Dependent Launch）</b>：<code>deep_gemm.set_pdl(True)</code>（<code>csrc/apis/config.hpp:27-32</code>）打开后，kernel 开头的 <code>cudaGridDependencySynchronize()</code>（<code>sm90_fp8_gemm_1d2d.cuh:149</code>）允许本 kernel 在前一个 kernel 尚未完全结束时启动，先做 barrier 初始化等不依赖输入的工作，到该点才等待前驱完成——量化 kernel 与 GEMM 的启动延迟因此重叠。</p>
+
+<h2 id="kernel">6. Kernel 骨架：线程组织与 SMEM 布局</h2>
+
+<h3>6.1 线程组织：math 在前，TMA 在后</h3>
+<p>kernel 按 <code>warp_idx</code> 一刀切开（<code>sm90_fp8_gemm_1d2d.cuh:165</code>）：<code>warp_idx &lt; kNumMathThreads/32</code> 的是 math warp，其余 4 个 warp（128 线程）是 TMA warp-group。以 BM=128（256 math 线程）为例共 12 个 warp：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 270" role="img" aria-label="线程组织">
+  <text x="20" y="28" font-size="12" font-weight="bold" fill="#1a1f2e">BLOCK_M = 128：384 线程（math 256 + TMA 128）</text>
+  <rect x="20" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="50" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 0</text>
+  <text x="50" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="88" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="118" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 1</text>
+  <text x="118" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="156" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="186" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 2</text>
+  <text x="186" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="224" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="254" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 3</text>
+  <text x="254" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="292" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="322" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 4</text>
+  <text x="322" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="360" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="390" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 5</text>
+  <text x="390" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="428" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="458" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 6</text>
+  <text x="458" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="496" y="40" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="526" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 7</text>
+  <text x="526" y="76" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="564" y="40" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="594" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 8</text>
+  <text x="594" y="76" font-size="10" fill="#5a6272" text-anchor="middle">prefetch</text>
+  <rect x="632" y="40" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="662" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 9</text>
+  <text x="662" y="76" font-size="10" fill="#5a6272" text-anchor="middle">init</text>
+  <rect x="700" y="40" width="60" height="48" rx="6" fill="#eef3fc" stroke="#163a86" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="730" y="60" font-size="11" font-weight="bold" fill="#163a86" text-anchor="middle">warp 10</text>
+  <text x="730" y="76" font-size="10" fill="#163a86" text-anchor="middle">TMA 发射</text>
+  <rect x="768" y="40" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="798" y="60" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 11</text>
+  <text x="798" y="76" font-size="10" fill="#5a6272" text-anchor="middle">空闲</text>
+  <text x="20" y="112" font-size="11" fill="#5a6272">warp 8 预取描述符 · warp 9 初始化 barrier · warp 10 仅 1 个选举线程发 TMA（elect_one_sync）· warp 11 空闲</text>
+  <text x="20" y="150" font-size="12" font-weight="bold" fill="#1a1f2e">BLOCK_M = 64：256 线程（math 128 + TMA 128）</text>
+  <rect x="20" y="162" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="50" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 0</text>
+  <text x="50" y="198" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="88" y="162" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="118" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 1</text>
+  <text x="118" y="198" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="156" y="162" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="186" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 2</text>
+  <text x="186" y="198" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="224" y="162" width="60" height="48" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="254" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 3</text>
+  <text x="254" y="198" font-size="10" fill="#5a6272" text-anchor="middle">math</text>
+  <rect x="292" y="162" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="322" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 4</text>
+  <text x="322" y="198" font-size="10" fill="#5a6272" text-anchor="middle">prefetch</text>
+  <rect x="360" y="162" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="390" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 5</text>
+  <text x="390" y="198" font-size="10" fill="#5a6272" text-anchor="middle">init</text>
+  <rect x="428" y="162" width="60" height="48" rx="6" fill="#eef3fc" stroke="#163a86" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="458" y="182" font-size="11" font-weight="bold" fill="#163a86" text-anchor="middle">warp 6</text>
+  <text x="458" y="198" font-size="10" fill="#163a86" text-anchor="middle">TMA 发射</text>
+  <rect x="496" y="162" width="60" height="48" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="526" y="182" font-size="11" fill="#1a1f2e" text-anchor="middle">warp 7</text>
+  <text x="526" y="198" font-size="10" fill="#5a6272" text-anchor="middle">空闲</text>
+  <text x="20" y="234" font-size="11" fill="#5a6272">寄存器重配：TMA warpgroup dealloc→40，math warpgroup alloc→232（256 线程）/ 248（128 线程）</text>
+  <text x="20" y="254" font-size="10" fill="#5a6272">1D1D kernel（流水线全展开）：TMA 24 / math 240；K-grouped 不展开：40 / 232</text>
+</svg>
+</div>
+<p class="cap"><b>图 2</b>：线程组织，对应 <code>sm90_fp8_gemm_1d2d.cuh:95-100</code>（prefetch）、<code>:128-139</code>（init）、<code>:165-171</code>（角色划分）、<code>:145-146,167,215</code>（寄存器）；线程数来自 <code>sm90.hpp:190-200</code>（BM≤64 → 128 math，否则 256）。</p>
+
+<p>三个容易看漏的细节（均有源码注释佐证）：</p>
+<ul>
+  <li><b>为什么用第 3 个 TMA warp 发 TMA</b>？L169-170 注释：<code>"We use the third warp, as warp 0/1 may be doing WGMMA with BLOCK_M == 32"</code>——小 BLOCK_M 时 math warp 数少，TMA warp-group 的前几个 warp 编号可能与特殊路径冲突，固定用第 3 个最安全。<span style="color:#9a7b1c">（此句为对注释的直译理解；具体冲突场景源码未展开。）</span></li>
+  <li><b>寄存器预算</b>：<code>kNumTMARegisters = 40</code>、<code>kNumMathRegisters = kNumMathThreads == 128 ? 248 : 232</code>（L145-146）。TMA 线程只做地址计算，40 个寄存器足够；省下的配额经 <code>warpgroup_reg_dealloc/alloc</code> 让给 math 线程放 <code>accum + final_accum</code>（BM=128/BN=192 时仅 final_accum 就要 96 个 float 寄存器/线程）。</li>
+  <li><b>128 个 TMA 线程里 127 个是一辈子闲着的</b>：它们存在的意义是凑齐一个 warpgroup 做 <code>reg_dealloc</code>（该指令以 warpgroup 为粒度），并让 <code>__launch_bounds__</code> 对齐。</li>
+</ul>
+
+<h3>6.2 SMEM 布局：D 缓冲打头，barrier 收尾</h3>
+
+<div class="fig">
+<svg viewBox="0 0 860 270" role="img" aria-label="SMEM 布局">
+  <text x="20" y="30" font-size="12" font-weight="bold" fill="#1a1f2e">BM=128, BN=128, K=7168 → 5 stages，共 199648 B / 容量 232448 B（宽度示意，非等比）</text>
+  <rect x="20" y="50" width="110" height="60" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="75" y="75" font-size="11" fill="#1a1f2e" text-anchor="middle">D 缓冲</text>
+  <text x="75" y="92" font-size="10" fill="#5a6272" text-anchor="middle">32768 B</text>
+  <rect x="130" y="50" width="240" height="60" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="250" y="75" font-size="11" fill="#1a1f2e" text-anchor="middle">A × 5 stages</text>
+  <text x="250" y="92" font-size="10" fill="#5a6272" text-anchor="middle">5×16384 B</text>
+  <rect x="370" y="50" width="240" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="490" y="75" font-size="11" fill="#1a1f2e" text-anchor="middle">B × 5 stages</text>
+  <text x="490" y="92" font-size="10" fill="#5a6272" text-anchor="middle">5×16384 B</text>
+  <rect x="610" y="50" width="70" height="60" fill="#eef3fc" stroke="#163a86"/>
+  <text x="645" y="75" font-size="10" fill="#1a1f2e" text-anchor="middle">SFA×5</text>
+  <text x="645" y="92" font-size="10" fill="#5a6272" text-anchor="middle">2560 B</text>
+  <rect x="680" y="50" width="50" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="705" y="75" font-size="10" fill="#1a1f2e" text-anchor="middle">SFB</text>
+  <text x="705" y="92" font-size="10" fill="#5a6272" text-anchor="middle">224 B</text>
+  <rect x="730" y="50" width="50" height="60" fill="#f6f8fa" stroke="#5a6272"/>
+  <text x="755" y="75" font-size="10" fill="#1a1f2e" text-anchor="middle">barrier</text>
+  <text x="755" y="92" font-size="10" fill="#5a6272" text-anchor="middle">256 B</text>
+  <rect x="780" y="50" width="40" height="60" fill="#ffffff" stroke="#c9d2e0" stroke-dasharray="4 3"/>
+  <text x="800" y="75" font-size="10" fill="#5a6272" text-anchor="middle">空闲</text>
+  <text x="800" y="92" font-size="10" fill="#5a6272" text-anchor="middle">32800</text>
+  <rect x="20" y="150" width="200" height="56" rx="6" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="120" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">A tile 128×128 FP8</text>
+  <text x="120" y="190" font-size="10" fill="#5a6272" text-anchor="middle">16384 B（128B swizzle）</text>
+  <rect x="240" y="150" width="200" height="56" rx="6" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="340" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">B tile 128×128 FP8</text>
+  <text x="340" y="190" font-size="10" fill="#5a6272" text-anchor="middle">16384 B（128B swizzle）</text>
+  <rect x="460" y="150" width="140" height="56" rx="6" fill="#eef3fc" stroke="#163a86"/>
+  <text x="530" y="172" font-size="11" fill="#1a1f2e" text-anchor="middle">SFA 128×FP32</text>
+  <text x="530" y="190" font-size="10" fill="#5a6272" text-anchor="middle">512 B（128B 对齐）</text>
+  <text x="620" y="172" font-size="11" fill="#5a6272">每 stage 合计</text>
+  <text x="620" y="192" font-size="12" font-weight="bold" fill="#1a1f2e">33280 B</text>
+  <text x="20" y="232" font-size="11" fill="#5a6272">SFB 不走 TMA：math 线程从 global 直接 load 进 SMEM（1D2D）；barrier 区按 2×16×8 B 预留</text>
+  <text x="20" y="252" font-size="10" fill="#5a6272">stages = min((232448 − 33248) / 33280, 16) = 5；D 区 1024B 对齐以支持 128B swizzle</text>
+</svg>
+</div>
+<p class="cap"><b>图 3</b>：SMEM 布局与字节预算，对应 <code>sm90_fp8_gemm_1d2d.cuh:76-83</code>（尺寸常量）、<code>:104-124</code>（指针排布）与 <code>sm90.hpp:148-188</code>（host 侧同式计算）。数字为 BM=128/BN=128/K=7168 实例。</p>
+
+<p>布局代码（<code>sm90_fp8_gemm_1d2d.cuh:108-124</code>，真实源码节选）：</p>
+<pre><code class="language-cpp">auto smem_d = reinterpret_cast&lt;__nv_bfloat16*&gt;(smem_buffer);
+auto smem_a = utils::PatternVisitor([&amp;](const uint32_t&amp; i) {
+    return reinterpret_cast&lt;__nv_fp8_e4m3*&gt;(smem_buffer + SMEM_D_SIZE + i * SMEM_A_SIZE_PER_STAGE);
+});
+auto smem_b = utils::PatternVisitor([&amp;](const uint32_t&amp; i) {
+    return reinterpret_cast&lt;__nv_fp8_e4m3*&gt;(smem_buffer + SMEM_D_SIZE + kNumStages * SMEM_A_SIZE_PER_STAGE + i * SMEM_B_SIZE_PER_STAGE);
+});
+constexpr uint32_t SMEM_SF_OFFSET = SMEM_D_SIZE + kNumStages * (SMEM_A_SIZE_PER_STAGE + SMEM_B_SIZE_PER_STAGE);
+...
+// Fill barriers
+auto barrier_start_ptr = reinterpret_cast&lt;Barrier*&gt;(reinterpret_cast&lt;uint8_t*&gt;(smem_sfb) + smem_sfb_size);
+auto full_barriers     = utils::PatternVisitor([&amp;](const uint32_t&amp; i) { return barrier_start_ptr + i; });
+auto empty_barriers    = utils::PatternVisitor([&amp;](const uint32_t&amp; i) { return barrier_start_ptr + kNumStages + i; });</code></pre>
+<p>注意 <b>D 缓冲只有一份</b>（不是每 stage 一份）：它复用整个 SMEM 的头部，epilogue 写 D 与下一个 tile 的 TMA 装载在时间上重叠（§11）。还有一个隐蔽的安全断言（L86-87）：BM&lt;64 时 WGMMA 仍按 M=64 读 A，多读的字节必须落在 A+B 的合法 SMEM 范围内——<code>WGMMA_A_SIZE_PER_STAGE &lt;= SMEM_A_SIZE_PER_STAGE + SMEM_B_SIZE_PER_STAGE * kNumStages</code>。</p>
+
+<h3>6.3 SFB 的特殊通道：math 线程普通 load</h3>
+<p>1D2D 里 SFB 每个输出 tile 只需要 <code>K/128 × (1 或 2)</code> 个 float（BN=128 时 56 个，224B），为它建 TMA 描述符得不偿失。于是由 <b>除 warp 0 外的 math 线程</b>协作搬运（<code>sm90_fp8_gemm_1d2d.cuh:239-249</code>）：</p>
+<pre><code class="language-cpp">// Load B scales with math warp-groups
+// NOTES: except the first warp, we want to overlap loading B scales with TMA stores between tasks
+if (threadIdx.x &gt;= 32) {
+    auto previous_group_offset = scheduler.template get_global_idx&lt;true, sched::IndexType::SF_K&gt;(shape_n_sfb * shape_k_scales, 0, 0, m_block_idx);
+    const uint32_t stride_n_sfb = kMajorSFB == cute::UMMA::Major::MN ? 1 : shape_k_scales;
+    const uint32_t stride_k_sfb = kMajorSFB == cute::UMMA::Major::MN ? shape_n_sfb : 1;
+    auto local_sfb = sfb + previous_group_offset + ((n_block_idx * BLOCK_N) / BLOCK_K) * stride_n_sfb;
+
+    #pragma unroll
+    for (uint32_t i = threadIdx.x - 32; i &lt; num_sfb; i += kNumMathThreads - 32)
+        ptx::st_shared(smem_sfb + i, i &lt; shape_k_scales ? local_sfb[i * stride_k_sfb] : local_sfb[(i - shape_k_scales) * stride_k_sfb + stride_n_sfb]);
+}
+cutlass::arch::NamedBarrier::sync(kNumMathThreads, 0);</code></pre>
+<p>排除 warp 0 的原因写在注释里：warp 0 此时还在等上一个 tile 的 TMA store 完成（§11），让它搬 SFB 会串行化。前 <code>shape_k_scales</code> 个 slot 放"左 scale 列"（scale_b_0），后面的放"右列"（scale_b_1，仅非对齐 BN 需要）。搬完用 NamedBarrier 0 同步全体 math 线程。</p>
+
+<h2 id="pipeline">7. mbarrier 流水线：full/empty 握手与 phase</h2>
+
+<h3>7.1 握手全景</h3>
+<p>每个 stage 配一对 barrier：<code>full</code>（数据就绪）与 <code>empty</code>（缓冲可复用）。初始化（<code>sm90_fp8_gemm_1d2d.cuh:128-139</code>）：</p>
+<pre><code class="language-cpp">if (warp_idx == kNumMathThreads / 32 + 1 and cute::elect_one_sync()) {
+    // NOTES: we always use `lane_idx` to arrive for the `lane_idx`-th CTA in the cluster,
+    // even with TMA multicast disabled, we want to make the behavior aligned
+    #pragma unroll
+    for (uint32_t i = 0; i &lt; kNumStages; ++ i) {
+        full_barriers[i]-&gt;init(1);
+        empty_barriers[i]-&gt;init(kNumTMAMulticast * kNumMathThreads / 32);
+    }
+
+    // Make initialized barrier visible in async proxy
+    cutlass::arch::fence_barrier_init();
+}</code></pre>
+<ul>
+  <li><b>full: init(1)</b>——唯一的 arrive 来自 TMA 线程的 <code>arrive_and_expect_tx(bytes)</code>；此后 TMA 硬件每搬完一部分就自动递减 tx-count，归零即 phase 翻转（见 <a href="../misc/mbarrier.html">mbarrier 报告</a>）。</li>
+  <li><b>empty: init(multicast × math warp 数)</b>——每个 math warp 由 lane 0 代表 arrive 一次；multicast=2 时每个 warp 要 arrive 两次（本 CTA 与 peer CTA 各一次，见下）。</li>
+</ul>
+
+<div class="fig">
+<svg viewBox="0 0 860 330" role="img" aria-label="mbarrier 握手">
+  <defs>
+    <marker id="m4a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2456c4"/></marker>
+    <marker id="m4b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#e8862a"/></marker>
+    <marker id="m4c" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2f9e63"/></marker>
+  </defs>
+  <rect x="20" y="60" width="220" height="150" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="130" y="85" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">生产者（TMA 单线程）</text>
+  <text x="130" y="110" font-size="11" fill="#2a3040" text-anchor="middle">for k in 0..K/128:</text>
+  <text x="130" y="130" font-size="10" fill="#2a3040" text-anchor="middle">empty[s].wait(phase^1)</text>
+  <text x="130" y="150" font-size="10" fill="#2a3040" text-anchor="middle">tma::copy A / SFA / B</text>
+  <text x="130" y="170" font-size="10" fill="#2a3040" text-anchor="middle">full[s].arrive_and_expect_tx</text>
+  <text x="130" y="192" font-size="10" fill="#5a6272" text-anchor="middle">s = k % stages，phase 每圈翻转</text>
+  <text x="426" y="88" font-size="11" fill="#5a6272" text-anchor="middle">kNumStages = 5 环形缓冲</text>
+  <rect x="300" y="100" width="44" height="44" rx="6" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="322" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">s0</text>
+  <rect x="352" y="100" width="44" height="44" rx="6" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="374" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">s1</text>
+  <rect x="404" y="100" width="44" height="44" rx="6" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="426" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">s2</text>
+  <rect x="456" y="100" width="44" height="44" rx="6" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="478" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">s3</text>
+  <rect x="508" y="100" width="44" height="44" rx="6" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="530" y="126" font-size="11" fill="#1a1f2e" text-anchor="middle">s4</text>
+  <line x1="242" y1="122" x2="298" y2="122" stroke="#2456c4" stroke-width="1.5" marker-end="url(#m4a)"/>
+  <text x="270" y="90" font-size="10" fill="#2456c4" text-anchor="middle">TMA 写入</text>
+  <line x1="554" y1="122" x2="618" y2="122" stroke="#e8862a" stroke-width="1.5" marker-end="url(#m4b)"/>
+  <text x="586" y="90" font-size="10" fill="#e8862a" text-anchor="middle">full 等待</text>
+  <rect x="620" y="60" width="220" height="150" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="730" y="85" font-size="13" font-weight="bold" fill="#1a1f2e" text-anchor="middle">消费者（每个 math warp）</text>
+  <text x="730" y="110" font-size="11" fill="#2a3040" text-anchor="middle">for k in 0..K/128:</text>
+  <text x="730" y="130" font-size="10" fill="#2a3040" text-anchor="middle">full[s].wait(phase)</text>
+  <text x="730" y="150" font-size="10" fill="#2a3040" text-anchor="middle">WGMMA ×4 + promotion</text>
+  <text x="730" y="170" font-size="10" fill="#2a3040" text-anchor="middle">empty[s].arrive()</text>
+  <text x="730" y="192" font-size="10" fill="#5a6272" text-anchor="middle">lane 0 代表整个 warp arrive</text>
+  <polyline points="730,212 730,250 130,250 130,212" fill="none" stroke="#2f9e63" stroke-width="1.5" marker-end="url(#m4c)"/>
+  <text x="430" y="242" font-size="11" fill="#2f9e63" text-anchor="middle">empty.arrive：每 math warp 的 lane0 arrive（multicast 时 lane i → CTA i）</text>
+  <text x="20" y="285" font-size="11" fill="#5a6272">phase 每绕环一圈翻转一次：advance_pipeline 里 phase ^= (stage_idx == 0)；wait 用相反相位区分本轮/上轮</text>
+  <text x="20" y="308" font-size="10" fill="#5a6272">full：init(1)，TMA 硬件自动递减 tx-count；empty：init(multicast × math warps)，全部 arrive 后才可复用</text>
+</svg>
+</div>
+<p class="cap"><b>图 4</b>：full/empty 握手，对应 <code>sm90_fp8_gemm_1d2d.cuh:128-139</code>（init）、<code>:156-163</code>（advance_pipeline）、<code>:181-203</code>（生产者）、<code>:262-269,292,322-323</code>（消费者）。</p>
+
+<h3>7.2 生产者循环与 phase 管理</h3>
+<p>phase 不用取模计数器，一个异或搞定（L156-163）：</p>
+<pre><code class="language-cpp">uint32_t stage_idx = 0, phase = 0;
+auto advance_pipeline = [&amp;](uint32_t&amp; k_block_idx) {
+    ++ k_block_idx;
+
+    // Flip phases only if reach the next first stage
+    stage_idx = stage_idx == kNumStages - 1 ? 0 : stage_idx + 1;
+    phase ^= stage_idx == 0;
+};</code></pre>
+<p>生产者主体（L181-203，真实源码节选）：</p>
+<pre><code class="language-cpp">for (uint32_t k_block_idx = 0; k_block_idx &lt; num_total_k_blocks; advance_pipeline(k_block_idx)) {
+    // Wait consumer release
+    empty_barriers[stage_idx]-&gt;wait(phase ^ 1);
+    ...
+    auto&amp; full_barrier = *full_barriers[stage_idx];
+    const uint32_t k_idx = k_block_idx * BLOCK_K;
+    tma::copy&lt;BLOCK_K, BLOCK_M, kSwizzleAMode, __nv_fp8_e4m3, kIsBatchedMM&gt;(&amp;tensor_map_a, &amp;full_barrier,
+             smem_a[stage_idx], k_idx, scheduler.get_global_idx&lt;kWithGroupOffsetA&gt;(shape_m, BLOCK_M, m_block_idx),
+             num_tma_multicast_a, batch_idx);
+    tma::copy&lt;BLOCK_M, BLOCK_K, 0&gt;(&amp;tensor_map_sfa, &amp;full_barrier,
+             smem_sfa[stage_idx], m_block_idx * BLOCK_M, ..., num_tma_multicast_a);
+
+    // Issue TMA B
+    tma::copy&lt;BLOCK_K, BLOCK_N, kSwizzleBMode, __nv_fp8_e4m3, kIsBatchedMM&gt;(&amp;tensor_map_b, &amp;full_barrier,
+             smem_b[stage_idx], k_idx, scheduler.get_global_idx&lt;true&gt;(shape_n, BLOCK_N, n_block_idx, m_block_idx),
+             num_tma_multicast_b, batch_idx);
+    full_barrier.arrive_and_expect_tx(SMEM_A_SIZE_PER_STAGE + SMEM_B_SIZE_PER_STAGE + SMEM_SFA_SIZE_PER_STAGE);
+}</code></pre>
+<p>三条 TMA（A、SFA、B）共享同一个 full barrier，<code>expect_tx</code> 一次性声明三者总字节数。注意 <code>empty.wait(phase^1)</code>：第 0 圈缓冲天生是空的，barrier 初始 phase 下 wait(1) 立即通过；之后每圈等的是"上一轮消费者释放"的翻转。</p>
+
+<h3>7.3 消费者 arrive 与 multicast 的分布式到达</h3>
+<pre><code class="language-cpp">// Empty barrier arrival（sm90_fp8_gemm_1d2d.cuh:262-269）
+auto empty_barrier_arrive = [&amp;]() {
+    if constexpr (kNumTMAMulticast == 1) {
+        lane_idx == 0 ? empty_barriers[stage_idx]-&gt;arrive() : void();
+    } else {
+        auto target_cta = scheduler.is_peer_cta_alive ? lane_idx : cute::block_rank_in_cluster();
+        lane_idx &lt; kNumTMAMulticast ? empty_barriers[stage_idx]-&gt;arrive(target_cta) : void();
+    }
+};</code></pre>
+<p>multicast=2 时，每个 math warp 的 <b>lane 0 arrive 到 CTA 0 的 empty barrier、lane 1 arrive 到 CTA 1 的</b>（<code>arrive(target_cta)</code> 是 cluster 内分布式到达，DSMEM 写对端 SMEM）。这样两个 CTA 的 empty barrier 各自收齐 <code>2 × math_warps</code> 次 arrive——与 init 计数吻合。peer CTA 越界（奇数块尾）时退化为只 arrive 自己。TMA 发射侧同样只有 cluster rank 0 真正发 multicast 拷贝（<code>common/tma_copy.cuh:77-87</code>），mask 为 <code>(1&lt;&lt;num_tma_multicast)-1</code>。</p>
+<p>收尾细节（L207-211）：所有任务结束后，multicast 场景下 TMA 线程还要<b>再等一整轮 empty</b>——因为对端 CTA 的 math warp 可能还在 arrive 本 CTA 的 barrier，提前退出会破坏分布式 barrier 的析构安全。</p>
+
+<div class="demo" id="pipesim">
+  <h4>交互 ②：生产者-消费者流水线逐 tick 模拟器</h4>
+  <p style="font-size:0.85em;color:var(--muted);margin:4px 0">抽象模型：1 个 TMA 生产者（延迟 L tick）+ 1 个 math 消费者（WGMMA+promotion 共 W tick），S 个 stage，12 个 K-block。观察 full/empty 何时成为瓶颈、phase 何时翻转。这是教学模型，非周期精确仿真。</p>
+  <div class="controls">
+    <label>stages S = <b id="ps-s-val">5</b><input type="range" id="ps-s" min="2" max="8" value="5"></label>
+    <label>TMA 延迟 L = <b id="ps-l-val">3</b><input type="range" id="ps-l" min="1" max="8" value="3"></label>
+    <label>计算时长 W = <b id="ps-w-val">4</b><input type="range" id="ps-w" min="1" max="8" value="4"></label>
+    <button class="btn primary" id="ps-step">单步</button>
+    <button class="btn" id="ps-play">播放</button>
+    <button class="btn" id="ps-reset">重置</button>
+  </div>
+  <div class="schips" id="ps-chips"></div>
+  <div class="legend">
+    <span><i style="background:#2456c4"></i>发射 TMA</span>
+    <span><i style="background:#a8bce6"></i>TMA 在途</span>
+    <span><i style="background:#e8862a"></i>WGMMA+promotion</span>
+    <span><i style="background:#e3e7ee"></i>等待 barrier</span>
+  </div>
+  <div class="ganttwrap"><div class="gantt" id="ps-gantt"></div></div>
+  <div class="stat" id="ps-stat"></div>
+  <div class="plog" id="ps-log"></div>
+</div>
+
+<h2 id="wgmma">8. WGMMA：SMEM 描述符与 C fragment 寄存器布局</h2>
+
+<h3>8.1 指令选择：64×N×32，SS TN</h3>
+<p><code>FP8MMASelector&lt;BLOCK_N&gt;</code>（<code>deep_gemm/include/deep_gemm/mma/sm90.cuh:32-75</code>）在编译期从 <code>MMA_64x8x32_F32E4M3E4M3_SS_TN</code> 到 <code>MMA_64x256x32_...</code>（步长 8）里挑一条。包装结构体（L14-30，真实源码节选）：</p>
+<pre><code class="language-cpp">template &lt;int N_, typename MMA&gt;
+struct FP8MMA {
+    template &lt;size_t ...Idx&gt;
+    CUTLASS_DEVICE static void call_fma_impl(uint64_t const&amp; desc_a, uint64_t const&amp; desc_b, float* d, bool scale_d, cute::index_sequence&lt;Idx...&gt;) {
+        using namespace cute::SM90::GMMA;
+        MMA::fma(desc_a, desc_b, d[Idx]..., (scale_d ? ScaleOut::One : ScaleOut::Zero));
+    }
+
+    CUTLASS_DEVICE static void wgmma(uint64_t const&amp; desc_a, uint64_t const&amp; desc_b, float* d, bool scale_d) {
+        call_fma_impl(desc_a, desc_b, d, scale_d, cute::make_index_sequence&lt;N_ / 2&gt;{});
+    }
+
+    static constexpr int M = 64;
+    static constexpr int N = N_;
+    static constexpr int K = 32;
+    static constexpr int kNumAccum = M * N / 128;
+};</code></pre>
+<p><code>kNumAccum = N/2</code>：一条 64×N WGMMA 的结果摊到 warpgroup 的 128 个线程上，每线程 \(64N/128 = N/2\) 个 float。<code>scale_d</code> 即 PTX 的 <code>scale-D</code> 操作数：kernel 传循环变量 <code>k</code>（L313），<b>k=0 时 Zero（覆盖写），k=1..3 时 One（累加）</b>——4 条 K=32 的 WGMMA 恰好覆盖一个 128-K scale 组。</p>
+
+<h3>8.2 SMEM 描述符：地址以 16B 为单位</h3>
+<p>SS（shared-shared）变体的 A/B 操作数不用寄存器，而是各给一个 64-bit SMEM 描述符（<code>mma/sm90.cuh:195-209</code>）：</p>
+<pre><code class="language-cpp">make_smem_desc(PointerType smem_ptr, const int&amp; layout_type,
+               const uint32_t&amp; leading_byte_offset = 0,
+               const uint32_t&amp; stride_byte_offset = 1024) {
+    // NOTES: the default LBO and SBO are for K-major types
+    cute::GmmaDescriptor desc;
+    const auto uint_ptr = static_cast&lt;uint32_t&gt;(__cvta_generic_to_shared(smem_ptr));
+    desc.bitfield.start_address_ = uint_ptr &gt;&gt; 4;
+    desc.bitfield.layout_type_ = layout_type;
+    desc.bitfield.leading_byte_offset_ = leading_byte_offset &gt;&gt; 4;
+    desc.bitfield.stride_byte_offset_ = stride_byte_offset &gt;&gt; 4;
+    desc.bitfield.base_offset_ = 0;
+    return desc;
+}</code></pre>
+<p>kernel 在任务开头建好基描述符并广播低 32 位（L221-224），主循环里只做<b>整数加法</b>更新地址字段（L282-283、L311-312）：stage 偏移 <code>stage_idx × SMEM_*_SIZE_PER_STAGE / 16</code>，K 偏移 <code>k × 32 / 16</code>。swizzle 模式由 <code>layout_type</code> 编码（这里传 1 = 128B swizzle），硬件按描述符自动解 swizzle，软件不用管 bank 冲突。</p>
+
+<h3>8.3 发射序列与 C fragment 布局</h3>
+<pre><code class="language-cpp">// Commit WGMMA instructions（sm90_fp8_gemm_1d2d.cuh:304-319）
+#pragma unroll
+for (uint32_t i = 0; i &lt; WGMMA::kNumAccum; ++ i)
+    ptx::warpgroup_fence_operand(accum[i]);
+ptx::warpgroup_arrive();
+#pragma unroll
+for (uint32_t k = 0; k &lt; BLOCK_K / WGMMA::K; ++ k) {
+    a_desc.reg32_[0] = a_desc_base_lo + (m_offset * BLOCK_K + k * WGMMA::K) / 16;
+    b_desc.reg32_[0] = b_desc_base_lo + k * WGMMA::K / 16;
+    WGMMA::wgmma(a_desc, b_desc, accum, k);
+}
+ptx::warpgroup_commit_batch();
+#pragma unroll
+for (uint32_t i = 0; i &lt; WGMMA::kNumAccum; ++ i)
+    ptx::warpgroup_fence_operand(accum[i]);
+ptx::warpgroup_wait&lt;0&gt;();</code></pre>
+<p>对应 PTX（<code>ptx/wgmma.cuh:7-23</code>）：<code>wgmma.fence.sync.aligned</code> → 4×<code>wgmma.mma_async</code> → <code>wgmma.commit_group.sync.aligned</code> → <code>wgmma.wait_group.sync.aligned 0</code>。<code>warpgroup_fence_operand</code> 是空汇编 + <code>"+f"</code> 约束，阻止编译器把 accum 寄存器的读写挪过 fence。这里 <code>wait&lt;0&gt;</code> 立即等完——与 CUTLASS 常见的多 group 深流水不同，DeepGEMM 选择"每 128-K 立刻 promote"，靠两个 warpgroup 互相重叠（§9）。</p>
+<p>结果寄存器怎么对应到输出矩阵？这是读懂 promotion 与 epilogue 的钥匙：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 380" role="img" aria-label="WGMMA C fragment 布局">
+  <text x="140" y="44" font-size="11" fill="#5a6272" text-anchor="middle">64×N 输出 tile（1 warpgroup）</text>
+  <rect x="20" y="50" width="240" height="60" fill="#eef3fc" stroke="#c9d2e0"/>
+  <text x="140" y="84" font-size="10" fill="#2a3040" text-anchor="middle">warp 0 → 行 0–15</text>
+  <rect x="20" y="110" width="240" height="60" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="140" y="144" font-size="10" fill="#2a3040" text-anchor="middle">warp 1 → 行 16–31</text>
+  <rect x="20" y="170" width="240" height="60" fill="#eef3fc" stroke="#c9d2e0"/>
+  <text x="140" y="204" font-size="10" fill="#2a3040" text-anchor="middle">warp 2 → 行 32–47</text>
+  <rect x="20" y="230" width="240" height="60" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="140" y="264" font-size="10" fill="#2a3040" text-anchor="middle">warp 3 → 行 48–63</text>
+  <rect x="20" y="50" width="240" height="60" fill="none" stroke="#163a86" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="298" y="84" font-size="10" fill="#163a86" text-anchor="middle">放大→</text>
+  <text x="580" y="26" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">warp 0 · lane 0（c=0）寄存器放大</text>
+  <text x="460" y="44" font-size="11" fill="#5a6272" text-anchor="middle">i=0（列 0–7）</text>
+  <text x="700" y="44" font-size="11" fill="#5a6272" text-anchor="middle">i=1（列 8–15）</text>
+  <line x1="340" y1="50" x2="820" y2="50" stroke="#e3e7ee"/>
+  <line x1="340" y1="65" x2="820" y2="65" stroke="#e3e7ee"/>
+  <line x1="340" y1="80" x2="820" y2="80" stroke="#e3e7ee"/>
+  <line x1="340" y1="95" x2="820" y2="95" stroke="#e3e7ee"/>
+  <line x1="340" y1="110" x2="820" y2="110" stroke="#e3e7ee"/>
+  <line x1="340" y1="125" x2="820" y2="125" stroke="#e3e7ee"/>
+  <line x1="340" y1="140" x2="820" y2="140" stroke="#e3e7ee"/>
+  <line x1="340" y1="155" x2="820" y2="155" stroke="#e3e7ee"/>
+  <line x1="340" y1="170" x2="820" y2="170" stroke="#c9d2e0" stroke-width="1.5"/>
+  <line x1="340" y1="185" x2="820" y2="185" stroke="#e3e7ee"/>
+  <line x1="340" y1="200" x2="820" y2="200" stroke="#e3e7ee"/>
+  <line x1="340" y1="215" x2="820" y2="215" stroke="#e3e7ee"/>
+  <line x1="340" y1="230" x2="820" y2="230" stroke="#e3e7ee"/>
+  <line x1="340" y1="245" x2="820" y2="245" stroke="#e3e7ee"/>
+  <line x1="340" y1="260" x2="820" y2="260" stroke="#e3e7ee"/>
+  <line x1="340" y1="275" x2="820" y2="275" stroke="#e3e7ee"/>
+  <line x1="340" y1="290" x2="820" y2="290" stroke="#c9d2e0"/>
+  <line x1="340" y1="50" x2="340" y2="290" stroke="#c9d2e0"/>
+  <line x1="370" y1="50" x2="370" y2="290" stroke="#e3e7ee"/>
+  <line x1="400" y1="50" x2="400" y2="290" stroke="#e3e7ee"/>
+  <line x1="430" y1="50" x2="430" y2="290" stroke="#e3e7ee"/>
+  <line x1="460" y1="50" x2="460" y2="290" stroke="#e3e7ee"/>
+  <line x1="490" y1="50" x2="490" y2="290" stroke="#e3e7ee"/>
+  <line x1="520" y1="50" x2="520" y2="290" stroke="#e3e7ee"/>
+  <line x1="550" y1="50" x2="550" y2="290" stroke="#e3e7ee"/>
+  <line x1="580" y1="50" x2="580" y2="290" stroke="#c9d2e0" stroke-width="1.5"/>
+  <line x1="610" y1="50" x2="610" y2="290" stroke="#e3e7ee"/>
+  <line x1="640" y1="50" x2="640" y2="290" stroke="#e3e7ee"/>
+  <line x1="670" y1="50" x2="670" y2="290" stroke="#e3e7ee"/>
+  <line x1="700" y1="50" x2="700" y2="290" stroke="#e3e7ee"/>
+  <line x1="730" y1="50" x2="730" y2="290" stroke="#e3e7ee"/>
+  <line x1="760" y1="50" x2="760" y2="290" stroke="#e3e7ee"/>
+  <line x1="790" y1="50" x2="790" y2="290" stroke="#e3e7ee"/>
+  <line x1="820" y1="50" x2="820" y2="290" stroke="#c9d2e0"/>
+  <rect x="340" y="50" width="30" height="15" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="355" y="59" font-size="9" fill="#163a86" text-anchor="middle">a0</text>
+  <rect x="370" y="50" width="30" height="15" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="385" y="59" font-size="9" fill="#163a86" text-anchor="middle">a1</text>
+  <rect x="340" y="170" width="30" height="15" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="355" y="179" font-size="9" fill="#b05f0d" text-anchor="middle">a2</text>
+  <rect x="370" y="170" width="30" height="15" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="385" y="179" font-size="9" fill="#b05f0d" text-anchor="middle">a3</text>
+  <rect x="580" y="50" width="30" height="15" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="595" y="59" font-size="9" fill="#163a86" text-anchor="middle">a4</text>
+  <rect x="610" y="50" width="30" height="15" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="625" y="59" font-size="9" fill="#163a86" text-anchor="middle">a5</text>
+  <rect x="580" y="170" width="30" height="15" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="595" y="179" font-size="9" fill="#b05f0d" text-anchor="middle">a6</text>
+  <rect x="610" y="170" width="30" height="15" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="625" y="179" font-size="9" fill="#b05f0d" text-anchor="middle">a7</text>
+  <text x="336" y="61" font-size="10" fill="#5a6272" text-anchor="end">r_0=0</text>
+  <text x="336" y="181" font-size="10" fill="#5a6272" text-anchor="end">r_1=8</text>
+  <text x="20" y="320" font-size="11" fill="#2a3040">r_0 = warp_idx×16 + lane/4，r_1 = r_0 + 8；c = lane%4（代码 L219）</text>
+  <text x="20" y="342" font-size="11" fill="#2a3040">accum[i*4+0/1] → (r_0, 8i+2c / 8i+2c+1)；accum[i*4+2/3] → (r_1, 同两列)</text>
+  <text x="20" y="364" font-size="11" fill="#2a3040">scale_a 按 r_0/r_1 取行 scale；4 元组共享至多 2 个 scale_b（按列段选择，见 §10）</text>
+</svg>
+</div>
+<p class="cap"><b>图 5</b>：WGMMA C fragment 的寄存器↔矩阵映射（PTX ISA 规定的 64×N 布局），对应 <code>sm90_fp8_gemm_1d2d.cuh:219</code>（r_0/r_1）、<code>:301-302</code>（按行读 scale_a）、<code>:338-345</code>（4 元组 promotion）、<code>:414-418</code>（STSM 按同样配对写回）。a0–a7 即 accum[0..7]。</p>
+
+<p>于是 promotion 的 scale 配对变得极其自然：线程手里 4 个一组的 accum，<b>前两个属于行 r_0、后两个属于行 r_1</b>，列号相同——行 scale 用 <code>scale_a_0/1</code>，列 scale 用 <code>scale_b_0/1</code>，四个乘积组合 <code>scale_{0,1}_{0,1}</code> 恰好覆盖。还有一个防污染细节（L300 注释）：<b>所有 SMEM 读（scale_a/scale_b）必须发生在 <code>warpgroup_arrive</code> 之前</b>，否则下一个 stage 的 TMA 可能已经覆盖了正在读的 SMEM。</p>
+
+<h2 id="promotion">9. 两级累加：为什么每 128-K promote 一次</h2>
+
+<h3>9.1 promotion 代码</h3>
+<pre><code class="language-cpp">// Promote with scales（sm90_fp8_gemm_1d2d.cuh:329-345）
+// NOTES: making it as predicates is very important for performance, comparing to two loops
+float scale_0_0 = scale_a_0 * scale_b_0, scale_1_0 = scale_a_1 * scale_b_0;
+float scale_0_1, scale_1_1;
+if constexpr (not kMustUseUniformedScaleB)
+    scale_0_1 = scale_a_0 * scale_b_1, scale_1_1 = scale_a_1 * scale_b_1;
+
+auto shifted_accum = final_accum + WGMMA::kNumAccum * local_idx;
+#pragma unroll
+for (uint32_t i = 0; i &lt; WGMMA::kNumAccum / 4; ++ i) {
+    // NOTES: for unrolled `num_former_iters` cases, we expect the compiler to automatically make it a constant
+    const bool predicate = kMustUseUniformedScaleB or i &lt; num_former_iters;
+    shifted_accum[i * 4 + 0] += (predicate ? scale_0_0 : scale_0_1) * accum[i * 4 + 0];
+    shifted_accum[i * 4 + 1] += (predicate ? scale_0_0 : scale_0_1) * accum[i * 4 + 1];
+    shifted_accum[i * 4 + 2] += (predicate ? scale_1_0 : scale_1_1) * accum[i * 4 + 2];
+    shifted_accum[i * 4 + 3] += (predicate ? scale_1_0 : scale_1_1) * accum[i * 4 + 3];
+}</code></pre>
+<p>每个 128-K 段：4 条 WGMMA 在 14-bit 累加器里得到部分和 <code>accum</code>，随后 <code>final_accum += (sfa×sfb) × accum</code> 是普通 FP32 FMA，跑在 CUDA core 上。<code>final_accum</code> 初始化为 0（L254），跨段累加全程 FP32——这就是 §3.2 公式的外层求和。</p>
+
+<h3>9.2 误差从哪里来，128 为什么够</h3>
+<p>按 V3 §3.5.2 的机理描述：FP8×FP8 的尾数积（4-bit×4-bit≈8-bit 有效位）按段内最大指数对齐后，只有最高 14 位进入加法树。设段内部分和量级为 \(2^E\)，则每个积的绝对舍入误差约 \(2^{E-14}\)；128 个积的误差最坏线性累积 \(\sim 128\cdot 2^{E-14} = 2^{E-7}\)，相对部分和约 \(2^{-7}\approx 0.8\%\) 上界（实际随机数据远小于此，且部分和量级随累加增长会吸收早期误差）。<b>段长固定 128，误差不随总 K 增长</b>；跨段合并用 FP32（24-bit 尾数），K=7168 也只有 56 次 FP32 加法，误差可忽略。反过来，若整条 K 都在 14-bit 里累加，K=16384 时误差按 \(\sqrt{K}\)～\(K\) 放大（下方实验可见）。</p>
+<p>为什么不是 64 或 256？V3 §3.3.2 的实验结论：<b>\(N_C=128\)（=4 条 WGMMA）是"显著提升精度且不引入明显开销"的最小间隔</b>。更短则 promotion 的 FMA 指令数翻倍、挤占 Tensor Core 发射；更长则段内误差上升。128 还恰好等于 scale 粒度——<b>promotion 边界与 scale 边界重合</b>，一次乘加同时完成"换 scale"和"提精度"两件事，零额外逻辑。</p>
+<p>开销如何掩盖：BM=128 时两个 math warpgroup 各算 64 行（<code>a_desc</code> 偏移 <code>math_wg_idx × 64 × BLOCK_K</code>，L221），一个 warpgroup 做 promotion FMA 时另一个的 WGMMA 在 Tensor Core 上异步执行——正是论文 Figure 7(b) 的双 warpgroup 重叠。</p>
+
+<h3>9.3 数值实验（JS 模型）</h3>
+<p>下图与交互组件用 JS 复现上述机理：E4M3 量化（round-to-nearest）→ 尾数积按段内最大指数对齐后保留 14 位（提供 round / trunc 两种模型）→ 对照三种累加策略。<b>这是机理模型而非硬件实测</b>：真实 Tensor Core 的对齐/舍入细节 NVIDIA 未公开，论文只给了"最高 14 位 + 截断"的定性描述（§14 详述）。</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 340" role="img" aria-label="累加策略误差对比">
+  <text x="60" y="30" font-size="12" font-weight="bold" fill="#1a1f2e">最大相对误差（512 组随机点积，uniform[0,1]，round-to-nearest 14-bit 模型）</text>
+  <line x1="60" y1="280" x2="800" y2="280" stroke="#c9d2e0"/>
+  <line x1="60" y1="235" x2="800" y2="235" stroke="#e3e7ee"/>
+  <line x1="60" y1="190" x2="800" y2="190" stroke="#e3e7ee"/>
+  <line x1="60" y1="145" x2="800" y2="145" stroke="#e3e7ee"/>
+  <line x1="60" y1="100" x2="800" y2="100" stroke="#e3e7ee"/>
+  <line x1="60" y1="55" x2="800" y2="55" stroke="#e3e7ee"/>
+  <line x1="60" y1="50" x2="60" y2="280" stroke="#c9d2e0"/>
+  <text x="52" y="284" font-size="10" fill="#5a6272" text-anchor="end">0</text>
+  <text x="52" y="239" font-size="10" fill="#5a6272" text-anchor="end">0.5</text>
+  <text x="52" y="194" font-size="10" fill="#5a6272" text-anchor="end">1.0</text>
+  <text x="52" y="149" font-size="10" fill="#5a6272" text-anchor="end">1.5</text>
+  <text x="52" y="104" font-size="10" fill="#5a6272" text-anchor="end">2.0</text>
+  <text x="52" y="59" font-size="10" fill="#5a6272" text-anchor="end">2.5%</text>
+  <rect x="70" y="202" width="30" height="78" fill="#e8862a"/>
+  <text x="85" y="196" font-size="9" fill="#5a6272" text-anchor="middle">0.87</text>
+  <rect x="106" y="220" width="30" height="60" fill="#c9d2e0"/>
+  <text x="121" y="214" font-size="9" fill="#5a6272" text-anchor="middle">0.67</text>
+  <rect x="142" y="222" width="30" height="58" fill="#2456c4"/>
+  <text x="157" y="216" font-size="9" fill="#5a6272" text-anchor="middle">0.64</text>
+  <rect x="220" y="202" width="30" height="78" fill="#e8862a"/>
+  <text x="235" y="196" font-size="9" fill="#5a6272" text-anchor="middle">0.87</text>
+  <rect x="256" y="243" width="30" height="37" fill="#c9d2e0"/>
+  <text x="271" y="237" font-size="9" fill="#5a6272" text-anchor="middle">0.41</text>
+  <rect x="292" y="246" width="30" height="34" fill="#2456c4"/>
+  <text x="307" y="240" font-size="9" fill="#5a6272" text-anchor="middle">0.38</text>
+  <rect x="370" y="197" width="30" height="83" fill="#e8862a"/>
+  <text x="385" y="191" font-size="9" fill="#5a6272" text-anchor="middle">0.92</text>
+  <rect x="406" y="255" width="30" height="25" fill="#c9d2e0"/>
+  <text x="421" y="249" font-size="9" fill="#5a6272" text-anchor="middle">0.27</text>
+  <rect x="442" y="254" width="30" height="26" fill="#2456c4"/>
+  <text x="457" y="248" font-size="9" fill="#5a6272" text-anchor="middle">0.29</text>
+  <rect x="520" y="228" width="30" height="52" fill="#e8862a"/>
+  <text x="535" y="222" font-size="9" fill="#5a6272" text-anchor="middle">0.57</text>
+  <rect x="556" y="263" width="30" height="17" fill="#c9d2e0"/>
+  <text x="571" y="257" font-size="9" fill="#5a6272" text-anchor="middle">0.19</text>
+  <rect x="592" y="262" width="30" height="18" fill="#2456c4"/>
+  <text x="607" y="256" font-size="9" fill="#5a6272" text-anchor="middle">0.20</text>
+  <rect x="670" y="64" width="30" height="216" fill="#e8862a"/>
+  <text x="685" y="58" font-size="9" fill="#5a6272" text-anchor="middle">2.40</text>
+  <rect x="706" y="268" width="30" height="12" fill="#c9d2e0"/>
+  <text x="721" y="262" font-size="9" fill="#5a6272" text-anchor="middle">0.13</text>
+  <rect x="742" y="267" width="30" height="13" fill="#2456c4"/>
+  <text x="757" y="261" font-size="9" fill="#5a6272" text-anchor="middle">0.14</text>
+  <text x="121" y="298" font-size="11" fill="#2a3040" text-anchor="middle">K=512</text>
+  <text x="271" y="298" font-size="11" fill="#2a3040" text-anchor="middle">K=2048</text>
+  <text x="421" y="298" font-size="11" fill="#2a3040" text-anchor="middle">K=4096</text>
+  <text x="571" y="298" font-size="11" fill="#2a3040" text-anchor="middle">K=7168</text>
+  <text x="721" y="298" font-size="11" fill="#2a3040" text-anchor="middle">K=16384</text>
+  <rect x="70" y="310" width="14" height="12" fill="#e8862a"/>
+  <text x="90" y="320" font-size="10" fill="#5a6272">A：14-bit 全 K 累加（无 promotion）</text>
+  <rect x="280" y="310" width="14" height="12" fill="#c9d2e0"/>
+  <text x="300" y="320" font-size="10" fill="#5a6272">A2：FP32 累加（量化误差下限）</text>
+  <rect x="470" y="310" width="14" height="12" fill="#2456c4"/>
+  <text x="490" y="320" font-size="10" fill="#5a6272">B：DeepGEMM 两级（每 128 promote）</text>
+</svg>
+</div>
+<p class="cap"><b>图 6</b>：三种累加策略的最大相对误差（JS 模型，seed=7，uniform[0,1] 输入，per-token/per-128 量化与真实 recipe 一致）。A 的误差随 K 增长（K=16384 达 2.4%，与论文 K=4096"近 2%"同量级）；B 始终贴着量化误差下限 A2，且随 K 增大反而更稳（段数多、FP32 平均效应）。对应论文 §3.3.2 / §3.5.2 的定性结论。</p>
+
+<div class="demo" id="promodemo">
+  <h4>交互 ③：FP8 + 14-bit 累加 vs FP32 promotion 数值实验</h4>
+  <p style="font-size:0.85em;color:var(--muted);margin:4px 0">256 组随机点积。A=全程 14-bit；A2=全程 FP32（隔离量化误差）；B=每 128 段 14-bit + 段间 FP32（DeepGEMM 策略）。normal 分布用 ‖a‖·‖b‖ 归一化误差（零均值点积接近 0，相对误差分母会塌缩）。</p>
+  <div class="controls">
+    <label>K <select id="pd-k"><option>512</option><option>2048</option><option selected>4096</option><option>7168</option><option>16384</option></select></label>
+    <label>分布 <select id="pd-dist"><option value="uniform" selected>uniform[0,1]</option><option value="normal">normal(0,1)</option></select></label>
+    <label>14-bit 模型 <select id="pd-acc"><option value="round" selected>round-to-nearest</option><option value="trunc">truncation（论文描述）</option></select></label>
+    <label>seed <input type="number" id="pd-seed" value="7" min="1"></label>
+    <button class="btn primary" id="pd-run">运行实验</button>
+  </div>
+  <div id="pd-bars"></div>
+  <div class="stat" id="pd-stat"></div>
+  <div class="verdict" id="pd-verdict"></div>
+</div>
+
+<h2 id="bn112">10. 非对齐 BLOCK_N=112：跨 scale 列的谓词选择</h2>
+
+<h3>10.1 问题：一个 tile 横跨两个 SFB 列</h3>
+<p>SFB 每 128 列一个 scale。BLOCK_N=128 时每个 tile 恰好一列（<code>kMustUseUniformedScaleB = (BLOCK_K % BLOCK_N == 0)</code>，L75）；BLOCK_N=112 时 tile n 的列区间 <code>[112n, 112n+112)</code> 可能横跨边界：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 300" role="img" aria-label="BLOCK_N=112 跨 scale 列">
+  <text x="20" y="30" font-size="11" fill="#5a6272">SFB scale 列（每 128 列一个）</text>
+  <text x="77" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb0</text>
+  <text x="191" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb1</text>
+  <text x="306" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb2</text>
+  <text x="420" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb3</text>
+  <text x="534" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb4</text>
+  <text x="649" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb5</text>
+  <text x="763" y="48" font-size="10" fill="#5a6272" text-anchor="middle">sb6</text>
+  <rect x="20" y="60" width="100" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="70" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=0</text>
+  <rect x="120" y="60" width="14" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="134" y="60" width="86" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="177" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=1</text>
+  <rect x="220" y="60" width="29" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="249" y="60" width="71" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="284" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=2</text>
+  <rect x="320" y="60" width="43" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="363" y="60" width="57" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="391" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=3</text>
+  <rect x="420" y="60" width="57" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="477" y="60" width="43" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="448" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=4</text>
+  <rect x="520" y="60" width="71" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="591" y="60" width="29" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="555" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=5</text>
+  <rect x="620" y="60" width="86" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <rect x="706" y="60" width="14" height="50" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="663" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=6</text>
+  <rect x="720" y="60" width="100" height="50" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="770" y="76" font-size="10" fill="#1a1f2e" text-anchor="middle">n=7</text>
+  <line x1="134" y1="52" x2="134" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <line x1="249" y1="52" x2="249" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <line x1="363" y1="52" x2="363" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <line x1="477" y1="52" x2="477" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <line x1="591" y1="52" x2="591" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <line x1="706" y1="52" x2="706" y2="118" stroke="#163a86" stroke-dasharray="4 3"/>
+  <text x="70" y="128" font-size="10" fill="#5a6272" text-anchor="middle">112+0</text>
+  <text x="170" y="128" font-size="10" fill="#5a6272" text-anchor="middle">16+96</text>
+  <text x="270" y="128" font-size="10" fill="#5a6272" text-anchor="middle">32+80</text>
+  <text x="370" y="128" font-size="10" fill="#5a6272" text-anchor="middle">48+64</text>
+  <text x="470" y="128" font-size="10" fill="#5a6272" text-anchor="middle">64+48</text>
+  <text x="570" y="128" font-size="10" fill="#5a6272" text-anchor="middle">80+32</text>
+  <text x="670" y="128" font-size="10" fill="#5a6272" text-anchor="middle">96+16</text>
+  <text x="770" y="128" font-size="10" fill="#5a6272" text-anchor="middle">112+0</text>
+  <rect x="20" y="142" width="14" height="14" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="40" y="154" font-size="11" fill="#2a3040">前段列：用 scale_b_0（左 scale 列）</text>
+  <rect x="320" y="142" width="14" height="14" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="340" y="154" font-size="11" fill="#2a3040">后段列：用 scale_b_1（右 scale 列）</text>
+  <text x="20" y="185" font-size="11" fill="#2a3040">num_former_iters = min(BLOCK_N, 128 − (n×112 mod 128)) / 8（代码 L232）</text>
+  <text x="20" y="210" font-size="11" fill="#2a3040">i &lt; num_former_iters → scale_0_0/scale_1_0，否则 scale_0_1/scale_1_1（谓词选择，不拆循环）</text>
+  <text x="20" y="235" font-size="10" fill="#5a6272">n=0 与 n=7 恰好整块落在单一 scale 列；分裂模式每 8 块循环（8×112 = 7×128）</text>
+  <text x="20" y="258" font-size="10" fill="#5a6272">128 % 112 ≠ 0 → kMustUseUniformedScaleB = false，SFB 需存 2 行（前段/后段各一行）</text>
+  <text x="20" y="281" font-size="10" fill="#5a6272">BN=112：gcd(128,112)=16 → 128/16=8 &gt; 4，不做编译期展开，走运行时谓词</text>
+</svg>
+</div>
+<p class="cap"><b>图 7</b>：BLOCK_N=112 时前 8 个 N-block 与 128 列 scale 边界的交错（虚线为 scale 列边界）。前段列数序列 112,16,32,48,64,80,96,112 由 <code>sm90_fp8_gemm_1d2d.cuh:230-235</code> 计算；谓词 promotion 见 L338-345。</p>
+
+<h3>10.2 运行时逻辑与编译期展开</h3>
+<pre><code class="language-cpp">// Decide the number of scales B to load（sm90_fp8_gemm_1d2d.cuh:230-235）
+uint32_t num_former_iters = BLOCK_N / 8, num_full_iters = num_former_iters;
+if constexpr (not kMustUseUniformedScaleB) {
+    num_former_iters = min(BLOCK_N, BLOCK_K - n_block_idx * BLOCK_N % BLOCK_K) / 8;
+    num_full_iters = min(shape_n - n_block_idx * BLOCK_N, BLOCK_N) / 8;
+}
+uint32_t num_sfb = shape_k_scales * (num_former_iters &gt;= num_full_iters ? 1 : 2);</code></pre>
+<p><code>num_former_iters</code> 是"用左 scale 的 8 列组数"（accum 4 元组按 i 索引，每组覆盖 8 列，见图 5）；<code>num_full_iters</code> 处理 N 尾部残块。若整块都在左列（former≥full），SFB 只装一行。读 scale 时（L286-289）<b>即使不需要第二行也照读</b>——注释明说是为了与其他 block 的指令流对齐（warp 间不发散）。</p>
+<p>性能关键在 L274-279 的编译期分发：</p>
+<pre><code class="language-cpp">constexpr bool kShouldOptimize = BLOCK_K / math::constexpr_gcd(BLOCK_K, BLOCK_N) &lt;= 4 and not kMustUseUniformedScaleB;
+constexpr uint32_t kGap = math::constexpr_gcd(BLOCK_K, BLOCK_N) / 8;
+constexpr uint32_t kEnd = kShouldOptimize ? BLOCK_K / 8 : 0;
+
+// Dispatch `num_former_iters` and launch MMAs
+dispatch_num_former_iters&lt;0, kGap, kEnd&gt;(kShouldOptimize ? num_former_iters : 0, [&amp;](auto _) { ... });</code></pre>
+<p><code>dispatch_num_former_iters</code>（L26-35）是递归模板：依次尝试 <code>0, kGap, 2·kGap, …</code> 直到命中运行时值，把该值作为 <code>cute::Int&lt;常量&gt;</code> 传进 lambda——编译器于是能把谓词 <code>i &lt; num_former_iters</code> 折叠成编译期常量，整个 promotion 循环无分支。取值集合由 gcd 决定：</p>
+<ul>
+  <li><b>BN=160</b>：gcd(128,160)=32，128/32=4≤4 → 展开，kGap=4，候选 {0,4,8,12,16}（前段列数 0/32/64/96/128）；</li>
+  <li><b>BN=192</b>：gcd=64，128/64=2≤4 → 展开，kGap=8，候选 {0,8,16}；</li>
+  <li><b>BN=112</b>：gcd=16，128/16=8&gt;4 → <b>不展开</b>（8 份代码膨胀不值得），kEnd=0，lambda 只实例化一次，谓词用运行时值——正确性不变，只是少了常量折叠。</li>
+</ul>
+<p>这也解释了 §4.2 的 unroll 过滤为什么拒绝 176：gcd(128,176)=16 同样会落到 8 路，且 176−128=48 不整除 128，前段取值更碎，索性不让它进候选。</p>
+
+<h2 id="epilogue">11. Epilogue：STSM + 128B swizzle + TMA store</h2>
+
+<h3>11.1 从寄存器到 SMEM：STSM 与 swizzle 地址</h3>
+<p>K 循环结束后，<code>final_accum</code>（FP32）要变成 D 里的 BF16。路径：<code>__float22bfloat162_rn</code> 打包两个 float → <code>stmatrix.sync.aligned.x2.m8n8.shared.b16</code>（STSM）写 SMEM → TMA store 写 global。STSM 封装（<code>ptx/ld_st.cuh:45-54</code>）：</p>
+<pre><code class="language-cpp">template &lt;typename dtype_t&gt;
+struct SM90_U32x2_STSM_N {
+    CUTLASS_DEVICE static void
+    copy(dtype_t src_0, dtype_t src_1, void* smem_dst) {
+        DG_STATIC_ASSERT(sizeof(dtype_t) == sizeof(uint32_t), "Invalid dtype");
+        const uint32_t src[2] = {*reinterpret_cast&lt;uint32_t*&gt;(&amp;src_0), *reinterpret_cast&lt;uint32_t*&gt;(&amp;src_1)};
+        asm volatile("stmatrix.sync.aligned.x2.m8n8.shared.b16 [%0], {%1, %2};\n"
+                     :: "l"(__cvta_generic_to_shared(smem_dst)), "r"(src[0]), "r"(src[1]));
+    }
+};</code></pre>
+<p>调用处（<code>sm90_fp8_gemm_1d2d.cuh:414-418</code>）恰好把 4 元组的前两个（行 r_0）打包成 src_0、后两个（行 r_1）打包成 src_1——与图 5 的 fragment 布局严丝合缝。STSM x2 写两个 8×8 的 b16 矩阵，warp 内只有前 16 个 lane 的地址被使用（L413 注释），每 lane 提供一个 16B 行地址。</p>
+<p>SMEM D 采用与 TMA store 匹配的 swizzle。128B 模式下的地址计算（L396-407，真实源码节选）：</p>
+<pre><code class="language-cpp">constexpr bool kHasShortcut = (kSwizzleDMode / kNumBankGroupBytes) == 8;
+auto row = kHasShortcut ? (in_atom_offset / 8 + lane_idx) : (bank_group_index / 8);
+auto col = kHasShortcut ? (in_atom_offset) : (bank_group_index % 8);
+col ^= row % (kSwizzleDMode / 16);
+
+// Add back into the base pointer
+smem_ptr = reinterpret_cast&lt;uint8_t*&gt;(smem_d) +                // Base pointer
+    warp_idx * (WGMMA_M_PER_WARP * kSwizzleDMode) +            // Warp offset
+    m_offset * kSwizzleDMode +                                 // Wave offset
+    atom_offset * BLOCK_M * kSwizzleDMode +                    // Swizzle atom offset (constants)
+    row * (kNumBankGroupBytes * 8) + col * kNumBankGroupBytes; // In-atom offset</code></pre>
+<p>核心是 <code>col ^= row % 8</code>（128B 模式）：把 8×8 个 16B bank group 的列号按行异或，使同一 warp 的 16 个 lane 落在不同 bank——这正是 TMA 128B swizzle 的原子图案，STSM 写入时"预 swizzle"，TMA 读出时硬件自动解。BN=112 时 D swizzle 只有 32B（224B 不整除 64），走 <code>kHasShortcut=false</code> 的一般路径，<code>col ^= row % 2</code>。</p>
+
+<h3>11.2 从 SMEM 到 global：分片 TMA store 与单缓冲重叠</h3>
+<pre><code class="language-cpp">// Use TMA store to write back to global memory（sm90_fp8_gemm_1d2d.cuh:428-440）
+if (threadIdx.x &lt; BLOCK_N / TMA_D_BLOCK_N) {
+    auto in_block_n_offset = threadIdx.x * TMA_D_BLOCK_N;
+    auto smem_ptr = smem_d + in_block_n_offset * BLOCK_M;
+    auto n_idx = n_block_idx * BLOCK_N + in_block_n_offset;
+    auto m_idx = scheduler.get_global_idx&lt;kWithGroupOffsetD&gt;(shape_m, BLOCK_M, m_block_idx);
+    if constexpr (kGemmType == GemmType::Batched) {
+        cute::SM90_TMA_STORE_3D::copy(&amp;tensor_map_d, smem_ptr,
+                                      n_idx, m_idx, scheduler.current_group_idx);
+    } else {
+        cute::SM90_TMA_STORE_2D::copy(&amp;tensor_map_d, smem_ptr, n_idx, m_idx);
+    }
+    cute::tma_store_arrive();
+}</code></pre>
+<p><code>TMA_D_BLOCK_N = kSwizzleDMode / 2</code>（128B swizzle → 64 列）：一个 BLOCK_N=128 的 tile 拆成 2 个 box，由 thread 0/1 各发一条 TMA store。时序上（L370-373、L421-422）：</p>
+<ul>
+  <li>任务开头：<code>tma_store_wait&lt;0&gt;</code> 等<b>上一个 tile</b> 的 store 读完 SMEM D（只有发 store 的那几个线程等），NamedBarrier 1 同步；</li>
+  <li>STSM 写完 → <code>tma_store_fence()</code>（proxy fence，让 generic 写对 async proxy 可见）→ NamedBarrier 1 → 发 TMA store → <code>tma_store_arrive()</code>。</li>
+</ul>
+<div class="keypoint"><b>D 缓冲只有一份的妙处</b>：本 tile 的 TMA store 发出后 math 线程立即进入下一个 tile 的 K 循环（TMA 装载 A/B 与 store 读 D 并行不悖，D 区与 A/B 区物理分离）；直到下个 tile 要写 D 时才 wait。epilogue 的 global 写延迟被完全藏进下一个 tile 的计算里。</div>
+
+<h2 id="sched">12. Persistent 调度器与 MoE grouped GEMM</h2>
+
+<h3>12.1 Persistent + L2 raster swizzle</h3>
+<p>grid 固定 <code>num_sms</code> 个 CTA，每个 CTA 用一行代码领取任务（<code>scheduler/gemm.cuh:187-188</code>）：</p>
+<pre><code class="language-cpp">CUTLASS_DEVICE bool get_next_block(uint32_t&amp; m_block_idx, uint32_t&amp; n_block_idx) {
+    const auto next_block_idx = (++ current_iter) * kNumSMs + blockIdx.x;</code></pre>
+<p>全局块号到 (m,n) 的映射不是行优先，而是<b>分组光栅</b>（<code>get_swizzled_block_idx</code>，L110-146）：把 M 维（或 N 维，取决于 multicast 方向）每 <code>kNum1DBlocksPerGroup</code> 块分一组，组内先走完所有 N 再换下一组。组大小在 {8,16} 里选 L2 工作集更小的（L14-26）：</p>
+<pre><code class="language-cpp">for (const auto candidate: {8u, 16u}) {
+    const auto usage = kIsMulticastOnA ?
+        candidate * BLOCK_N + math::constexpr_ceil_div(kNumSMs, candidate) * BLOCK_M: // Grouping on N
+        candidate * BLOCK_M + math::constexpr_ceil_div(kNumSMs, candidate) * BLOCK_N; // Grouping on M
+    if (usage &lt; min_usage)
+        min_usage = usage, num_best_blocks = candidate;
+}</code></pre>
+
+<div class="fig">
+<svg viewBox="0 0 860 340" role="img" aria-label="L2 光栅分组">
+  <text x="105" y="30" font-size="11" fill="#5a6272" text-anchor="middle">无分组（M 最快）</text>
+  <text x="305" y="30" font-size="11" fill="#5a6272" text-anchor="middle">Group=8 光栅</text>
+  <rect x="40" y="40" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="50" font-size="9" fill="#5a6272" text-anchor="middle">0</text>
+  <rect x="106" y="40" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="50" font-size="9" fill="#5a6272" text-anchor="middle">16</text>
+  <rect x="40" y="57" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="67" font-size="9" fill="#5a6272" text-anchor="middle">1</text>
+  <rect x="106" y="57" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="67" font-size="9" fill="#5a6272" text-anchor="middle">17</text>
+  <rect x="40" y="74" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="84" font-size="9" fill="#5a6272" text-anchor="middle">2</text>
+  <rect x="106" y="74" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="84" font-size="9" fill="#5a6272" text-anchor="middle">18</text>
+  <rect x="40" y="91" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="101" font-size="9" fill="#5a6272" text-anchor="middle">3</text>
+  <rect x="106" y="91" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="101" font-size="9" fill="#5a6272" text-anchor="middle">19</text>
+  <rect x="40" y="108" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="118" font-size="9" fill="#5a6272" text-anchor="middle">4</text>
+  <rect x="106" y="108" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="118" font-size="9" fill="#5a6272" text-anchor="middle">20</text>
+  <rect x="40" y="125" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="135" font-size="9" fill="#5a6272" text-anchor="middle">5</text>
+  <rect x="106" y="125" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="135" font-size="9" fill="#5a6272" text-anchor="middle">21</text>
+  <rect x="40" y="142" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="152" font-size="9" fill="#5a6272" text-anchor="middle">6</text>
+  <rect x="106" y="142" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="152" font-size="9" fill="#5a6272" text-anchor="middle">22</text>
+  <rect x="40" y="159" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="169" font-size="9" fill="#5a6272" text-anchor="middle">7</text>
+  <rect x="106" y="159" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="169" font-size="9" fill="#5a6272" text-anchor="middle">23</text>
+  <rect x="40" y="176" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="186" font-size="9" fill="#5a6272" text-anchor="middle">8</text>
+  <rect x="106" y="176" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="186" font-size="9" fill="#5a6272" text-anchor="middle">24</text>
+  <rect x="40" y="193" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="203" font-size="9" fill="#5a6272" text-anchor="middle">9</text>
+  <rect x="106" y="193" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="203" font-size="9" fill="#5a6272" text-anchor="middle">25</text>
+  <rect x="40" y="210" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="220" font-size="9" fill="#5a6272" text-anchor="middle">10</text>
+  <rect x="106" y="210" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="220" font-size="9" fill="#5a6272" text-anchor="middle">26</text>
+  <rect x="40" y="227" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="237" font-size="9" fill="#5a6272" text-anchor="middle">11</text>
+  <rect x="106" y="227" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="237" font-size="9" fill="#5a6272" text-anchor="middle">27</text>
+  <rect x="40" y="244" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="254" font-size="9" fill="#5a6272" text-anchor="middle">12</text>
+  <rect x="106" y="244" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="254" font-size="9" fill="#5a6272" text-anchor="middle">28</text>
+  <rect x="40" y="261" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="271" font-size="9" fill="#5a6272" text-anchor="middle">13</text>
+  <rect x="106" y="261" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="271" font-size="9" fill="#5a6272" text-anchor="middle">29</text>
+  <rect x="40" y="278" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="288" font-size="9" fill="#5a6272" text-anchor="middle">14</text>
+  <rect x="106" y="278" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="288" font-size="9" fill="#5a6272" text-anchor="middle">30</text>
+  <rect x="40" y="295" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="72" y="305" font-size="9" fill="#5a6272" text-anchor="middle">15</text>
+  <rect x="106" y="295" width="64" height="16" fill="#f6f8fa" stroke="#c9d2e0"/><text x="138" y="305" font-size="9" fill="#5a6272" text-anchor="middle">31</text>
+  <rect x="240" y="40" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="50" font-size="9" fill="#163a86" text-anchor="middle">0</text>
+  <rect x="306" y="40" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="50" font-size="9" fill="#163a86" text-anchor="middle">8</text>
+  <rect x="240" y="57" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="67" font-size="9" fill="#163a86" text-anchor="middle">1</text>
+  <rect x="306" y="57" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="67" font-size="9" fill="#163a86" text-anchor="middle">9</text>
+  <rect x="240" y="74" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="84" font-size="9" fill="#163a86" text-anchor="middle">2</text>
+  <rect x="306" y="74" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="84" font-size="9" fill="#163a86" text-anchor="middle">10</text>
+  <rect x="240" y="91" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="101" font-size="9" fill="#163a86" text-anchor="middle">3</text>
+  <rect x="306" y="91" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="101" font-size="9" fill="#163a86" text-anchor="middle">11</text>
+  <rect x="240" y="108" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="118" font-size="9" fill="#163a86" text-anchor="middle">4</text>
+  <rect x="306" y="108" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="118" font-size="9" fill="#163a86" text-anchor="middle">12</text>
+  <rect x="240" y="125" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="135" font-size="9" fill="#163a86" text-anchor="middle">5</text>
+  <rect x="306" y="125" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="135" font-size="9" fill="#163a86" text-anchor="middle">13</text>
+  <rect x="240" y="142" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="152" font-size="9" fill="#163a86" text-anchor="middle">6</text>
+  <rect x="306" y="142" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="152" font-size="9" fill="#163a86" text-anchor="middle">14</text>
+  <rect x="240" y="159" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="272" y="169" font-size="9" fill="#163a86" text-anchor="middle">7</text>
+  <rect x="306" y="159" width="64" height="16" fill="#eef3fc" stroke="#2456c4"/><text x="338" y="169" font-size="9" fill="#163a86" text-anchor="middle">15</text>
+  <rect x="240" y="176" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="186" font-size="9" fill="#b05f0d" text-anchor="middle">16</text>
+  <rect x="306" y="176" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="186" font-size="9" fill="#b05f0d" text-anchor="middle">24</text>
+  <rect x="240" y="193" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="203" font-size="9" fill="#b05f0d" text-anchor="middle">17</text>
+  <rect x="306" y="193" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="203" font-size="9" fill="#b05f0d" text-anchor="middle">25</text>
+  <rect x="240" y="210" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="220" font-size="9" fill="#b05f0d" text-anchor="middle">18</text>
+  <rect x="306" y="210" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="220" font-size="9" fill="#b05f0d" text-anchor="middle">26</text>
+  <rect x="240" y="227" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="237" font-size="9" fill="#b05f0d" text-anchor="middle">19</text>
+  <rect x="306" y="227" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="237" font-size="9" fill="#b05f0d" text-anchor="middle">27</text>
+  <rect x="240" y="244" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="254" font-size="9" fill="#b05f0d" text-anchor="middle">20</text>
+  <rect x="306" y="244" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="254" font-size="9" fill="#b05f0d" text-anchor="middle">28</text>
+  <rect x="240" y="261" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="271" font-size="9" fill="#b05f0d" text-anchor="middle">21</text>
+  <rect x="306" y="261" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="271" font-size="9" fill="#b05f0d" text-anchor="middle">29</text>
+  <rect x="240" y="278" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="288" font-size="9" fill="#b05f0d" text-anchor="middle">22</text>
+  <rect x="306" y="278" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="288" font-size="9" fill="#b05f0d" text-anchor="middle">30</text>
+  <rect x="240" y="295" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="272" y="305" font-size="9" fill="#b05f0d" text-anchor="middle">23</text>
+  <rect x="306" y="295" width="64" height="16" fill="#fbe3cc" stroke="#e8862a"/><text x="338" y="305" font-size="9" fill="#b05f0d" text-anchor="middle">31</text>
+  <rect x="40" y="176" width="64" height="135" fill="none" stroke="#163a86" stroke-width="2" stroke-dasharray="5 3"/>
+  <rect x="306" y="40" width="64" height="135" fill="none" stroke="#163a86" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="420" y="60" font-size="12" font-weight="bold" fill="#1a1f2e">为什么要分组？</text>
+  <text x="420" y="85" font-size="11" fill="#2a3040">第二波任务（idx 8–15，虚线框）：</text>
+  <text x="420" y="105" font-size="11" fill="#2a3040">无分组：新读 8 行 A + 1 列 B</text>
+  <text x="420" y="125" font-size="11" fill="#2a3040">Group=8：复用 8 行 A + 新读 1 列 B</text>
+  <text x="420" y="150" font-size="11" fill="#2a3040">工作集 = group×BM×K + N×BN×K</text>
+  <text x="420" y="175" font-size="10" fill="#5a6272">get_num_1d_blocks_per_group 在 {8,16} 中</text>
+  <text x="420" y="193" font-size="10" fill="#5a6272">选 L2 工作集更小者（编译期常量）</text>
+  <text x="420" y="220" font-size="11" fill="#2a3040">persistent：next = iter×num_sms + blockIdx.x</text>
+  <text x="420" y="250" font-size="10" fill="#5a6272">multicast cluster=2：相邻 CTA 共享 A 或 B，</text>
+  <text x="420" y="268" font-size="10" fill="#5a6272">TMA 一次装载广播到两份 SMEM</text>
+  <text x="20" y="330" font-size="10" fill="#5a6272">数字为全局块号（发射顺序）；示例 16 个 M-block × 2 个 N-block，共 32 个任务，行 = m_block，列 = n_block</text>
+</svg>
+</div>
+<p class="cap"><b>图 8</b>：L2 光栅分组前后对比，对应 <code>scheduler/gemm.cuh:14-26</code>（组大小选择）、<code>:110-146</code>（swizzle 映射）、<code>:187-188</code>（persistent 领取）。第一波（idx 0–7）两者相同；差异在第二波的数据复用。</p>
+
+<h3>12.2 MoE grouped：contiguous 与 masked 两种布局</h3>
+
+<div class="fig">
+<svg viewBox="0 0 860 300" role="img" aria-label="MoE grouped 布局">
+  <text x="220" y="26" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">MGroupedContiguous（训练/prefill）</text>
+  <text x="120" y="46" font-size="10" fill="#5a6272" text-anchor="middle">A (ΣM_g, K)</text>
+  <text x="225" y="46" font-size="10" fill="#5a6272" text-anchor="middle">m_indices</text>
+  <text x="340" y="46" font-size="10" fill="#5a6272" text-anchor="middle">权重 (G,N,K)</text>
+  <rect x="60" y="50" width="120" height="70" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="120" y="88" font-size="10" fill="#2a3040" text-anchor="middle">专家 0 tokens</text>
+  <rect x="60" y="120" width="120" height="80" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="120" y="163" font-size="10" fill="#2a3040" text-anchor="middle">专家 1 tokens</text>
+  <rect x="60" y="200" width="120" height="50" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="120" y="228" font-size="10" fill="#2a3040" text-anchor="middle">专家 2 tokens</text>
+  <rect x="190" y="50" width="70" height="70" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="225" y="88" font-size="11" fill="#1a1f2e" text-anchor="middle">0</text>
+  <rect x="190" y="120" width="70" height="80" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="225" y="163" font-size="11" fill="#1a1f2e" text-anchor="middle">1</text>
+  <rect x="190" y="200" width="70" height="50" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="225" y="228" font-size="11" fill="#1a1f2e" text-anchor="middle">2</text>
+  <rect x="290" y="50" width="100" height="70" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="340" y="88" font-size="11" fill="#1a1f2e" text-anchor="middle">B[0]</text>
+  <rect x="290" y="120" width="100" height="80" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="340" y="163" font-size="11" fill="#1a1f2e" text-anchor="middle">B[1]</text>
+  <rect x="290" y="200" width="100" height="50" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="340" y="228" font-size="11" fill="#1a1f2e" text-anchor="middle">B[2]</text>
+  <text x="20" y="272" font-size="10" fill="#5a6272">每行 m_indices 选专家；BLOCK_M 对齐 128，</text>
+  <text x="20" y="288" font-size="10" fill="#5a6272">padding 行标 −1，is_computation_valid 跳过</text>
+  <line x1="440" y1="40" x2="440" y2="260" stroke="#e3e7ee"/>
+  <text x="650" y="26" font-size="12" font-weight="bold" fill="#1a1f2e" text-anchor="middle">MGroupedMasked（decode/CUDA Graph）</text>
+  <text x="525" y="46" font-size="10" fill="#5a6272" text-anchor="middle">权重 (G,N,K)</text>
+  <text x="640" y="46" font-size="10" fill="#5a6272" text-anchor="middle">masked_m</text>
+  <rect x="480" y="50" width="90" height="60" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="525" y="84" font-size="11" fill="#1a1f2e" text-anchor="middle">B[0]</text>
+  <rect x="480" y="120" width="90" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="525" y="154" font-size="11" fill="#1a1f2e" text-anchor="middle">B[1]</text>
+  <rect x="480" y="190" width="90" height="60" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="525" y="224" font-size="11" fill="#1a1f2e" text-anchor="middle">B[2]</text>
+  <rect x="600" y="50" width="80" height="60" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="640" y="84" font-size="11" fill="#1a1f2e" text-anchor="middle">m=96</text>
+  <rect x="600" y="120" width="80" height="60" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="640" y="154" font-size="11" fill="#1a1f2e" text-anchor="middle">m=0</text>
+  <rect x="600" y="190" width="80" height="60" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="640" y="224" font-size="11" fill="#1a1f2e" text-anchor="middle">m=200</text>
+  <text x="700" y="84" font-size="10" fill="#5a6272">每组只算前</text>
+  <text x="700" y="100" font-size="10" fill="#5a6272">masked_m[g] 行</text>
+  <text x="700" y="116" font-size="10" fill="#5a6272">（设备端读取）</text>
+  <text x="700" y="140" font-size="10" fill="#5a6272">形状固定，</text>
+  <text x="700" y="156" font-size="10" fill="#5a6272">CUDA Graph</text>
+  <text x="700" y="172" font-size="10" fill="#5a6272">捕获友好</text>
+  <text x="460" y="272" font-size="10" fill="#5a6272">expected_m 供启发式估代价；实际行数由</text>
+  <text x="460" y="288" font-size="10" fill="#5a6272">masked_m 决定，调度器逐组推进</text>
+</svg>
+</div>
+<p class="cap"><b>图 9</b>：两种 MoE 布局。contiguous 对应 <code>gemm.hpp:184</code> 入口与 <code>scheduler/gemm.cuh:153-155,310-311</code>（m_indices 查表）；masked 对应 <code>gemm.hpp:272</code> 入口与 <code>scheduler/gemm.cuh:190-206,312-313</code>（masked_m 逐组推进）。</p>
+
+<ul>
+  <li><b>Contiguous</b>（训练/prefill）：所有专家的 token 沿 M 拼成一个大矩阵，<code>m_indices[m]</code> 指明每行属于哪个专家（即选哪块 B）。各专家段按 128 对齐（<code>mk_alignment</code>），段尾 padding 行标 −1。kernel 里 <code>is_computation_valid</code>（L307-320）检查 <code>grouped_layout[m_offset + m_block_idx*BLOCK_M] &gt;= 0</code>，无效的 warpgroup <b>跳过计算但仍走完流水线</b>（L349-355：照样 wait full、arrive empty）——否则 TMA 生产者会永远等不到释放。</li>
+  <li><b>Masked</b>（decode/CUDA Graph）：A/D 形状固定为 <code>(G, M, K)</code>，每组实际行数 <code>masked_m[g]</code> 是<b>设备端张量</b>，host 不知道也不需要同步——调度器在 GPU 上逐组累加 m_block 数（L190-206）决定任务边界。<code>expected_m</code> 只用于启发式代价估计。形状不变意味着可以被 CUDA Graph 捕获，这是 decode 低延迟的关键。</li>
+  <li><b>KGroupedContiguous</b>（wgrad 类）：沿 K 拼接各组，1D1D kernel 支持在设备端直接改写 SMEM 里的 tensor map（<code>sm90_fp8_gemm_1d1d.cuh:196-216</code> 的 <code>tensor_map_replace_*</code>），换组不用回 host。</li>
+</ul>
+
+<h2 id="compare">13. 1D2D vs 1D1D 对照表</h2>
+<p>1D1D（<code>sm90_fp8_gemm_1d1d.cuh</code>，362 行）把 B 的 scale 也做成 per-column（1×128），两级累加的"列方向"粒度从 128 细化到 1：</p>
+<div class="tablewrap">
+<table>
+  <tr><th>维度</th><th>1D2D（本文主角）</th><th>1D1D</th></tr>
+  <tr><td>B scale 粒度</td><td>128×128（每 128 列一个）</td><td>1×128（每列一个，<code>gran_n==1</code> 分发）</td></tr>
+  <tr><td>SFB 进 SMEM</td><td>math 线程普通 load，每 tile 一次（L239-249）</td><td>TMA 每 stage 装载（L232），<code>BN×4</code> B/stage，128B 对齐（L73-74）</td></tr>
+  <tr><td>promotion 列 scale</td><td>标量 <code>scale_b_0/1</code> + 谓词（L331-345）</td><td><code>float2 scales_b[kNumAccum/4]</code>，每 4 元组一对列 scale（L268, L292-294, L316-325）</td></tr>
+  <tr><td>输出 dtype</td><td>仅 BF16（L62 断言）</td><td>仅 FP32（L55 断言），支持 C 累加</td></tr>
+  <tr><td>写回路径</td><td>STSM → swizzled SMEM D → TMA_STORE</td><td>普通 <code>st_shared</code> float2 → <b>SM90_TMA_REDUCE_ADD_2D</b>（global 原子加，L345-350）</td></tr>
+  <tr><td>BLOCK_N 上限</td><td>192（启发式 L52）</td><td>160（寄存器压力，L54）；FP32 输出时候选从 24 起步防 bank conflict（L43-48）</td></tr>
+  <tr><td>BLOCK_M 约束</td><td>可 &lt;64（16/32），WGMMA padding 断言兜底</td><td>必须 64 的倍数（L60）</td></tr>
+  <tr><td>流水线展开</td><td><code>#pragma unroll 8</code> 固定（L280）</td><td>Normal 全展开 <code>kNumStages</code>（L150），K-grouped 不展开</td></tr>
+  <tr><td>寄存器（TMA/math）</td><td>40 / 232 或 248</td><td>展开时 24 / 240，不展开 40 / 232（L153-154）</td></tr>
+  <tr><td>TMA 发射 warp</td><td>第 3 个 TMA warp（L171）</td><td>第 1 个 TMA warp（L174）</td></tr>
+  <tr><td>典型用途</td><td>DeepSeek-V3 式 128×128 权重量化的训练/推理主力</td><td>per-column scale（更细粒度）、FP32 输出与累加、K-grouped wgrad</td></tr>
+</table>
+</div>
+<p>1D1D 的 promotion 片段（<code>sm90_fp8_gemm_1d1d.cuh:316-325</code>，真实源码）——注意每个 accum 分量乘的列 scale 都不同：</p>
+<pre><code class="language-cpp">// Promote with scales
+#pragma unroll
+for (uint32_t i = 0; i &lt; WGMMA::kNumAccum / 4; ++ i) {
+    const float &amp;scale_b_0 = scales_b[i].x;
+    const float &amp;scale_b_1 = scales_b[i].y;
+    final_accum[i * 4 + 0] += scale_a_0 * scale_b_0 * accum[i * 4 + 0];
+    final_accum[i * 4 + 1] += scale_a_0 * scale_b_1 * accum[i * 4 + 1];
+    final_accum[i * 4 + 2] += scale_a_1 * scale_b_0 * accum[i * 4 + 2];
+    final_accum[i * 4 + 3] += scale_a_1 * scale_b_1 * accum[i * 4 + 3];
+}</code></pre>
+<p>写回用 TMA reduce-add（L345-350）：每个 warpgroup 的 warp 0 选举一个线程，把自己 64 行的 FP32 结果以 <code>SM90_TMA_REDUCE_ADD_2D</code> 加到 global D 上——FP32 输出 + 累加语义（C += A×B）由此实现，也天然支持 K-grouped 的分段累加。</p>
+
+<h2 id="facts">14. 事实与推断的边界</h2>
+<h3>14.1 源码/论文证实的事实</h3>
+<ul>
+  <li>本文所有代码片段均逐字摘自本地 <code>/Users/mingshan.yao/DeepGEMM</code>（commit <code>09e7d8e</code>，2026-12-10 核对），行号以该 commit 为准；节选处用 <code>...</code> 标明省略。</li>
+  <li>14-bit 累加、K=4096 近 2% 最大相对误差、\(N_C=128\)=4 WGMMAs、双 warpgroup 重叠、&lt;0.25% 训练精度损失：DeepSeek-V3 论文 §3.3.2（p16-17）与 §3.5.2（p20-21）原文。</li>
+  <li>1550 TFLOPS（H800）：README News 2025-04-18 条目，对应<b>早期版本</b>；当前 commit 的性能本文未实测。</li>
+  <li>SMEM 容量 232448B、stage 公式、代价模型系数（64B/cycle/SM、8e6/1.3e3、128B/cycle/SM）：<code>sm90.hpp:14,148-188,212-213</code> 原文。</li>
+</ul>
+<h3>14.2 推断与未验证项（逐条标注）</h3>
+<div class="infer">图 6 与交互③的 14-bit 模型是<b>机理仿真</b>：按论文"对齐后取最高 14 位"的描述实现 round/trunc 两种舍入，真实 Tensor Core 的对齐与舍入细节 NVIDIA 未公开。仿真结论（B 贴近量化下限、A 随 K 恶化）与论文定性一致，但具体百分比不可当作硬件实测值。</div>
+<div class="infer">§9.2 的 \(2^{-7}\) 段内误差上界是按"128 个积 × 每积 \(2^{E-14}\)"做的最坏线性估计，属本文推导，论文未给出该式。</div>
+<div class="infer"><b>deep_jit 子模块本地未 checkout</b>（third-party/deep_jit 为空目录）：JIT 内部流程（缓存键、编译管线）无法核验。README 的 <code>DG_JIT_NVCC_COMPILER</code> 表明当前后端走 NVCC；早期版本（2025 重构前）基于 NVRTC 的说法来自历史资料，本地无法验证。cutlass 子模块同样未 checkout，WGMMA/STSM 的 cute 封装内部以 PTX ISA 语义为准。</div>
+<div class="infer">§6.1 "第 3 个 TMA warp 避免与 BLOCK_M==32 的 WGMMA 冲突"是对源码注释的直译理解，具体冲突场景源码未展开。图 3 的 SMEM 分段宽度为示意（非等比），字节数字精确。</div>
+<div class="infer">交互②流水线模拟器是教学抽象（单生产者单消费者、tick 粒度），不模拟 warp 调度、指令延迟与 multicast；§4.4 的"周期数"是启发式模型输出，不是实测延迟。</div>
+
+<h2 id="refs">15. 参考来源</h2>
+<ol class="refs">
+  <li><b>DeepGEMM 源码</b>：<a href="https://github.com/deepseek-ai/DeepGEMM">deepseek-ai/DeepGEMM</a>，本地 <code>/Users/mingshan.yao/DeepGEMM</code>，commit <code>09e7d8e</code>（2026-11-26 release，2026-12-10 抓取核对）。核心文件：<code>csrc/apis/gemm.hpp</code>、<code>csrc/jit_kernels/heuristics/sm90.hpp</code>、<code>csrc/jit_kernels/impls/sm90_fp8_gemm_1d2d.hpp</code>、<code>deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh</code>、<code>.../sm90_fp8_gemm_1d1d.cuh</code>、<code>.../mma/sm90.cuh</code>、<code>.../scheduler/gemm.cuh</code>、<code>.../common/tma_copy.cuh</code>、<code>.../ptx/wgmma.cuh</code>、<code>.../ptx/ld_st.cuh</code>、<code>deep_gemm/utils/math.py</code>。</li>
+  <li><b>DeepSeek-V3 Technical Report</b>：arXiv:2412.19437，<a href="https://arxiv.org/abs/2412.19437">arxiv.org/abs/2412.19437</a>，本地归档 <code>paper/deepseek_v3.pdf</code>。§3.3（混合精度框架、细粒度量化、promotion）、§3.5.2（14-bit 累加机理）。</li>
+  <li><b>NVIDIA PTX ISA</b>：wgmma.mma_async / stmatrix / mbarrier / cp.async.bulk.tensor 指令语义，<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/">docs.nvidia.com/cuda/parallel-thread-execution</a>。</li>
+  <li><b>本仓库前置报告</b>：<a href="../misc/mbarrier.html">mbarrier 全解：异步屏障、cp.async commit/wait_group 与 GPU 硬件实现</a>。</li>
+  <li><b>CUTLASS / CuTe</b>：<a href="https://github.com/NVIDIA/cutlass">NVIDIA/cutlass</a>（DeepGEMM 的 barrier / TMA / GMMA 封装来源，子模块本地未 checkout）。</li>
+</ol>
+
+<footer>生成于 2026-12-10 · paper-research 工作流 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 事实性内容以论文与官方源码为准，推断处已逐条标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+/* 交互①：BLOCK 配置 / SMEM stage / 代价模型计算器（复刻 csrc/jit_kernels/heuristics/sm90.hpp，1D2D、BF16 输出、cluster=1） */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  if (!$('calc-run')) return;
+  var ceilDiv = function (a, b) { return Math.ceil(a / b); };
+  var align = function (a, b) { return ceilDiv(a, b) * b; };
+  function stages(BM, BN, K) {
+    var D = align(BM * BN * 2, 1024), bar = 16 * 8 * 2;
+    var sfa = align(BM * 4, 128);
+    var extraSfb = align(ceilDiv(K, 128) * 4 * (128 % BN === 0 ? 1 : 2), 8);
+    var extra = D + bar + extraSfb, per = BM * 128 + BN * 128 + sfa;
+    var n = Math.min(Math.floor((232448 - extra) / per), 16);
+    return { n: n, total: extra + n * per, per: per, extra: extra };
+  }
+  function cost(M, N, K, BM, BN, SMs) {
+    var blocks = ceilDiv(M, BM) * ceilDiv(N, BN);
+    var waves = ceilDiv(blocks, SMs), eff = blocks / (waves * SMs);
+    var l2bw = Math.min(64 * SMs, 8e6 / 1.3e3), l1bw = 128 * SMs;
+    var l2ab = K * (BM + BN), l1ab = K * (BM + BN);
+    var l1tc = K * (Math.max(64, BM) + BN) + BM * BN * 2, cd = BM * BN * 2;
+    var l2cyc = (l2ab + cd) * blocks / l2bw, l1cyc = (l1ab + l1tc + cd) * blocks / l1bw;
+    return { blocks: blocks, waves: waves, eff: eff, cyc: Math.max(l1cyc, l2cyc) / eff };
+  }
+  function run() {
+    var M = Math.max(16, +$('calc-m').value || 4096);
+    var N = Math.max(16, +$('calc-n').value || 2112);
+    var K = Math.max(128, +$('calc-k').value || 7168);
+    var BM = +$('calc-bm').value, SMs = Math.max(1, +$('calc-sms').value || 132);
+    var rows = [];
+    for (var BN = 16; BN <= 192; BN += 16) {
+      var st = stages(BM, BN, K), why = '';
+      if (BN > 128 && BN % (BN - 128) !== 0 && 128 % (BN - 128) !== 0) why = 'unroll 过滤（跨 scale 列展开不合法）';
+      else if (BM > 128 && BN > 128) why = 'BM、BN 不能同时 >128（寄存器）';
+      else if (st.n < 3 || (BM * BN < 128 * 192 && st.n < 4)) why = 'stages=' + st.n + ' 不足（需 ≥' + (BM * BN < 128 * 192 ? 4 : 3) + '）';
+      rows.push({ BN: BN, st: st, c: why ? null : cost(M, N, K, BM, BN, SMs), why: why });
+    }
+    var valid = rows.filter(function (r) { return r.c; }).sort(function (a, b) { return a.c.cyc - b.c.cyc; });
+    var best = valid[0];
+    var html = '<tr><th>BLOCK_N</th><th>stages</th><th>SMEM 占用</th><th>blocks</th><th>waves</th><th>wave 效率</th><th>模型周期</th><th>状态</th></tr>';
+    var ordered = valid.concat(rows.filter(function (r) { return !r.c; }));
+    ordered.forEach(function (r) {
+      var isBest = best && r.BN === best.BN;
+      html += '<tr' + (isBest ? ' style="background:#eef3fc;font-weight:600"' : (!r.c ? ' style="color:#9aa2b1"' : '')) + '>';
+      html += '<td>' + r.BN + '</td><td>' + r.st.n + '</td><td>' + r.st.total.toLocaleString() + ' B</td>';
+      if (r.c) html += '<td>' + r.c.blocks + '</td><td>' + r.c.waves + '</td><td>' + r.c.eff.toFixed(3) + '</td><td>' + Math.round(r.c.cyc).toLocaleString() + '</td><td>' + (isBest ? '最优' : '合法') + '</td>';
+      else html += '<td>—</td><td>—</td><td>—</td><td>—</td><td>' + r.why + '</td>';
+      html += '</tr>';
+    });
+    $('calc-table').innerHTML = html;
+    var threads = 128 + (BM <= 64 ? 128 : 256);
+    $('calc-stat').innerHTML = best
+      ? '<span>最优 <b>BM=' + BM + ' BN=' + best.BN + '</b></span><span>stages <b>' + best.st.n + '</b></span><span>SMEM <b>' + best.st.total.toLocaleString() + ' / 232,448 B</b></span><span>线程 <b>' + threads + '</b>（128 TMA + ' + (threads - 128) + ' math）</span><span>waves <b>' + best.c.waves + '</b>（效率 ' + best.c.eff.toFixed(3) + '）</span>'
+      : '<span>无合法配置</span>';
+    var ref = rows.filter(function (r) { return r.BN === 128 && r.c; })[0];
+    $('calc-verdict').innerHTML = best
+      ? '模型最优 BN=' + best.BN + '：' + Math.round(best.c.cyc).toLocaleString() + ' 周期' + (ref && ref.BN !== best.BN ? '，比 BN=128 的 ' + Math.round(ref.c.cyc).toLocaleString() + ' 周期' + (best.c.cyc < ref.c.cyc ? '少 ' + ((1 - best.c.cyc / ref.c.cyc) * 100).toFixed(1) + '%' : '多 ' + ((best.c.cyc / ref.c.cyc - 1) * 100).toFixed(1) + '%') : '') + '。周期数为启发式模型输出（仅 L1/L2 ÷ wave 效率），非实测延迟；真实启发式还会枚举 cluster=2 的 multicast 配置。'
+      : '当前形状下没有合法配置（检查 SMEM 是否放得下）。';
+  }
+  $('calc-run').addEventListener('click', run);
+  ['calc-m', 'calc-n', 'calc-k', 'calc-bm', 'calc-sms'].forEach(function (id) { $(id).addEventListener('change', run); });
+  run();
+})();
+</script>
+<script>
+/* 交互②：生产者-消费者流水线逐 tick 模拟器（教学抽象：单 TMA 生产者 + 单 math 消费者） */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  if (!$('ps-step')) return;
+  var TOTAL = 12, S = 5, L = 3, W = 4, ticks = [], idx = 0, timer = null;
+  function build() {
+    ticks = [];
+    var t = 0, kp = 0, kc = 0, inflight = null, computing = null;
+    var fullAt = new Array(TOTAL).fill(-1);
+    while (kc < TOTAL && t < 400) {
+      var events = [];
+      if (inflight && inflight.done <= t) {
+        fullAt[inflight.k] = t;
+        events.push('t=' + t + '  full[' + (inflight.k % S) + '] 相位翻转（expect_tx 字节到齐），k=' + inflight.k + ' 就绪');
+        inflight = null;
+      }
+      if (computing && computing.done <= t) {
+        events.push('t=' + t + '  k=' + computing.k + ' 计算完成 → empty[' + (computing.k % S) + '] arrive（每 math warp 的 lane0）');
+        kc++; computing = null;
+      }
+      var pAct = 'wait', cAct = 'wait', pk = -1, ck = -1;
+      if (!inflight && kp < TOTAL && kp - kc < S) {
+        inflight = { k: kp, done: t + L }; pAct = 'issue'; pk = kp;
+        events.push('t=' + t + '  empty[' + (kp % S) + '].wait 通过 → 发射 TMA k=' + kp + '（arrive_and_expect_tx: A+B+SFA）');
+        kp++;
+      } else if (inflight) { pAct = 'load'; pk = inflight.k; }
+      if (!computing && kc < TOTAL && fullAt[kc] >= 0) {
+        computing = { k: kc, done: t + W }; cAct = 'comp'; ck = kc;
+        events.push('t=' + t + '  full[' + (kc % S) + '].wait 通过 → WGMMA+promotion k=' + kc + ' 开始');
+      } else if (computing) { cAct = 'comp'; ck = computing.k; }
+      var st = [];
+      for (var s = 0; s < S; s++) {
+        var state = 'empty', k = -1, ph = 0;
+        for (var kk = kc; kk < kp; kk++) {
+          if (kk % S !== s) continue;
+          k = kk; ph = Math.floor(kk / S) & 1;
+          state = (computing && computing.k === kk) ? 'busy' : (fullAt[kk] >= 0 ? 'full' : 'loading');
+          break;
+        }
+        st.push({ state: state, k: k, ph: ph });
+      }
+      ticks.push({ t: t, pAct: pAct, cAct: cAct, pk: pk, ck: ck, kp: kp, kc: kc, st: st, events: events });
+      t++;
+    }
+  }
+  function render() {
+    var cur = idx > 0 ? ticks[idx - 1] : null;
+    var chips = '';
+    for (var s = 0; s < S; s++) {
+      var o = cur ? cur.st[s] : { state: 'empty', k: -1, ph: 0 };
+      var label = o.state === 'empty' ? '空' : (o.state === 'loading' ? '装载中' : (o.state === 'full' ? '已满' : '计算中'));
+      chips += '<div class="schip ' + (o.state === 'empty' ? '' : o.state) + '">s' + s + ' <span class="st">' + label + '</span><br>' + (o.k >= 0 ? 'k=' + o.k + ' φ=' + o.ph : '—') + '</div>';
+    }
+    $('ps-chips').innerHTML = chips;
+    var n = Math.max(idx, 1);
+    var g = $('ps-gantt');
+    g.style.gridTemplateColumns = '74px repeat(' + n + ', 16px)';
+    var html = '<div class="rowlabel">TMA 生产者</div>';
+    for (var i = 0; i < idx; i++) {
+      var tk = ticks[i];
+      html += '<div class="cell ' + tk.pAct + '" title="t=' + tk.t + ' ' + tk.pAct + (tk.pk >= 0 ? ' k=' + tk.pk : '') + '">' + (tk.pAct === 'issue' ? tk.pk : '') + '</div>';
+    }
+    if (idx === 0) html += '<div class="cell wait"></div>';
+    html += '<div class="rowlabel">math 消费者</div>';
+    for (var j = 0; j < idx; j++) {
+      var tj = ticks[j];
+      html += '<div class="cell ' + tj.cAct + '" title="t=' + tj.t + ' ' + tj.cAct + (tj.ck >= 0 ? ' k=' + tj.ck : '') + '">' + (tj.cAct === 'comp' ? tj.ck : '') + '</div>';
+    }
+    if (idx === 0) html += '<div class="cell wait"></div>';
+    g.innerHTML = html;
+    var pBusy = 0, cBusy = 0;
+    for (var q = 0; q < idx; q++) { if (ticks[q].pAct !== 'wait') pBusy++; if (ticks[q].cAct !== 'wait') cBusy++; }
+    $('ps-stat').innerHTML = '<span>t = <b>' + idx + ' / ' + ticks.length + '</b></span><span>已发射 <b>' + (cur ? cur.kp : 0) + ' / ' + TOTAL + '</b></span><span>已完成 <b>' + (cur ? cur.kc : 0) + ' / ' + TOTAL + '</b></span><span>生产者忙碌 <b>' + (idx ? (100 * pBusy / idx).toFixed(0) : 0) + '%</b></span><span>消费者忙碌 <b>' + (idx ? (100 * cBusy / idx).toFixed(0) : 0) + '%</b></span><span>稳态节拍 <b>max(L,W)=' + Math.max(L, W) + '</b> tick/k-block</span>';
+    var log = '';
+    for (var e = 0; e < idx; e++) ticks[e].events.forEach(function (ev) { log += ev + '\n'; });
+    var pl = $('ps-log');
+    pl.textContent = log || '（点"单步"或"播放"开始；日志记录 barrier 事件）';
+    pl.scrollTop = pl.scrollHeight;
+    $('ps-play').textContent = timer ? '暂停' : '播放';
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function reset() { stop(); idx = 0; render(); }
+  function rebuild() {
+    S = +$('ps-s').value; L = +$('ps-l').value; W = +$('ps-w').value;
+    $('ps-s-val').textContent = S; $('ps-l-val').textContent = L; $('ps-w-val').textContent = W;
+    build(); reset();
+  }
+  $('ps-step').addEventListener('click', function () { stop(); if (idx < ticks.length) idx++; render(); });
+  $('ps-play').addEventListener('click', function () {
+    if (timer) { stop(); render(); return; }
+    timer = setInterval(function () {
+      if (idx >= ticks.length) { stop(); render(); return; }
+      idx++; render();
+    }, 300);
+    render();
+  });
+  $('ps-reset').addEventListener('click', reset);
+  ['ps-s', 'ps-l', 'ps-w'].forEach(function (id) { $(id).addEventListener('input', rebuild); });
+  rebuild();
+})();
+</script>
+<script>
+/* 交互③：两级累加数值实验（14-bit 累加器为机理仿真模型，非硬件实测；详见 §14 推断标注） */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  if (!$('pd-run')) return;
+  function lcg(seed) { var s = seed >>> 0; return function () { return (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }; }
+  function quantE4M3(x) {
+    var s = x < 0 ? -1 : 1, ax = Math.abs(x);
+    if (ax === 0) return 0; if (ax >= 448) return s * 448;
+    var e = Math.floor(Math.log2(ax));
+    var step = e < -6 ? Math.pow(2, -9) : Math.pow(2, e - 3);
+    var q = Math.round(ax / step) * step; if (q > 448) q = 448;
+    return s * q;
+  }
+  function round14(x) { if (x === 0) return 0; var e = Math.floor(Math.log2(Math.abs(x))); var step = Math.pow(2, e - 13); return Math.round(x / step) * step; }
+  function trunc14(x) { if (x === 0) return 0; var e = Math.floor(Math.log2(Math.abs(x))); var step = Math.pow(2, e - 13); return Math.trunc(x / step) * step; }
+  function randn(rng) { var u = 0, v = 0; while (u === 0) u = rng(); while (v === 0) v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+  var fr = Math.fround;
+  function run(K, rows, seed, mode, acc) {
+    var rng = lcg(seed), maxA = 0, maxB = 0, sumA = 0, sumB = 0, maxA2 = 0;
+    for (var r = 0; r < rows; r++) {
+      var a = new Array(K), b = new Array(K);
+      for (var k = 0; k < K; k++) { a[k] = mode === 'uniform' ? rng() : randn(rng); b[k] = mode === 'uniform' ? rng() : randn(rng); }
+      var ref = 0, na = 0, nb = 0;
+      for (k = 0; k < K; k++) { ref += a[k] * b[k]; na += a[k] * a[k]; nb += b[k] * b[k]; }
+      var denom = mode === 'uniform' ? Math.abs(ref) : Math.sqrt(na * nb);
+      var ama = 0, amb = 0;
+      for (k = 0; k < K; k++) { ama = Math.max(ama, Math.abs(a[k])); amb = Math.max(amb, Math.abs(b[k])); }
+      var sfa = Math.max(ama, 1e-4) / 448, sfb = Math.max(amb, 1e-4) / 448;
+      var accX = 0, acc32 = 0;
+      for (k = 0; k < K; k++) { var p = quantE4M3(a[k] / sfa) * quantE4M3(b[k] / sfb); accX = acc(accX + p); acc32 = fr(acc32 + p); }
+      var rA = accX * sfa * sfb, rA2 = acc32 * sfa * sfb, fin = 0;
+      for (var g = 0; g < K; g += 128) {
+        var ga = 0, gb = 0;
+        for (k = g; k < g + 128; k++) { ga = Math.max(ga, Math.abs(a[k])); gb = Math.max(gb, Math.abs(b[k])); }
+        var sa = Math.max(ga, 1e-4) / 448, sb = Math.max(gb, 1e-4) / 448, part = 0;
+        for (k = g; k < g + 128; k++) part = acc(part + quantE4M3(a[k] / sa) * quantE4M3(b[k] / sb));
+        fin = fr(fin + fr(fr(sa * sb) * part));
+      }
+      var eA = Math.abs(rA - ref) / denom, eA2 = Math.abs(rA2 - ref) / denom, eB = Math.abs(fin - ref) / denom;
+      maxA = Math.max(maxA, eA); maxA2 = Math.max(maxA2, eA2); maxB = Math.max(maxB, eB); sumA += eA; sumB += eB;
+    }
+    return { maxA: maxA, maxA2: maxA2, maxB: maxB, meanA: sumA / rows, meanB: sumB / rows };
+  }
+  function bar(lbl, val, mean, color, scale) {
+    var w = Math.min(100, 100 * val / scale);
+    return '<div class="pbar"><div class="lbl">' + lbl + '</div><div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + color + '"></div></div><div class="val">max ' + (val * 100).toFixed(3) + '%<br>mean ' + (mean * 100).toFixed(3) + '%</div></div>';
+  }
+  function runDemo() {
+    var K = +$('pd-k').value, mode = $('pd-dist').value, accName = $('pd-acc').value, seed = Math.max(1, +$('pd-seed').value || 7);
+    var acc = accName === 'round' ? round14 : trunc14;
+    $('pd-verdict').textContent = '计算中（256 行 × K=' + K + '，约需数秒）…';
+    setTimeout(function () {
+      var r = run(K, 256, seed, mode, acc);
+      var scale = Math.max(0.01, r.maxA, r.maxB, r.maxA2);
+      $('pd-bars').innerHTML =
+        bar('FP8 量化 + FP32 全 K 累加（量化误差下限）', r.maxA2, r.maxA2, '#2f9e63', scale) +
+        bar('FP8 量化 + 14-bit 全 K 累加（无 promotion）', r.maxA, r.meanA, '#b3261e', scale) +
+        bar('FP8 量化 + 14-bit 每 128 段 + FP32 promotion（DeepGEMM）', r.maxB, r.meanB, '#2456c4', scale);
+      $('pd-stat').innerHTML = '<span>K = <b>' + K + '</b></span><span>行数 <b>256</b></span><span>seed <b>' + seed + '</b></span><span>分布 <b>' + mode + '</b></span><span>14-bit 模型 <b>' + accName + '</b></span><span>相对误差分母 <b>' + (mode === 'uniform' ? '|ref|' : '‖a‖·‖b‖') + '</b></span>';
+      var ratio = r.maxA / Math.max(r.maxB, 1e-12);
+      $('pd-verdict').innerHTML = '无 promotion 的最大相对误差是 DeepGEMM 两级累加的 <b>' + ratio.toFixed(1) + '×</b>；两级累加（' + (r.maxB * 100).toFixed(3) + '%）已贴近 FP32 累加的量化下限（' + (r.maxA2 * 100).toFixed(3) + '%）——promotion 几乎把 14-bit 累加器的额外误差全部消除，剩余误差主要来自 E4M3 量化本身。增大 K 观察：红条随 K 恶化，蓝条基本不动。注意：这是按论文 §3.5.2 描述构建的机理仿真，非硬件实测。';
+    }, 30);
+  }
+  $('pd-run').addEventListener('click', runDemo);
+  runDemo();
+})();
+</script>
+<script>
+/* 顶部导航 scrollspy */
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('#topnav a'));
+  var map = {};
+  links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('main h2[id]'));
+  function spy() {
+    var y = window.scrollY + 90, cur = null;
+    heads.forEach(function (h) { if (h.offsetTop <= y) cur = h.id; });
+    links.forEach(function (a) { a.classList.remove('on'); });
+    if (cur && map[cur]) {
+      map[cur].classList.add('on');
+      var nav = document.querySelector('#topnav .inner');
+      var a = map[cur];
+      if (a.offsetLeft < nav.scrollLeft || a.offsetLeft + a.offsetWidth > nav.scrollLeft + nav.clientWidth)
+        nav.scrollLeft = a.offsetLeft - 40;
+    }
+  }
+  window.addEventListener('scroll', spy, { passive: true });
+  spy();
+})();
+</script>
+</body>
+</html>
