@@ -65,6 +65,15 @@ var REPORTS = [
     "group": "deepseek-v4"
   },
   {
+    "slug": "deepseek-v4/megamoe-pipeline",
+    "title": "MegaMoE 全流程：DeepSeek-V4 波级流水 MoE mega-kernel，从 token 进入到结果返回",
+    "date": "2026-12-11",
+    "paper": "DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence (paper/deepseek_v4.pdf) §3.1 + DeepGEMM 源码",
+    "arxiv": "https://arxiv.org/abs/2606.19348",
+    "repo": "https://github.com/deepseek-ai/DeepGEMM",
+    "group": "deepseek-v4"
+  },
+  {
     "slug": "deepseek-v4/dspark-speculative-decoding",
     "title": "DSpark：置信度调度的半自回归投机解码（DeepSeek 生产级 spec decoding）",
     "date": "2026-10-08",
@@ -720,7 +729,8 @@ var TOPICS = [
           "deepseek-v4/deepseek-v4-lightning-indexer",
           "deepseek-v4/deepseek-v4-kvcache",
           "deepseek-v4/deepseek-mhc",
-          "deepseek-v4/deepseek-moe"
+          "deepseek-v4/deepseek-moe",
+          "deepseek-v4/megamoe-pipeline"
         ]
       }
     ]

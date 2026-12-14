@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<!-- 专题报告：MegaMoE 全流程 —— DeepSeek-V4 波级流水 MoE mega-kernel 的端到端执行。
+     head 的内联 CSS 与钉死版本 + SRI 的 CDN 引用与 docs/_template.html 保持一致，不得更换 CDN 或去掉 integrity。
+     事实依据：paper/deepseek_v4.pdf §3.1（p.15–16，图 5）；DeepGEMM main@09e7d8e（2026-12-11 抓取）。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MegaMoE 全流程解读：DeepSeek-V4 波级流水 MoE mega-kernel，从 token 进入到结果返回</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap {
+    color: var(--muted); font-size: 0.85em; margin: -6px 0 18px;
+  }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  /* ===== 本篇主题扩展：三条流水的专属色（全文一致） ===== */
+  :root {
+    --disp: #e8842c; --disp-deep: #9a5416; --disp-soft: #fdf0e0;   /* Dispatch 通信-入：琥珀 */
+    --comp: #2456c4; --comp-deep: #163a86; --comp-soft: #e3ecfb;   /* 计算 L1/L2：蓝 */
+    --act:  #7c3aed; --act-deep:  #5b21b6; --act-soft:  #efe7fd;   /* SwiGLU 激活：紫 */
+    --comb: #1a9e6e; --comb-deep: #0f6b4a; --comb-soft: #e0f4ec;   /* Combine 通信-出：绿 */
+    --idle: #eef1f6; --danger: #b3261e; --danger-soft: #fff2f0;
+  }
+  .lg { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; font-size: 0.86em; color: var(--muted); white-space: nowrap; }
+  .lg i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+  .legend-row { margin: 8px 0 4px; }
+  .fig { overflow-x: auto; }
+  .fig svg { display: block; min-width: 640px; width: 100%; height: auto; }
+  .fig::-webkit-scrollbar, pre code::-webkit-scrollbar { height: 8px; width: 8px; }
+  .fig::-webkit-scrollbar-track, pre code::-webkit-scrollbar-track { background: var(--idle); border-radius: 4px; }
+  .fig::-webkit-scrollbar-thumb, pre code::-webkit-scrollbar-thumb { background: #b9c6e0; border-radius: 4px; }
+  .fig::-webkit-scrollbar-thumb:hover, pre code::-webkit-scrollbar-thumb:hover { background: var(--comp); }
+  /* ===== 模拟器与计算器 ===== */
+  .sim-wrap { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 16px 10px; margin: 14px 0; }
+  .sim-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 18px; padding: 10px 12px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
+  .ctl { font-size: 0.85em; color: var(--muted); }
+  .ctl b { color: var(--ink); font-weight: 600; }
+  .ctl .val { color: var(--comp-deep); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ctl input[type="range"] { width: 100%; accent-color: var(--comp); margin: 2px 0 0; }
+  .ctl select { width: 100%; font-size: 0.95em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  .ctl input[type="number"] { width: 100%; font-size: 0.95em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  .sim-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+  .sim-btns button { font-size: 0.9em; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--comp); background: var(--comp); color: #fff; cursor: pointer; font-family: inherit; }
+  .sim-btns button.ghost { background: #fff; color: var(--comp-deep); }
+  .sim-btns button:hover { filter: brightness(1.08); }
+  .sim-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 10px 0; }
+  .stat-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 0.84em; background: #fff; color: var(--muted); }
+  .stat-card.focus { border-color: var(--comp); box-shadow: 0 0 0 2px var(--comp-soft); }
+  .stat-card h4 { margin: 0 0 4px; font-size: 0.95em; color: var(--ink); }
+  .stat-card .big { font-size: 1.35em; font-weight: 700; color: var(--comp-deep); font-variant-numeric: tabular-nums; }
+  .stat-card .row { display: flex; justify-content: space-between; gap: 8px; }
+  #sim-canvas { width: 100%; display: block; border-radius: 8px; }
+  .phase-chip { display: inline-block; border-radius: 999px; padding: 1px 12px; font-size: 0.82em; font-weight: 600; }
+  .calc-out { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 10px 0; }
+  .calc-out .stat-card .big { font-size: 1.15em; }
+  .verdict { border-radius: 10px; padding: 10px 16px; margin: 10px 0; font-weight: 600; font-size: 0.95em; }
+  .verdict.ok { background: var(--comb-soft); color: var(--comb-deep); border: 1px solid var(--comb); }
+  .verdict.bad { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+  .preset-btns button { font-size: 0.8em; padding: 2px 10px; margin: 2px 4px 2px 0; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--comp-deep); cursor: pointer; font-family: inherit; }
+  .preset-btns button:hover { border-color: var(--comp); background: var(--comp-soft); }
+  .src-note { color: var(--muted); font-size: 0.8em; margin: -8px 0 12px; }
+  .src-note code { font-size: 0.92em; }
+  @media (max-width: 640px) {
+    main { padding: 24px 12px 60px; }
+    .sim-controls { grid-template-columns: 1fr 1fr; }
+    .fig svg { min-width: 560px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>MegaMoE 全流程解读：DeepSeek-V4 波级流水 MoE mega-kernel</h1>
+<p style="color:var(--muted);margin-top:0">从 token 进入 MoE 层到结果返回的端到端执行 —— 论文调度思想 × DeepGEMM 开源实现逐段对照</p>
+
+<div class="meta">
+  <b>生成日期</b>：2026-12-11 ·
+  <b>论文</b>：DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence（<a href="https://arxiv.org/abs/2606.19348">arXiv:2606.19348</a>，本地 <code>paper/deepseek_v4.pdf</code>）§3.1，p.15–16，图 5；V4.1 扩展核对 <code>paper/deepseek_v41.pdf</code> p.18–19、p.22<br>
+  <b>代码</b>：<a href="https://github.com/deepseek-ai/DeepGEMM">deepseek-ai/DeepGEMM</a>，commit <code>09e7d8e</code>（2026-12-11 抓取，克隆于 /tmp，行号以该版本为准）；论文脚注给出的原始出处为 <a href="https://github.com/deepseek-ai/DeepGEMM/pull/304">PR #304</a>，README 另指 <a href="https://github.com/deepseek-ai/DeepGEMM/pull/316">PR #316</a> 的 benchmark<br>
+  <b>本文定位</b>：专讲 MegaMoE 的<b>执行流程本身</b>。MoE 架构演进史见 <a href="deepseek-moe.html">DeepSeek MoE 进化史</a>（§5.2 有重叠调度概述）；零基础入门见 <a href="../moe/moe-t3-v4.html">MoE 五讲·第 3 讲</a>；V4.1 的融合内核家族见 <a href="../deepseek-v41/deepseek-v41-t3-extensions.html">V4.1 第 3 讲</a>；GEMM 内核基础见 <a href="../deepgemm/deepgemm-hopper-fp8.html">DeepGEMM Hopper FP8</a> 与 <a href="../misc/mbarrier.html">mbarrier 全解</a>。
+</div>
+
+<div class="tldr">
+  <p><b>TL;DR</b>：V4 拆掉路由的节点数限制后，MoE 的 all-to-all 通信对象彻底发散。MegaMoE 的答案不是「堆带宽」，而是<b>把通信藏进计算</b>：论文证明每 token-专家对只需传 \(3h\) 字节却要做 \(6hd\) FLOPs，只要硬件满足 \(C/B \le 2d = 6144\) FLOPs/Byte，通信就能被完全盖住（§3.1，p.16）。调度上把 384 个专家切成<b>波（wave）</b>，稳态下「算当前波、收下一波、发已完成波」三件事并发（图 5c）；工程上把 Dispatch、分组 GEMM、SwiGLU、Combine 全部融进<b>一个 CUDA mega-kernel</b>，开源在 DeepGEMM。实测对强非融合基线：通用推理 <b>1.50–1.73×</b>，RL rollout / 高速 agent 服务最高 <b>1.96×</b>；V4-Flash 配置下理论加速 <b>1.92×</b>（Comet 式两段重叠为 1.42×）。本文用一个三模式甘特模拟器把这套流水「跑」给你看，并逐段对照开源 kernel 的真实源码。</p>
+</div>
+
+<h2 id="s1">1. 为什么需要 MegaMoE：通信从「可约束」变成「必隐藏」</h2>
+
+<h3>1.1 V4 拆掉节点限制，all-to-all 对象发散</h3>
+<p>V2/V3 时代，路由被「设备/节点限制」约束：每个 token 的目标专家只能落在少数几个节点内（V2 的 M=3、V3 的 M=4），all-to-all 的通信对象被人为圈小，再配合训练侧 DualPipe 的跨 micro-batch 重叠，通信代价勉强可控。V4 论文明确写道：<b>「we remove the constraint on the number of routing target nodes」</b>（p.7）——384 个路由专家、每 token 选 6 个，这 6 个专家可以落在<b>任何</b>设备上。路由自由度换来了模型质量，代价是通信模式完全放开：每个 MoE 层的 Dispatch/Combine 都是对全体 EP rank 的 all-to-all，且逐层都要来一遍。</p>
+<p>论文 §3.1 把每个 MoE 层拆成四段（图 5）：<b>两个通信受限段</b>（Dispatch、Combine）与<b>两个计算受限段</b>（Linear-1、Linear-2，中间夹 SwiGLU 激活）。关键立论来自 profiling：<b>「within a single MoE layer, the total time of communication is less than that of the computation」</b>（p.15）——单层内通信总时长小于计算总时长。这句话是整个方案的物理前提：只要调度得当，计算可以完全盖住通信，系统甚至能容忍更低的互连带宽而不损失端到端性能。</p>
+
+<h3>1.2 不做调度与只做半套调度的样子</h3>
+<div class="fig">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="逐层同步与 Comet 部分重叠的时间线对比">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <defs>
+    <marker id="mm-arr" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <text x="20" y="28" font-size="13" font-weight="bold" fill="#1e293b">（a）逐层同步：Dispatch → L1 → Act → L2 → Combine 全串行（论文图 5a「Naive Solution」）</text>
+  <text x="20" y="66" font-size="11" fill="#64748b">通信</text>
+  <text x="20" y="102" font-size="11" fill="#64748b">计算</text>
+  <rect x="110" y="50" width="110" height="26" fill="#fdf0e0" stroke="#e8842c"/>
+  <text x="165" y="67" font-size="11" text-anchor="middle" fill="#9a5416">Dispatch</text>
+  <rect x="560" y="50" width="110" height="26" fill="#e0f4ec" stroke="#1a9e6e"/>
+  <text x="615" y="67" font-size="11" text-anchor="middle" fill="#0f6b4a">Combine</text>
+  <rect x="220" y="50" width="340" height="26" fill="#eef1f6" stroke="#d5dbe6"/>
+  <text x="390" y="67" font-size="10" text-anchor="middle" fill="#8a93a6">通信空闲（计算在跑）</text>
+  <rect x="110" y="86" width="110" height="26" fill="#eef1f6" stroke="#d5dbe6"/>
+  <rect x="560" y="86" width="110" height="26" fill="#eef1f6" stroke="#d5dbe6"/>
+  <rect x="220" y="86" width="180" height="26" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="310" y="103" font-size="11" text-anchor="middle" fill="#163a86">Linear-1</text>
+  <rect x="400" y="86" width="50" height="26" fill="#efe7fd" stroke="#7c3aed"/>
+  <text x="425" y="103" font-size="11" text-anchor="middle" fill="#5b21b6">Act</text>
+  <rect x="450" y="86" width="110" height="26" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="505" y="103" font-size="11" text-anchor="middle" fill="#163a86">Linear-2</text>
+  <text x="110" y="132" font-size="10.5" fill="#64748b">整层耗时 = D + T + K；灰色时段里另一类资源完全闲置，两头白等</text>
+
+  <text x="20" y="172" font-size="13" font-weight="bold" fill="#1e293b">（b）Comet：只做两段部分重叠（论文图 5b，理论加速 1.42×，V4-Flash 配置）</text>
+  <text x="20" y="210" font-size="11" fill="#64748b">通信</text>
+  <text x="20" y="246" font-size="11" fill="#64748b">计算</text>
+  <rect x="110" y="194" width="55" height="26" fill="#fdf0e0" stroke="#e8842c"/>
+  <text x="137" y="211" font-size="11" text-anchor="middle" fill="#9a5416">D1</text>
+  <rect x="165" y="194" width="55" height="26" fill="#fdf0e0" stroke="#e8842c"/>
+  <text x="192" y="211" font-size="11" text-anchor="middle" fill="#9a5416">D2</text>
+  <rect x="365" y="194" width="55" height="26" fill="#e0f4ec" stroke="#1a9e6e"/>
+  <text x="392" y="211" font-size="11" text-anchor="middle" fill="#0f6b4a">K1</text>
+  <rect x="565" y="194" width="55" height="26" fill="#e0f4ec" stroke="#1a9e6e"/>
+  <text x="592" y="211" font-size="11" text-anchor="middle" fill="#0f6b4a">K2</text>
+  <rect x="110" y="230" width="55" height="26" fill="#eef1f6" stroke="#d5dbe6"/>
+  <rect x="165" y="230" width="200" height="26" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="265" y="247" font-size="11" text-anchor="middle" fill="#163a86">L1·Act·L2（前半）</text>
+  <rect x="365" y="230" width="200" height="26" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="465" y="247" font-size="11" text-anchor="middle" fill="#163a86">L1·Act·L2（后半）</text>
+  <rect x="565" y="230" width="55" height="26" fill="#eef1f6" stroke="#d5dbe6"/>
+  <text x="110" y="278" font-size="10.5" fill="#64748b">Dispatch 藏进 Linear-1、Linear-2 藏进 Combine——但只有两个重叠窗口，头部 D1 与尾部 K2 仍然暴露</text>
+  <line x1="110" y1="300" x2="660" y2="300" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-arr)"/>
+  <text x="672" y="304" font-size="11" fill="#64748b">时间</text>
+</svg>
+</div>
+<p class="cap"><b>图 1</b>｜两种「不够好」的调度（对应 V4 论文图 5a/5b，p.15；时间轴为示意比例，非论文实测）。(a) 逐层同步：通信与计算互相干等；(b) Comet（arXiv:2502.19811，论文引用 Zhang et al., 2025b）把 Dispatch 与 Linear-1、Linear-2 与 Combine <b>分别</b>重叠，论文给出的理论加速为 1.42×（V4-Flash 配置）。D=Dispatch 总时长，T=计算总时长，K=Combine 总时长。</p>
+
+<p>Comet 的局限在于<b>粒度</b>：它只在「Dispatch↔L1」「L2↔Combine」两个固定窗口里做重叠，流水的头（第一批 Dispatch）和尾（最后一批 Combine）依旧裸露，且窗口内部仍是粗块同步。V4 论文图 5c 给出的方案把粒度进一步打碎到<b>专家波</b>：理论加速 1.92×（同一 V4-Flash 配置）。注意区分两类数字：<b>1.42×/1.92× 是论文在 V4-Flash 架构配置下评估的理论加速</b>；<b>1.50–1.73×/1.96× 是对强非融合基线的实测加速</b>（p.16），口径不同，不能混用。</p>
+
+<h2 id="s2">2. 通信凭什么能被隐藏：一条可以算出来的判据</h2>
+
+<h3>2.1 每 token-专家对的账：6hd FLOPs 对 3h 字节</h3>
+<p>论文 §3.1「Observations and Proposals」（p.16）给出判据推导。记峰值算力为 \(C\)、互连带宽为 \(B\)，通信可被完全隐藏的条件是</p>
+<div class="formula">\[ \frac{C}{B} \le \frac{V_{\text{comp}}}{V_{\text{comm}}} \]</div>
+<p>其中 \(V_{\text{comp}}\)、\(V_{\text{comm}}\) 分别是计算量与通信量。对 DeepSeek-V4-Pro 的每个 <b>token-专家对</b>（一个 token 被路由到一个专家，记一对；\(h=7168\) 为模型隐藏维，\(d=3072\) 为专家中间维，p.25）：</p>
+<ul>
+  <li><b>计算量</b>：SwiGLU 的 gate、up、down 三次投影，每次投影 \(2hd\) FLOPs（乘加各计 1），合计 \(6hd\)；</li>
+  <li><b>通信量</b>：Dispatch 送 FP8 隐状态 \(1h\) 字节 + Combine 回 BF16 结果 \(2h\) 字节，合计 \(3h\) 字节。</li>
+</ul>
+<div class="formula">\[ \frac{V_{\text{comp}}}{V_{\text{comm}}} = \frac{6hd}{3h} = 2d = 6144\ \text{FLOPs/Byte} \quad\Longrightarrow\quad \frac{C}{B} \le 2d = 6144\ \text{FLOPs/Byte} \]</div>
+<p>注意 \(h\) 被约掉了：<b>判据与隐藏维、token 数都无关</b>，只由专家中间维 \(d\) 决定。论文的直觉表述：每 1 GBps 的互连带宽，就足以隐藏 6.1 TFLOP/s 的计算（\(6144 \times 10^9 \approx 6.1\times10^{12}\)）。带宽一旦过了这条线就不再是瓶颈，「继续堆带宽收益递减」——这是 V4 敢拆掉节点限制的底气，也是论文对硬件厂商的明确喊话：按平衡点设计，而不是无条件堆带宽。</p>
+<p>两个精度细节（论文 p.5、p.16 与源码互证）：Dispatch 用 FP8 是因为激活量化到 E4M3 后每元素 1 字节；Combine 用 BF16 是为了保住 top-k 求和前的数值精度。路由专家权重本身是 FP4（p.5），所以 GEMM 是 FP8 激活 × FP4 权重——权重精度不影响这条通信判据（权重不走互连，常驻专家所在 GPU 的显存）。</p>
+
+<h3>2.2 交互实验：算术强度 / 带宽判据计算器</h3>
+<p>下面把判据做成可玩的：改 \(d\)、算力 \(C\)、带宽 \(B\)，甚至改 Dispatch/Combine 的精度组合，实时看「能否隐藏」。roofline 图中<b>绿区</b>（直线下方）表示该带宽足以盖住该算力的通信；红点落在绿区外则通信成为瓶颈。</p>
+
+<div class="sim-wrap" id="calc-wrap">
+  <div class="sim-controls">
+    <div class="ctl"><b>专家中间维 d</b>
+      <input type="number" id="calc-d" value="3072" min="256" max="16384" step="64">
+      <div class="preset-btns">
+        <button type="button" data-d="3072">V4-Pro 3072</button>
+        <button type="button" data-d="2048">V4-Flash 2048</button>
+        <button type="button" data-d="2304">V4.1-Flash 2304</button>
+      </div>
+    </div>
+    <div class="ctl"><b>算力 C</b>（TFLOP/s）<span class="val" id="calc-c-out"></span>
+      <input type="number" id="calc-c" value="1000" min="1" max="100000" step="10">
+    </div>
+    <div class="ctl"><b>互连带宽 B</b>（GB/s，单向）<span class="val" id="calc-b-out"></span>
+      <input type="number" id="calc-b" value="180" min="1" max="100000" step="5">
+    </div>
+    <div class="ctl"><b>Dispatch 精度</b>
+      <select id="calc-disp"><option value="1" selected>FP8（1 字节/元素）</option><option value="2">BF16（2 字节/元素）</option></select>
+    </div>
+    <div class="ctl"><b>Combine 精度</b>
+      <select id="calc-comb"><option value="2" selected>BF16（2 字节/元素）</option><option value="1">FP8（1 字节/元素）</option></select>
+    </div>
+  </div>
+  <div class="calc-out">
+    <div class="stat-card"><h4>判据阈值 6d/(b<sub>D</sub>+b<sub>K</sub>)</h4><span class="big" id="calc-thr">—</span> FLOPs/Byte</div>
+    <div class="stat-card"><h4>实际 C/B</h4><span class="big" id="calc-ratio">—</span> FLOPs/Byte</div>
+    <div class="stat-card"><h4>每 GBps 可隐藏算力</h4><span class="big" id="calc-pergb">—</span> TFLOP/s</div>
+    <div class="stat-card"><h4>隐藏所需最小带宽</h4><span class="big" id="calc-bmin">—</span> GB/s</div>
+  </div>
+  <div class="verdict ok" id="calc-verdict">—</div>
+  <div class="fig" style="border:none;padding:0;margin:6px 0 0">
+    <div id="calc-roofline"></div>
+  </div>
+  <p class="cap" style="margin-top:8px"><b>图 2</b>｜通信隐藏判据的 roofline 式示意（对应论文 p.16 判据 \(C/B \le V_{\text{comp}}/V_{\text{comm}}\)）。横轴带宽 B、纵轴算力 C，边界直线斜率 = 阈值/1000。默认精度组合 FP8 Dispatch + BF16 Combine 时阈值 = \(2d\)；C、B 默认值为示例量级，非论文实测配置。</p>
+</div>
+
+<div class="infer">判据是<b>稳态吞吐</b>口径：它假设通信与计算能理想重叠，未计入通知/信令延迟、负载不均与流水填充排空。论文自己也意识到这一点——同一节提出 Dispatch 采用 <b>pull-based</b>（目的 GPU 主动读远端激活），正是为了绕开细粒度 push 的高通知延迟（p.16）；§3 的模拟器会展示填充/排空项如何随波数变化。</div>
+
+<h2 id="s3">3. 波级流水：稳态下三件事并发</h2>
+
+<h3>3.1 波（wave）的定义与三阶段</h3>
+<p>论文 §3.1「Fine-Grained EP Scheme」（p.15）：把专家<b>切分成波</b>，每波包含一小部分专家；<b>波内所有专家的通信一完成，计算立刻开始，不等其他波</b>。稳态（steady state）下三件事并发：</p>
+<ol>
+  <li><b>计算</b>当前波的专家（L1 → SwiGLU → L2）；</li>
+  <li><b>Dispatch</b> 下一波的 token（通信-入）；</li>
+  <li><b>Combine</b> 已完成波的结果回传（通信-出）。</li>
+</ol>
+<div class="fig">
+<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="波级流水的填充、稳态、排空三阶段">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <defs>
+    <marker id="mm-arr2" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <text x="20" y="26" font-size="13" font-weight="bold" fill="#1e293b">三波示例：填充 → 稳态 → 排空（论文图 5c 思想的展开，示意比例）</text>
+  <rect x="110" y="40" width="60" height="150" fill="#fdf0e0" opacity="0.55"/>
+  <rect x="170" y="40" width="360" height="150" fill="#e3ecfb" opacity="0.5"/>
+  <rect x="530" y="40" width="60" height="150" fill="#e0f4ec" opacity="0.6"/>
+  <text x="140" y="56" font-size="10.5" text-anchor="middle" fill="#9a5416">填充</text>
+  <text x="350" y="56" font-size="10.5" text-anchor="middle" fill="#163a86">稳态：算 W2 时，收 W3、发 W1</text>
+  <text x="560" y="56" font-size="10.5" text-anchor="middle" fill="#0f6b4a">排空</text>
+  <text x="20" y="86" font-size="11" fill="#9a5416">Dispatch</text>
+  <text x="20" y="126" font-size="11" fill="#163a86">计算</text>
+  <text x="20" y="166" font-size="11" fill="#0f6b4a">Combine</text>
+  <rect x="110" y="70" width="60" height="24" fill="#f7c98f" stroke="#e8842c"/>
+  <text x="140" y="86" font-size="10.5" text-anchor="middle" fill="#7a4a12">W1</text>
+  <rect x="170" y="70" width="60" height="24" fill="#f7c98f" stroke="#e8842c"/>
+  <text x="200" y="86" font-size="10.5" text-anchor="middle" fill="#7a4a12">W2</text>
+  <rect x="230" y="70" width="60" height="24" fill="#f7c98f" stroke="#e8842c"/>
+  <text x="260" y="86" font-size="10.5" text-anchor="middle" fill="#7a4a12">W3</text>
+  <rect x="170" y="110" width="120" height="24" fill="#9db8e8" stroke="#2456c4"/>
+  <text x="230" y="126" font-size="10.5" text-anchor="middle" fill="#12295e">W1 计算</text>
+  <rect x="290" y="110" width="120" height="24" fill="#9db8e8" stroke="#2456c4"/>
+  <text x="350" y="126" font-size="10.5" text-anchor="middle" fill="#12295e">W2 计算</text>
+  <rect x="410" y="110" width="120" height="24" fill="#9db8e8" stroke="#2456c4"/>
+  <text x="470" y="126" font-size="10.5" text-anchor="middle" fill="#12295e">W3 计算</text>
+  <rect x="290" y="150" width="60" height="24" fill="#8fd4b8" stroke="#1a9e6e"/>
+  <text x="320" y="166" font-size="10.5" text-anchor="middle" fill="#0c4a34">W1</text>
+  <rect x="410" y="150" width="60" height="24" fill="#8fd4b8" stroke="#1a9e6e"/>
+  <text x="440" y="166" font-size="10.5" text-anchor="middle" fill="#0c4a34">W2</text>
+  <rect x="530" y="150" width="60" height="24" fill="#8fd4b8" stroke="#1a9e6e"/>
+  <text x="560" y="166" font-size="10.5" text-anchor="middle" fill="#0c4a34">W3</text>
+  <line x1="170" y1="40" x2="170" y2="190" stroke="#9a5416" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="530" y1="40" x2="530" y2="190" stroke="#0f6b4a" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="110" y1="212" x2="640" y2="212" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-arr2)"/>
+  <text x="652" y="216" font-size="11" fill="#64748b">时间</text>
+  <text x="110" y="240" font-size="11" fill="#2a3040">总耗时 ≈ D/N + T + K/N：波数 N 越大，裸露的填充（首波 Dispatch）与排空（末波 Combine）越短</text>
+  <text x="110" y="262" font-size="11" fill="#64748b">代价：每波分到的 token 变少 → 分组 GEMM 的 batch 变小 → 单波计算效率下降（见 §3.3 与源码 block_m 启发式）</text>
+</svg>
+</div>
+<p class="cap"><b>图 3</b>｜波级流水三阶段（对应论文 §3.1 与图 5c，p.15；图中 Dispatch/Combine 画成两条流水，因为二者方向相反——入站读与出站写可在全双工互连上并发，源码证实 Dispatch 为 pull、Combine 为 push，见 §5）。W1–W3 为三个专家波。</p>
+
+<h3 id="s3-sim">3.2 核心交互：三模式甘特模拟器</h3>
+<p>下面这台模拟器把<b>逐层同步 / Comet 部分重叠 / MegaMoE 波级流水</b>三种调度放在同一时间轴上实时对比。所有控件常驻、改动即时生效；播放头扫过时可以看到每种模式「谁在忙、谁在等」。统计口径：总耗时（makespan）、相对逐层同步的加速比、<b>通信隐藏率</b>（通信时段中与计算重叠的比例）。</p>
+
+<div class="sim-wrap">
+  <div class="sim-controls">
+    <div class="ctl"><b>模式聚焦</b>
+      <select id="sim-focus">
+        <option value="all" selected>三模式对比（全部高亮）</option>
+        <option value="naive">逐层同步</option>
+        <option value="comet">Comet 部分重叠</option>
+        <option value="mega">MegaMoE 波级流水</option>
+      </select>
+    </div>
+    <div class="ctl"><b>波数 N</b>（MegaMoE）= <span class="val" id="sim-waves-out">4</span> · 每波约 <span class="val" id="sim-experts-out">96</span> 专家
+      <input type="range" id="sim-waves" min="1" max="8" step="1" value="4">
+    </div>
+    <div class="ctl"><b>Dispatch 总时长 D</b> = <span class="val" id="sim-d-out">60</span>
+      <input type="range" id="sim-d" min="10" max="160" step="5" value="60">
+    </div>
+    <div class="ctl"><b>单波计算时长 T/N</b> = <span class="val" id="sim-c-out">25</span>（总计算 T = <span class="val" id="sim-t-out">100</span> 守恒）
+      <input type="range" id="sim-c" min="5" max="100" step="1" value="25">
+    </div>
+    <div class="ctl"><b>Combine 总时长 K</b> = <span class="val" id="sim-k-out">60</span>
+      <input type="range" id="sim-k" min="10" max="160" step="5" value="60">
+    </div>
+    <div class="ctl"><b>小 batch 效率惩罚</b>：每多一波单波计算膨胀 <span class="val" id="sim-pen-out">2%</span>
+      <input type="range" id="sim-pen" min="0" max="10" step="1" value="2">
+    </div>
+    <div class="ctl"><b>播放速度</b> = <span class="val" id="sim-speed-out">1×</span>
+      <input type="range" id="sim-speed" min="0.25" max="4" step="0.25" value="1">
+    </div>
+  </div>
+  <div class="sim-btns">
+    <button type="button" id="sim-play">▶ 播放</button>
+    <button type="button" id="sim-step" class="ghost">⏭ 单步</button>
+    <button type="button" id="sim-reset" class="ghost">⟲ 重置</button>
+    <span style="font-size:0.85em;color:var(--muted)">当前时刻 <b id="sim-time" style="color:var(--comp-deep)">0</b> · MegaMoE 阶段 <span class="phase-chip" id="sim-phase" style="background:var(--idle);color:var(--muted)">未开始</span></span>
+  </div>
+  <canvas id="sim-canvas" height="470" aria-label="三种 MoE 调度的甘特时间线动画"></canvas>
+  <div class="legend-row">
+    <span class="lg"><i style="background:#f7c98f;border:1px solid #e8842c"></i>Dispatch（通信-入）</span>
+    <span class="lg"><i style="background:#9db8e8;border:1px solid #2456c4"></i>GEMM 计算</span>
+    <span class="lg"><i style="background:#efe7fd;border:1px solid #7c3aed"></i>SwiGLU 激活</span>
+    <span class="lg"><i style="background:#8fd4b8;border:1px solid #1a9e6e"></i>Combine（通信-出）</span>
+    <span class="lg"><i style="background:#eef1f6;border:1px solid #d5dbe6"></i>资源空闲</span>
+  </div>
+  <div class="sim-stats">
+    <div class="stat-card" id="card-naive"><h4>逐层同步</h4>
+      <div class="row"><span>总耗时</span><span class="big" id="ms-naive">—</span></div>
+      <div class="row"><span>加速比</span><span id="sp-naive">1.00×</span></div>
+      <div class="row"><span>通信隐藏率</span><span id="hd-naive">0%</span></div>
+    </div>
+    <div class="stat-card" id="card-comet"><h4>Comet 部分重叠</h4>
+      <div class="row"><span>总耗时</span><span class="big" id="ms-comet">—</span></div>
+      <div class="row"><span>加速比</span><span id="sp-comet">—</span></div>
+      <div class="row"><span>通信隐藏率</span><span id="hd-comet">—</span></div>
+    </div>
+    <div class="stat-card" id="card-mega"><h4>MegaMoE 波级流水</h4>
+      <div class="row"><span>总耗时</span><span class="big" id="ms-mega">—</span></div>
+      <div class="row"><span>加速比</span><span id="sp-mega">—</span></div>
+      <div class="row"><span>通信隐藏率</span><span id="hd-mega">—</span></div>
+    </div>
+  </div>
+  <p class="cap" style="margin:6px 0 4px"><b>图 4</b>｜三模式甘特模拟器（交互）。时间为抽象单位；模型假设：D、K 随波数等分，总计算量 T 守恒，MegaMoE 的 Dispatch（入）与 Combine（出）为两条可并发的通信流水，Comet 固定切两段。<b>这是教学示意模型，不是论文 1.42×/1.92× 的复现</b>——论文理论值来自其 V4-Flash 配置的 profiling，比例未公开。「小 batch 效率惩罚」是对「波太多 → 每波 GEMM batch 变小 → 效率掉」的线性近似（推断性建模，设为 0 即纯理想模型）。</p>
+</div>
+
+<h3>3.3 波数怎么选：一场两头受气的权衡</h3>
+<p>把模拟器的波数从 1 拉到 8，再调节效率惩罚，能看到完整的权衡曲线：</p>
+<ul>
+  <li><b>波太少</b>（N=1 即退化为「先全收、再全算、再全发」）：填充项 D/N 与排空项 K/N 压不下去，通信大量裸露。N=1 时 MegaMoE 相对逐层同步几乎没有收益。</li>
+  <li><b>波太多</b>：每波分到的 token 数 ≈ 总 token × topk / (专家数 × N)，分组 GEMM 的 M 维变小，Tensor Core 利用率下降、权重重复加载次数上升。开源 kernel 的 host 端启发式直接体现了这个矛盾：<code>block_m</code> 按「每专家期望 token 数 + 一个标准差的路由余量」从 {16, 32, 64, 128, 192, 240} 里选最小能覆盖的 tile，注释明言「每个 M block 大约多付 128 行的权重重载代价，所以每专家用尽量少的 block」（<code>csrc/jit_kernels/heuristics/mega_moe_inference.hpp:97-114</code>）。</li>
+  <li><b>论文图 5c 画的是 3 波</b>，但论文未给出生产中波数的选择策略与每波专家数；开源推理 kernel 实际把就绪粒度做到了比「专家波」更细的 <b>M-block 级</b>（一个 BLOCK_M token 块收齐即可开算，见 §5.5）。</li>
+</ul>
+<div class="infer">「波数-效率」的线性惩罚模型（每多一波膨胀 x%）是为教学构造的近似，论文与源码都没有给出这样的解析式；源码只给出 block_m 随期望 token 数收缩的启发式。模拟器中观察到的最优波数随惩罚系数移动这一定性结论是可靠的，具体数值不可当作生产配置依据。</div>
+
+<h2 id="s4">4. 端到端 walkthrough：一个 token 的 MoE 层之旅</h2>
+<p>现在把镜头拉到一个具体 token 上，走完它从进入 MoE 层到拿到输出的全程。配置取 V4-Pro：\(h=7168\)、384 路由专家 + 1 共享专家、top-6、专家中间维 \(d=3072\)、61 层全 MoE（前 3 层 Hash 路由）（论文 p.7、p.25）。每一步标注<b>精度、数据量、发生在哪个设备</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MegaMoE 端到端流程总览：从 router 到加权求和">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <defs>
+    <marker id="mm-flow" markerWidth="9" markerHeight="9" refX="2.5" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2.5,4.5 z" fill="#64748b"/>
+    </marker>
+    <marker id="mm-flow-g" markerWidth="9" markerHeight="9" refX="2.5" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 L2.5,4.5 z" fill="#1a9e6e"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="14" font-weight="bold" text-anchor="middle" fill="#1e293b">一个 token 的 MoE 层之旅（V4-Pro：h=7168，384+1 专家，top-6，d=3072）</text>
+  <text x="170" y="52" font-size="11" text-anchor="middle" fill="#64748b">发生设备</text>
+  <text x="450" y="52" font-size="11" text-anchor="middle" fill="#64748b">阶段</text>
+  <text x="775" y="52" font-size="11" text-anchor="middle" fill="#64748b">精度 / 每 token 数据量</text>
+
+  <text x="170" y="88" font-size="11" text-anchor="middle" fill="#2a3040">源 GPU</text>
+  <rect x="250" y="66" width="400" height="52" rx="8" fill="#f4f7fd" stroke="#2456c4"/>
+  <text x="450" y="87" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#163a86">① Router 打分 + top-6 选择</text>
+  <text x="450" y="106" font-size="10.5" text-anchor="middle" fill="#5a6272">√Softplus(u·e_i) + bias 选专家；Hash 层改查 tid2eid 表</text>
+  <text x="775" y="86" font-size="10.5" text-anchor="middle" fill="#2a3040">分数 FP32；输出 topk_idx</text>
+  <text x="775" y="102" font-size="10.5" text-anchor="middle" fill="#2a3040">+ topk_weights（归一化×2.5）</text>
+  <line x1="450" y1="118" x2="450" y2="138" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="164" font-size="11" text-anchor="middle" fill="#2a3040">源 → 专家 GPU</text>
+  <rect x="250" y="140" width="400" height="52" rx="8" fill="#fdf0e0" stroke="#e8842c"/>
+  <text x="450" y="161" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#9a5416">② Dispatch all-to-all（pull：目的端主动读）</text>
+  <text x="450" y="180" font-size="10.5" text-anchor="middle" fill="#5a6272">token 激活按 top-6 发往 6 个专家所在 GPU，按专家聚批</text>
+  <text x="775" y="160" font-size="10.5" text-anchor="middle" fill="#2a3040">FP8 E4M3 + UE8M0 scale</text>
+  <text x="775" y="176" font-size="10.5" text-anchor="middle" fill="#2a3040">6×7168 B ≈ 42 KiB（+SF 1.3 KiB）</text>
+  <line x1="450" y1="192" x2="450" y2="212" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="238" font-size="11" text-anchor="middle" fill="#2a3040">专家 GPU</text>
+  <rect x="250" y="214" width="400" height="52" rx="8" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="450" y="235" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#163a86">③ Linear-1 分组 GEMM（gate + up）</text>
+  <text x="450" y="254" font-size="10.5" text-anchor="middle" fill="#5a6272">[m, 7168] × [6144, 7168]ᵀ，FP32 累加；每对 4hd FLOPs</text>
+  <text x="775" y="234" font-size="10.5" text-anchor="middle" fill="#2a3040">FP8 激活 × FP4 权重</text>
+  <text x="775" y="250" font-size="10.5" text-anchor="middle" fill="#2a3040">权重常驻本地显存，不走互连</text>
+  <line x1="450" y1="266" x2="450" y2="286" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="312" font-size="11" text-anchor="middle" fill="#2a3040">专家 GPU</text>
+  <rect x="250" y="288" width="400" height="52" rx="8" fill="#efe7fd" stroke="#7c3aed"/>
+  <text x="450" y="309" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#5b21b6">④ SwiGLU + ×路由权重 + FP8 Cast</text>
+  <text x="450" y="328" font-size="10.5" text-anchor="middle" fill="#5a6272">silu(gate)·up·w → 逐 1×32 块求 amax → E4M3 + UE8M0</text>
+  <text x="775" y="308" font-size="10.5" text-anchor="middle" fill="#2a3040">FP32 中间量 → FP8</text>
+  <text x="775" y="324" font-size="10.5" text-anchor="middle" fill="#2a3040">每对 3072 B + 96 B SF（片上）</text>
+  <line x1="450" y1="340" x2="450" y2="360" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="386" font-size="11" text-anchor="middle" fill="#2a3040">专家 GPU</text>
+  <rect x="250" y="362" width="400" height="52" rx="8" fill="#e3ecfb" stroke="#2456c4"/>
+  <text x="450" y="383" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#163a86">⑤ Linear-2 分组 GEMM（down）</text>
+  <text x="450" y="402" font-size="10.5" text-anchor="middle" fill="#5a6272">[m, 3072] × [7168, 3072]ᵀ，FP32 累加 → BF16；每对 2hd FLOPs</text>
+  <text x="775" y="382" font-size="10.5" text-anchor="middle" fill="#2a3040">FP8 激活 × FP4 权重</text>
+  <text x="775" y="398" font-size="10.5" text-anchor="middle" fill="#2a3040">输出转 BF16 准备回传</text>
+  <line x1="450" y1="414" x2="450" y2="434" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="460" font-size="11" text-anchor="middle" fill="#2a3040">专家 → 源 GPU</text>
+  <rect x="250" y="436" width="400" height="52" rx="8" fill="#e0f4ec" stroke="#1a9e6e"/>
+  <text x="450" y="457" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0f6b4a">⑥ Combine all-to-all（push：算完直写远端槽位）</text>
+  <text x="450" y="476" font-size="10.5" text-anchor="middle" fill="#5a6272">L2 epilogue 按元数据把 BF16 结果写回源 GPU 的 top-k 槽</text>
+  <text x="775" y="456" font-size="10.5" text-anchor="middle" fill="#2a3040">BF16：6×14336 B = 84 KiB</text>
+  <text x="775" y="472" font-size="10.5" text-anchor="middle" fill="#2a3040">（论文口径每对 2h 字节）</text>
+  <line x1="450" y1="488" x2="450" y2="508" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-flow)"/>
+
+  <text x="170" y="534" font-size="11" text-anchor="middle" fill="#2a3040">源 GPU</text>
+  <rect x="250" y="510" width="400" height="52" rx="8" fill="#e0f4ec" stroke="#1a9e6e"/>
+  <text x="450" y="531" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0f6b4a">⑦ FP32 求和（6 槽 + 共享专家）→ y</text>
+  <text x="450" y="550" font-size="10.5" text-anchor="middle" fill="#5a6272">combine 归约在 FP32 寄存器累加；可选融合 RMSNorm</text>
+  <text x="775" y="530" font-size="10.5" text-anchor="middle" fill="#2a3040">输出 BF16（或 FP32）</text>
+  <text x="775" y="546" font-size="10.5" text-anchor="middle" fill="#2a3040">7168 元素 / token</text>
+
+  <rect x="20" y="214" width="120" height="126" rx="8" fill="#fff" stroke="#1a9e6e" stroke-dasharray="5,4"/>
+  <text x="80" y="238" font-size="11.5" font-weight="bold" text-anchor="middle" fill="#0f6b4a">共享专家（恒激活）</text>
+  <text x="80" y="258" font-size="10.5" text-anchor="middle" fill="#5a6272">恒激活，无通信</text>
+  <text x="80" y="276" font-size="10" text-anchor="middle" fill="#5a6272">SharedLinear1/2</text>
+  <text x="80" y="292" font-size="10.5" text-anchor="middle" fill="#5a6272">阶段，本地计算</text>
+  <text x="80" y="308" font-size="10.5" text-anchor="middle" fill="#5a6272">作第 7 槽并入 ⑦</text>
+  <path d="M 80 340 L 80 548 L 244 548" fill="none" stroke="#1a9e6e" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#mm-flow-g)"/>
+
+  <rect x="670" y="140" width="210" height="348" rx="10" fill="none" stroke="#9a5416" stroke-dasharray="2,3" opacity="0.65"/>
+  <text x="450" y="580" font-size="11" text-anchor="middle" fill="#9a5416">②–⑥ 在同一个 mega-kernel 内，按波 / M-block 就绪粒度流水并发执行</text>
+  <text x="450" y="604" font-size="11.5" text-anchor="middle" fill="#2a3040">每 token 合计：计算 6×6hd ≈ 792.7 MFLOPs；互连 6×3h = 129024 B ≈ 126 KiB（论文口径，不含 SF/元数据）</text>
+  <text x="450" y="626" font-size="11.5" text-anchor="middle" fill="#64748b">两者之比恰为 2d = 6144 FLOPs/Byte —— §2 判据的逐 token 版本</text>
+  <text x="450" y="648" font-size="10.5" text-anchor="middle" fill="#8a93a6">路由细节（√Softplus/bias/Hash/route_scale=2.5）转引自本站 deepseek-moe.html §3–4（其核对过官方 inference/model.py:564–584）</text>
+</svg>
+</div>
+<p class="cap"><b>图 5</b>｜MegaMoE 端到端总览（对应论文 §2.1 p.7、§3.1 p.15–16、§4.2.1 p.25；精度与数据流细节对照 DeepGEMM <code>sm100_fp8_fp4_mega_moe_inference.cuh</code>，见 §5）。注意两处与「教科书式 MoE」不同的实现选择：<b>路由权重在 ④ 就乘进激活</b>（L2 是线性的，先乘后加与先加后乘等价，combine 因此是纯求和）；<b>共享专家不单独发 kernel</b>，作为同一 mega-kernel 的 SharedLinear1/2 阶段本地计算。</p>
+
+<h3>4.1 分步账本</h3>
+<table>
+  <tr><th>步骤</th><th>设备</th><th>精度</th><th>每 token 数据量 / 计算量</th><th>要点</th></tr>
+  <tr><td>① Router</td><td>源 GPU</td><td>打分 FP32</td><td>384 个分数 → top-6 索引 + 权重</td><td>\(s_{i,t}=\sqrt{\mathrm{Softplus}(\mathbf{u}_t^\top\mathbf{e}_i)}\)；bias 只参与选择不参与加权；前 3 层 Hash 查表（p.7）</td></tr>
+  <tr><td>② Dispatch</td><td>源 → 专家 GPU</td><td>FP8 E4M3 + UE8M0 SF</td><td>6×(7168+224) B ≈ 43.3 KiB</td><td>pull-based：专家所在 GPU 主动读远端激活（p.16；源码 §5.4）；SF 按 1×32 粒度，7168/32=224 B</td></tr>
+  <tr><td>③ Linear-1</td><td>专家 GPU</td><td>FP8×FP4 → FP32 累加</td><td>每对 4hd ≈ 88.1 MFLOPs</td><td>gate/up 权重按粒度 8 交错排布，一次 GEMM 出两路（源码 §5.6）</td></tr>
+  <tr><td>④ SwiGLU+Cast</td><td>专家 GPU（片上）</td><td>FP32 → FP8 E4M3</td><td>每对 3072+96 B（不走互连）</td><td>silu(gate)·up·<b>w</b>；可选 clamp；amax→UE8M0 scale（源码 §5.6）</td></tr>
+  <tr><td>⑤ Linear-2</td><td>专家 GPU</td><td>FP8×FP4 → FP32 → BF16</td><td>每对 2hd ≈ 44.0 MFLOPs</td><td>输出直接转 BF16 准备回传</td></tr>
+  <tr><td>⑥ Combine</td><td>专家 → 源 GPU</td><td>BF16</td><td>6×14336 B = 84 KiB</td><td>push：L2 epilogue 直写源 GPU 的 combine 槽位（源码 §5.7）</td></tr>
+  <tr><td>⑦ 归约输出</td><td>源 GPU</td><td>FP32 累加 → BF16/FP32</td><td>7×7168 元素读，7168 元素写</td><td>6 个路由槽 + 1 个共享专家槽；可选融合 RMSNorm（源码 §5.7）</td></tr>
+</table>
+<p class="src-note">数据量按 V4-Pro 配置核算（h=7168、d=3072、top-6）；论文判据口径忽略 SF 与元数据（3h=21504 B/对），表中给出含 SF 的实际值。FP4 权重、FP8 Dispatch、BF16 Combine 均为论文陈述（p.5、p.16）。</p>
+
+<h2 id="s5">5. mega-kernel 实现层：DeepGEMM 里能核实到什么</h2>
+<p>论文 p.16：「We have open-sourced the CUDA-based mega-kernel implementation named <b>MegaMoE</b> as a component of DeepGEMM」（脚注指向 PR #304）。当前 DeepGEMM main（<code>09e7d8e</code>）中的对应实现是 <b>SM100（Blackwell）推理版</b>：<code>deep_gemm/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe_inference.cuh</code>（1629 行，FP8×FP4 权重）与 <code>sm100_bf16_mega_moe_inference.cuh</code>（BF16 版），配套 Python API 在 <code>deep_gemm/mega_moe/</code>。以下全部细节均逐行核对自该 commit；核不到的内容在 §5.9 明确列出。</p>
+
+<h3>5.1 为什么是「一个 kernel」而不是「多 kernel + 多 stream」</h3>
+<ul>
+  <li><b>依赖粒度</b>：波级流水要求「某个 M-block 的 token 一收齐就开算」「某几个 L1 N-block 一算完，L2 对应的 K-block 立刻跟进」。这种<b>数据就绪级</b>的细粒度依赖，跨 kernel 只能靠 kernel 边界或 event 表达，粒度天然粗一个量级；单 kernel 内用全局计数器 + mbarrier 就能表达（§5.5）。</li>
+  <li><b>启动与编排开销</b>：小 batch 场景（RL rollout）每层要发 Dispatch、L1、Act、L2、Combine 多个 kernel 时，launch 间隙与 host 编排占比显著。V4 论文 §3.2 同期给出的 Host Codegen 把 host 侧校验从几十/几百微秒压到 1 微秒以内，动机相同——加速器越快，CPU 编排越显眼（p.17）。</li>
+  <li><b>资源静态划分</b>：单 kernel 内把线程划成通信 warp 与计算 warp，各自常驻、寄存器按需重分配，SM 资源在编译期就切好；多 stream 方案里通信 kernel 与 GEMM kernel 争抢 SM，重叠度不可控。</li>
+  <li><b>与 DualPipe 的分工</b>：DualPipe 是<b>训练侧</b>的双向流水调度，靠跨 micro-batch 的重叠藏通信（V3 基础设施章；V4 §3.4.2 仍在为 mHC 调整 DualPipe 1F1B，p.20）；MegaMoE 是<b>推理侧单层内部</b>的通信-计算融合。二者层次不同、可以共存：前者调度「层与层、micro-batch 与 micro-batch」，后者调度「一层之内的字节与 FLOPs」。</li>
+</ul>
+
+<h3>5.2 调用方式与对称缓冲：通信的地基</h3>
+<p>官方 README 的用法（<code>README.md:121-131</code>）：caller 把 FP8 激活、scale、top-k 索引与权重拷进对称缓冲，然后<b>一次调用</b>完成整个 MoE 层：</p>
+<pre><code class="language-python"># DeepGEMM README.md:121-131（main@09e7d8e）
+buffer = deep_gemm.get_symm_buffer_for_mega_moe_inference(
+    group, num_experts, num_max_tokens_per_rank, num_topk, hidden, intermediate_hidden,
+    mma_type='fp8xfp4',  # Or 'fp8xfp8'
+)
+l1, l2 = deep_gemm.transform_weights_for_mega_moe_inference(l1_weights, l2_weights)
+
+buffer.x[:num_tokens].copy_(x[0])
+buffer.x_sf[:num_tokens].copy_(x[1])
+buffer.topk_idx[:num_tokens].copy_(topk_idx)
+buffer.topk_weights[:num_tokens].copy_(topk_weights)
+deep_gemm.fp8_fp4_mega_moe_inference(y, l1, l2, buffer)</code></pre>
+<p>「对称缓冲」用 PyTorch 的 symmetric memory 分配并做跨 rank rendezvous——每个 rank 拿到同一块虚拟布局的本地副本与全体 peer 的指针映射：</p>
+<pre><code class="language-python"># deep_gemm/mega_moe/symmetric_buffer.py:36-45（main@09e7d8e）
+if group.size() == 1:
+    self.buffer = torch.empty(num_bytes, dtype=torch.int8, device='cuda')
+    self.handle = types.SimpleNamespace(buffer_ptrs=[self.buffer.data_ptr()])
+else:
+    assert symm_mem is not None, 'This PyTorch build does not support symmetric memory'
+    self.buffer = symm_mem.empty(num_bytes, dtype=torch.int8, device='cuda')
+    self.handle = symm_mem.rendezvous(self.buffer, group=group)
+self.buffer.zero_()
+group.barrier()
+torch.cuda.synchronize()</code></pre>
+<p>kernel 内所有跨卡访问都走 <code>sym_buffer.map(ptr, rank)</code>——把本地指针换算成 peer 的 NVLink 可直访地址。<b>全仓库 grep 不到 NVSHMEM/IBGDA</b>：开源推理版通信建立在 symmetric memory 的 NVLink P2P 直读直写上（scale-up 域）；这与 DeepEP 那类 NVSHMEM/IBGDA 路线是不同的技术选择。Python 侧还提供 <code>activation_clamp</code>、<code>fast_math</code>、<code>rms_weights/rms_eps</code> 等参数（<code>deep_gemm/mega_moe/inference.py:135-171</code>），分别对应论文的 SwiGLU Clamping、低成本激活提案与 V4.1 时代的融合 RMSNorm（README 新闻 2026.11.26「Mega MoE fused RMSNorm &amp; low-latency optimizations」）。</p>
+
+<h3>5.3 SM 内的 warp 角色划分：不是「通信 SM vs 计算 SM」</h3>
+<p>一个容易想错的点：MegaMoE <b>不是</b>把一部分 SM 划给通信、另一部分划给计算。开源 kernel 是 persistent 风格——<b>每个 SM 都跑同一个 kernel</b>，在 SM 内部按 warp 特化（<code>sm100_fp8_fp4_mega_moe_inference.cuh:353-1039</code> 的角色分支）。线程布局由 host 启发式钉死：Dispatch 128 线程 + MMA 侧 128 线程 + Epilogue 256 线程 = 每 CTA 512 线程，2-CTA cluster（<code>csrc/jit_kernels/heuristics/mega_moe_inference.hpp:219-221、126-127</code>）：</p>
+
+<div class="fig">
+<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MegaMoE kernel 的 warp 角色划分">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <defs>
+    <marker id="mm-warp" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <text x="450" y="26" font-size="13.5" font-weight="bold" text-anchor="middle" fill="#1e293b">每个 SM 上的同一个 mega-kernel：512 线程/CTA，2-CTA cluster，persistent 调度</text>
+  <rect x="24" y="48" width="270" height="230" rx="10" fill="#fdf0e0" stroke="#e8842c" stroke-width="1.5"/>
+  <text x="159" y="74" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#9a5416">Dispatch warps × 4</text>
+  <text x="159" y="92" font-size="10.5" text-anchor="middle" fill="#5a6272">128 线程 · 寄存器降配 48/96</text>
+  <text x="40" y="118" font-size="10.5" fill="#2a3040">· 统计 top-k → 每专家 token 数</text>
+  <text x="40" y="138" font-size="10.5" fill="#2a3040">· 跨卡发布计数 / 写源索引</text>
+  <text x="40" y="158" font-size="10.5" fill="#2a3040">· TMA 从远端 pull 激活+SF</text>
+  <text x="40" y="178" font-size="10.5" fill="#2a3040">· 写入本地 L1 ring buffer</text>
+  <text x="40" y="198" font-size="10.5" fill="#2a3040">· 拉满一个 BLOCK_M 即计数通知</text>
+  <text x="40" y="222" font-size="10.5" fill="#9a5416">· 尾部：清 workspace +</text>
+  <text x="40" y="240" font-size="10.5" fill="#9a5416">  跨 rank NVLink barrier</text>
+  <rect x="316" y="48" width="270" height="230" rx="10" fill="#e3ecfb" stroke="#2456c4" stroke-width="1.5"/>
+  <text x="451" y="74" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#163a86">MMA 侧 warps × 4</text>
+  <text x="451" y="92" font-size="10.5" text-anchor="middle" fill="#5a6272">128 线程 · 寄存器降配 40/88</text>
+  <text x="332" y="118" font-size="10.5" fill="#2a3040">· warp+0：TMA 加载激活 A+SFA</text>
+  <text x="332" y="138" font-size="10.5" fill="#2a3040">  （先等 l1_full_count 就绪）</text>
+  <text x="332" y="158" font-size="10.5" fill="#2a3040">· warp+1：TMA 加载权重 B+SFB</text>
+  <text x="332" y="178" font-size="10.5" fill="#2a3040">· warp+2：发射 tcgen05 UMMA</text>
+  <text x="332" y="198" font-size="10.5" fill="#2a3040">  （MXF8F6F4，2×1SM，仅 leader）</text>
+  <text x="332" y="218" font-size="10.5" fill="#2a3040">· warp+3：scheduler mainloop</text>
+  <text x="332" y="238" font-size="10.5" fill="#2a3040">  发布 L1/L2/共享专家任务</text>
+  <rect x="608" y="48" width="270" height="230" rx="10" fill="#e0f4ec" stroke="#1a9e6e" stroke-width="1.5"/>
+  <text x="743" y="74" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0f6b4a">Epilogue warps × 8</text>
+  <text x="743" y="92" font-size="10.5" text-anchor="middle" fill="#5a6272">256 线程 · 2 warpgroup · 寄存器 208/160</text>
+  <text x="624" y="118" font-size="10.5" fill="#2a3040">· L1 尾：TMEM→SwiGLU×权重</text>
+  <text x="624" y="138" font-size="10.5" fill="#2a3040">  →amax→FP8 cast→TMA store</text>
+  <text x="624" y="158" font-size="10.5" fill="#2a3040">· L2 尾：TMEM→BF16→直写</text>
+  <text x="624" y="178" font-size="10.5" fill="#2a3040">  远端 combine 槽（NVLink push）</text>
+  <text x="624" y="198" font-size="10.5" fill="#2a3040">· Combine：逐 token 收 6+1 槽</text>
+  <text x="624" y="218" font-size="10.5" fill="#2a3040">  FP32 归约（+可选 RMSNorm）</text>
+  <text x="624" y="238" font-size="10.5" fill="#2a3040">· 写最终输出 y</text>
+  <line x1="294" y1="160" x2="312" y2="160" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-warp)"/>
+  <line x1="586" y1="160" x2="604" y2="160" stroke="#64748b" stroke-width="1.5" marker-end="url(#mm-warp)"/>
+  <text x="450" y="300" font-size="10.5" text-anchor="middle" fill="#64748b">warp 间靠全局计数器（full/empty/mask）+ mbarrier + TMEM barrier 衔接，无 kernel 边界</text>
+  <rect x="24" y="318" width="854" height="52" rx="10" fill="#f4f7fd" stroke="#2456c4" stroke-dasharray="5,4"/>
+  <text x="451" y="340" font-size="12" font-weight="bold" text-anchor="middle" fill="#163a86">对称缓冲（torch symmetric memory，NVLink P2P 直访）</text>
+  <text x="451" y="360" font-size="10.5" text-anchor="middle" fill="#5a6272">输入 x/SF/topk · L1/L2 激活 ring buffer · 每 top-k 槽的 combine buffer · 计数器 workspace —— 全体 rank 同布局</text>
+</svg>
+</div>
+<p class="cap"><b>图 6</b>｜SM 内 warp 角色划分（依据 <code>sm100_fp8_fp4_mega_moe_inference.cuh:341-343</code> 寄存器配置、<code>:354/:776/:849/:912/:1032/:1039</code> 角色分支与 heuristics 线程数，main@09e7d8e）。寄存器重分配（<code>warpgroup_reg_dealloc/alloc</code>）让通信 warp 把寄存器让给 epilogue——这是「静态资源划分」的具体形态。SM100 的 2-CTA cluster 共享 Tensor Memory（TMEM），UMMA 以 2×1SM 模式发射。</p>
+
+<h3>5.4 Dispatch：pull-based 的三段式</h3>
+<p><b>第一段：计数与发布。</b>Dispatch warp 先扫本 rank 的 top-k 索引统计每专家 token 数，再用一个 64 位原子加（高 32 位计「已到 SM 数」、低 32 位计 token 数）汇总；<b>最后一个到达的 SM</b> 把该专家的总计数直接写到专家属主 rank 的对称缓冲里：</p>
+<pre><code class="language-cpp">// deep_gemm/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe_inference.cuh:388-402
+for (uint32_t expert_idx = thread_idx; expert_idx &lt; kNumExperts; expert_idx += kNumDispatchThreads) {
+    const uint64_t send_value = (1ull &lt;&lt; 32) | static_cast&lt;uint64_t&gt;(shared_storage.expert_token_count[expert_idx]);
+    const auto old_status = ptx::atomic_add(workspace.get_expert_send_count_ptr(expert_idx), send_value);
+    shared_storage.expert_token_count[expert_idx] = static_cast&lt;uint32_t&gt;(old_status);
+    if (static_cast&lt;uint32_t&gt;(old_status &gt;&gt; 32) == kNumSMs - 1) {
+        const auto dst_rank_idx = expert_idx / kNumExpertsPerRank, dst_local_expert_idx = expert_idx % kNumExpertsPerRank;
+        const auto expert_status = (1ull &lt;&lt; 32) | static_cast&lt;uint32_t&gt;(old_status + send_value);
+        ptx::st_relaxed_sys(
+            sym_buffer.map(workspace.get_expert_recv_count_ptr(sym_buffer.rank_idx, dst_local_expert_idx), dst_rank_idx),
+            expert_status);
+        ptx::red_add_relaxed_sys(
+            sym_buffer.map(workspace.get_expert_recv_count_sum_ptr(dst_local_expert_idx), dst_rank_idx),
+            expert_status);
+    }
+}</code></pre>
+<p><b>第二段：写源索引。</b>每个 token-专家对把自己的「源 token×topk 槽」编号写进属主 rank 的槽位（<code>:406-412</code>），这就是回传时寻址用的元数据。<b>第三段：拉数据。</b>属主 rank 的 dispatch warp 按专家顺序、round-robin 选源 rank，用 <b>TMA 1D load 直接从远端 peer 地址读</b>激活到 smem 暂存，再 TMA store 进本地 L1 ring buffer——这正是论文说的「each GPU actively reads activations from remote GPUs」（p.16）：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:467-487（节选：远端指针映射 + pull/store 两个 lambda）
+const auto src_base_ptr = sym_buffer.map(
+    buffer.input_token_buffer.get_data_buffer(src_token_idx).get_base_ptr(), stored_rank_idx);
+
+// Match the original single-token ring wait before issuing its chunks.
+if constexpr (kNumPullTokens == 1)
+    wait_ring_slot(stored_pool_token_idx);
+const auto issue_pull = [&amp;](const uint32_t chunk_idx, const uint32_t pull_token_idx, void* src_ptr) {
+    ptx::tma_load_1d(
+        pull_buffer.get_data_buffer(pull_token_idx).get_base_ptr(),
+        math::advance_ptr(src_ptr, chunk_idx * kNumBytesPerPull), pull_mbarrier, kNumBytesPerPull);
+};
+const auto issue_pull_store = [&amp;](const uint32_t chunk_idx, const uint32_t pull_token_idx) {
+    const auto dst_base_ptr = buffer.l1_token_buffer.get_data_buffer(stored_pool_token_idx % kNumRingTokens).get_base_ptr();
+    uint32_t chunk_phase = pull_mbarrier_phase ^ (chunk_idx &amp; 1u);
+    ptx::mbarrier_wait_and_flip_phase(pull_mbarrier, chunk_phase);
+    ptx::tma_store_1d(
+        math::advance_ptr(dst_base_ptr, chunk_idx * kNumBytesPerPull),
+        pull_buffer.get_data_buffer(pull_token_idx).get_base_ptr(), kNumBytesPerPull);
+    cute::tma_store_arrive();
+    ptx::tma_store_wait&lt;0&gt;();
+};</code></pre>
+<p>几个可核实的细节：h=7168 的 FP8 token 被切成 <b>2 个 3584 B 的 chunk</b> 拉取（<code>csrc/jit_kernels/heuristics/mega_moe.hpp:24</code>）；SF 与路由权重由 lane 协作顺带拉回；每个 token 落位时记录 <code>TokenSrcMetadata(源rank, 源token, topk槽)</code>（<code>:548-549</code>）；一个 BLOCK_M 块的最后一个 token 负责把 padding 一并计入 <code>l1_full_count</code>（<code>:578-582</code>）——<b>这个计数器就是「计算可以开始了」的信号</b>。</p>
+
+<h3>5.5 就绪即算：M-block 级依赖与 L1→L2 位掩码</h3>
+<p>计算侧的 TMA-load warp 拿到 Linear1 任务后，先自旋等待该 M-block 的 token 全部落位：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:803-807
+if (task_info.block_phase == mega_moe::inference::BlockPhase::Linear1) {
+    const auto ptr = workspace.get_l1_full_count_ptr(block_idx);
+    const auto num_expected_tokens = BLOCK_M * (pool_block_idx / kNumRingBlocks + 1);
+    while (ptx::ld_acq(ptr) != num_expected_tokens);
+    ptx::fence_async_global();</code></pre>
+<p>这就是论文「波内通信完成即开算」在开源推理 kernel 里的形态——粒度比专家波更细：<b>一个 BLOCK_M token 块收齐即可开算</b>，不必等整个专家、更不必等整个波。L1 与 L2 之间也不是整块串行：每个 L1 N-block 完成时用原子 XOR 翻转位掩码中自己的位，L2 的每个 K-block 只等喂它的那几位：</p>
+<pre><code class="language-cpp">// deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh:164-177
+CUTLASS_DEVICE static void arrive(const uint64_t* mask_ptr, const uint32_t&amp; n_block_idx) {
+    ptx::red_xor_rel(mask_ptr, 1ull &lt;&lt; n_block_idx);
+}
+
+// Re-read the mask only when the K block is not fed yet
+CUTLASS_DEVICE void wait(const uint32_t&amp; k_block_idx) {
+    const auto k_block_mask = ((1ull &lt;&lt; kNumL1BlockNsPerL2KBlock) - 1) &lt;&lt; (k_block_idx * kNumL1BlockNsPerL2KBlock);
+    if (pending_mask &amp; k_block_mask) {
+        do {
+            pending_mask = ptx::ld_acq_gpu(mask_ptr) ^ expected_mask;
+        } while (pending_mask &amp; k_block_mask);
+        ptx::fence_async_global();
+    }
+}</code></pre>
+<p>配套机制还有三件（均可在源码定位）：① <b>ring buffer</b>：L1/L2 激活缓冲只留「活跃 M-block +  warmup 波 + 余量」的容量（<code>scheduler/mega_moe/inference.cuh:49-88</code>），full/empty 计数器做生产者-消费者回收；② <b>L1 warmup 波</b>：调度器先垫若干 L1 波再放 L2 任务，避免 L1↔L2 互相等待死锁（<code>:17-46</code>）；③ <b>双 locality domain 工作窃取</b>：SM100 双 die 各为一个 domain，任务队列空闲时跨域窃取，任务太少时禁用以免跨 die 延迟（<code>:236-241</code>，<code>kNumDeviceLocalityDomains = 2</code> 见 <code>common/types.cuh:58</code>）。</p>
+<div class="infer">论文的「专家波」与开源 kernel 的「M-block 就绪 + GEMM 任务波」是同一思想在不同粒度上的实现：前者是调度模型的描述单位，后者是推理 kernel 的就绪单位。二者的对应关系是我的解读——论文未描述 kernel 内部结构，源码注释也未引用「expert wave」一词；scheduler 里的 wave 指 GEMM 任务波（L1 warmup waves），不要与论文的专家波混为一谈。</div>
+
+<h3>5.6 L1 epilogue：SwiGLU、权重前置与 FP8 Cast 一气呵成</h3>
+<p>UMMA 的 FP32 累加结果躺在 TMEM 里，epilogue warp 取出后直接做 SwiGLU——注意最后一行：<b>top-k 路由权重在这里就乘进去了</b>：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:1183-1196
+// SwiGLU
+auto gate = ptx::cvt_bf16x2_to_fp32x2(bf16_gate);
+const auto neg_gate_exp = kFastMath ?
+    math::fast_exp_ftz(make_float2(-gate.x, -gate.y)) :
+    make_float2(expf(-gate.x), expf(-gate.y));
+const auto denom = __fadd2_rn({1.0f, 1.0f}, neg_gate_exp);
+if constexpr (kFastMath) {
+    gate = __fmul2_rn(gate, {math::fast_rcp(denom.x), math::fast_rcp(denom.y)});
+} else {
+    gate = {gate.x / denom.x, gate.y / denom.y};
+}
+const auto up = ptx::cvt_bf16x2_to_fp32x2(bf16_up);
+activation_values[i][k] = __fmul2_rn(__fmul2_rn(gate, up), weights);</code></pre>
+<p>随后逐 1×32 块归约 amax、算 UE8M0 scale、cast 成 FP8 E4M3，STSM 进 smem 再 TMA store 到 L2 激活 ring（<code>:1198-1290</code>）：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:1239-1242
+// Cast
+const float2 upper = __fmul2_rn(activation_values[i][0], sf_inv);
+const float2 lower = __fmul2_rn(activation_values[i][1], sf_inv);
+const auto fp8x4_values = __nv_fp8x4_e4m3(make_float4(upper.x, upper.y, lower.x, lower.y));</code></pre>
+<p>这一段与论文图 5c 的图例「<b>SwiGLU + FP8 Cast</b>」逐字对应——L2 GEMM 吃的是 FP8 激活。两处呼应论文的观察：① <code>kFastMath</code> 用快速 exp/倒数替代精确指令，正是 p.16「激活函数的 exp/除法会卡住 GEMM 流水」提案的工程回应（论文甚至建议未来干脆换掉 SwiGLU）；② <code>kActivationClamp</code>（<code>:1178-1181</code>）对应 V4 的 SwiGLU Clamping 稳定化手段。gate/up 权重在 host 侧按粒度 8 交错（<code>deep_gemm/mega_moe/inference.py:97-111</code>），使 SwiGLU 的两路操作数在 TMEM 里相邻，epilogue 无需跨块搬运。</p>
+
+<h3>5.7 Combine：push 回传 + FP32 归约 + 可选 RMSNorm</h3>
+<p>L2 epilogue 把 FP32 累加值转 BF16 后，<b>不经过任何本地中转，直接写远端</b>——按 §5.4 存下的元数据找到源 rank、源 token、top-k 槽，一条 16 字节 store 跨 NVLink 落位：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:1410-1416
+// Write into remote
+const auto dst_token = buffer.combine_token_buffer.get_rank_buffer(dst_topk_idx)
+                       .get_data_buffer(dst_token_idx);
+const auto dst_ptr = math::advance_ptr&lt;float4&gt;(
+    dst_token.get_base_ptr(),
+    n_idx * static_cast&lt;uint32_t&gt;(sizeof(nv_bfloat16)) + (lane_idx % 16) * static_cast&lt;uint32_t&gt;(sizeof(float4)));
+*sym_buffer.map(dst_ptr, dst_rank_idx) = packed;</code></pre>
+<p>所以完整图景是：<b>Dispatch 用 pull（入站读），Combine 用 push（出站写）</b>——两个方向在全双工互连上天然并发，这正是图 3/模拟器把通信画成两条流水的依据。全部 L2 写完后，epilogue warp 经 grid sync + 跨 rank 就绪计数，转入归约：每个 warp 认领若干 token，逐槽 TMA load 回 BF16 贡献（双 stage 预取），在 FP32 寄存器里累加：</p>
+<pre><code class="language-cpp">// sm100_fp8_fp4_mega_moe_inference.cuh:1549-1558
+// Accumulate
+combine_load_barriers[load_stage_idx]-&gt;wait(combine_phase);
+#pragma unroll
+for (uint32_t j = 0; j &lt; kNumUint4PerLane; ++ j) {
+    const auto uint4_values = combine_load_buffer[load_stage_idx][j * 32 + lane_idx];
+    const auto bf16_values = reinterpret_cast&lt;const nv_bfloat162*&gt;(&amp;uint4_values);
+    #pragma unroll
+    for (uint32_t l = 0; l &lt; kNumElemsPerUint4; ++ l)
+        ptx::accumulate(reduced[j * kNumElemsPerUint4 + l], bf16_values[l]);
+}</code></pre>
+<p>共享专家的输出作为第 topk+1 个槽<b>最先</b>被累加（<code>:1504-1522</code>，共享槽优先）；因为权重已在 L1 epilogue 乘过，这里就是纯求和。可选的 <code>kWithRMSNorm</code> 分支在归约后直接做 FP32 RMSNorm 再写 y（<code>:1564-1620</code>）——把 MoE 层后的 norm 也吸进 kernel，这是 README 2026.11.26 新闻「fused RMSNorm」的实体。kernel 收尾由 dispatch warp 清理计数器并做跨 rank NVLink barrier（<code>:700-775</code>），保证下一次调用从干净状态开始。</p>
+
+<h3>5.8 与既有报告的关系：FP4 GEMM 的底座</h3>
+<p>MegaMoE 的 GEMM 内核复用 DeepGEMM 的 SM100 MXFP8FP4 路径（UMMA <code>SM100_MMA_MXF8F6F4_2x1SM_SS</code>，SF 经 UTCCP 拷入 TMEM，<code>:986-1015</code>）；Hopper 侧的 warp 特化 + mbarrier 流水基础见 <a href="../deepgemm/deepgemm-hopper-fp8.html">DeepGEMM Hopper FP8 全细节</a>，mbarrier/arrive-wait 语义见 <a href="../misc/mbarrier.html">mbarrier 全解</a>。本篇不重复这些内容，只强调一点：<b>MegaMoE 不是「GEMM 库 + 通信库的拼接」，而是把通信 warp 直接焊进 GEMM 的 warp 特化体系</b>——dispatch warp 与 TMA/UMMA/epilogue warp 共享同一套 smem、 barrier 与寄存器预算。</p>
+
+<h3>5.9 未开源 / 未核实的部分（明确边界）</h3>
+<ul>
+  <li><b>Ascend NPU 版</b>：论文称在 NVIDIA GPU 与 HUAWEI Ascend NPU 双平台验证（p.16），Ascend 实现不在 DeepGEMM 仓库中，未核实。</li>
+  <li><b>跨节点（scale-out）路径</b>：开源 sm100 推理 kernel 的通信全部走 symmetric memory 的 NVLink P2P 直访；仓库中无 NVSHMEM/IBGDA/RDMA 代码（grep 核实为空）。论文泛指的「inter-node communication」在该 kernel 中如何覆盖（如 NVL72 大域 vs 跨域 RDMA 组合）未核实。</li>
+  <li><b>训练侧 MegaMoE</b>：当前仓库只有推理版（fp8_fp4 / bf16 两个 inference kernel）；训练侧融合实现未开源。heuristics 注释提到「Share the common byte configurations across training, inference and ring sizing」（<code>mega_moe.hpp:9</code>），说明训练版存在过/存在于内部，但本次无法核对。</li>
+  <li><b>PR #304 原始版与当前 main 的差异</b>：论文脚注指向 PR #304，本文核对的是 main@09e7d8e 的 <code>mega_moe_inference</code> 系列文件；两者间的演进（如 fused RMSNorm 为 2026.11.26 新增）未逐 commit 核对。</li>
+  <li><b>生产波数策略与实测配置</b>：论文未给出每波专家数、波数选择算法，以及 1.50–1.73×/1.96× 对应的硬件、batch、EP 规模；1.42×/1.92× 的 profiling 比例亦未公开。</li>
+</ul>
+
+<h2 id="s6">6. 效果与边界：数字、场景与 V4.1 的变化</h2>
+
+<h3>6.1 论文数字总表（全部核对自 PDF 原文）</h3>
+<table>
+  <tr><th>数字</th><th>口径</th><th>出处</th></tr>
+  <tr><td>通信总时长 &lt; 计算总时长</td><td>单层 MoE profiling，方案前提</td><td>p.15 §3.1</td></tr>
+  <tr><td>Comet 理论加速 1.42×</td><td>V4-Flash 架构配置，图 5b</td><td>p.15 图 5</td></tr>
+  <tr><td>MegaMoE 理论加速 1.92×</td><td>V4-Flash 架构配置，图 5c（3 波示意）</td><td>p.15 图 5</td></tr>
+  <tr><td>通用推理实测 1.50–1.73×</td><td>对比强非融合基线；NVIDIA GPU + Ascend NPU 双平台验证</td><td>p.16</td></tr>
+  <tr><td>RL rollout / 高速 agent 服务最高 1.96×</td><td>延迟敏感场景</td><td>p.16</td></tr>
+  <tr><td>\(C/B \le 2d = 6144\) FLOPs/Byte</td><td>V4-Pro（d=3072）；每 GBps 隐藏 6.1 TFLOP/s</td><td>p.16</td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MegaMoE 相关加速数字对比">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <text x="20" y="26" font-size="13" font-weight="bold" fill="#1e293b">加速比一览（基线 = 1.0×；理论值与实测值口径不同，分开画）</text>
+  <line x1="220" y1="44" x2="220" y2="252" stroke="#8a93a6" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="220" y="270" font-size="10.5" text-anchor="middle" fill="#64748b">1.0×（非融合基线）</text>
+  <line x1="520" y1="44" x2="520" y2="252" stroke="#d5dbe6" stroke-width="1"/>
+  <text x="520" y="270" font-size="10.5" text-anchor="middle" fill="#8a93a6">1.5×</text>
+  <line x1="820" y1="44" x2="820" y2="252" stroke="#d5dbe6" stroke-width="1"/>
+  <text x="820" y="270" font-size="10.5" text-anchor="middle" fill="#8a93a6">2.0×</text>
+
+  <text x="20" y="72" font-size="11.5" fill="#2a3040">Comet（理论，V4-Flash）</text>
+  <rect x="220" y="56" width="252" height="24" fill="#f7c98f" stroke="#e8842c"/>
+  <text x="482" y="73" font-size="11.5" font-weight="bold" fill="#9a5416">1.42×</text>
+
+  <text x="20" y="122" font-size="11.5" fill="#2a3040">MegaMoE（理论，V4-Flash）</text>
+  <rect x="220" y="106" width="552" height="24" fill="#9db8e8" stroke="#2456c4"/>
+  <text x="782" y="123" font-size="11.5" font-weight="bold" fill="#163a86">1.92×</text>
+
+  <text x="20" y="172" font-size="11.5" fill="#2a3040">通用推理（实测区间）</text>
+  <rect x="300" y="156" width="138" height="24" fill="#8fd4b8" stroke="#1a9e6e"/>
+  <line x1="300" y1="150" x2="300" y2="186" stroke="#0f6b4a" stroke-width="1.5"/>
+  <line x1="438" y1="150" x2="438" y2="186" stroke="#0f6b4a" stroke-width="1.5"/>
+  <text x="448" y="173" font-size="11.5" font-weight="bold" fill="#0f6b4a">1.50–1.73×</text>
+
+  <text x="20" y="222" font-size="11.5" fill="#2a3040">RL rollout / agent（实测最高）</text>
+  <rect x="220" y="206" width="576" height="24" fill="#1a9e6e" opacity="0.85"/>
+  <text x="802" y="223" font-size="11.5" font-weight="bold" fill="#0f6b4a">最高 1.96×</text>
+</svg>
+</div>
+<p class="cap"><b>图 7</b>｜论文 §3.1 全部加速数字（p.15–16）。理论值（1.42×/1.92×）按 V4-Flash 架构配置评估；实测值（1.50–1.73×、最高 1.96×）对比强非融合基线，在 NVIDIA GPU 与 HUAWEI Ascend NPU 上验证。横轴 1.0× 起点为虚线基线。</p>
+
+<h3>6.2 为什么 RL rollout 收益最大</h3>
+<p>论文点名波级调度「speeds up the performance on extreme cases such as RL rollout, which usually encounters <b>long-tail small batches</b>」（p.15–16）。机理链条：RL rollout 的生成批次长尾且小 → 每专家分到的 token 极少 → 分组 GEMM 的 batch 小、计算段短，通信延迟与 kernel 启动间隙在总时长里占比飙升 → 逐层同步与粗粒度重叠的「裸露头尾」被放大。MegaMoE 的两手正好对症：波级流水把通信摊进持续的计算流（小 batch 下计算总量虽小，但通信也按同比例变小，判据 \(2d\) 与 batch 无关）；单 kernel 融合消灭了多 kernel 的启动间隙。<span class="infer">「启动间隙占比在小 batch 下放大」这一环是我的推断——论文只给了 long-tail small batches 的定性描述与 1.96× 的结果，未分解收益来源。</span></p>
+
+<h3>6.3 V4.1 的变化：Mega-MoE 进入「个位数 kernel」时代</h3>
+<p>V4.1-Flash 论文（p.18–19）把 Mega-MoE 与 Mega-Gate、Mega-mHC 并列为 DeepGEMM 融合内核家族：配合 FlashMLA 的 fused-RoPE-attention-RoPE-cast、TileKernels 与 DeepSelect 的 TopK，<b>CSA2 Reuse Mode 的层 prefill 只需 15 个 kernel、decode 只需 11 个</b>。MoE 配置变为 384 路由专家、中间维 2304（p.22）——判据相应变为 \(2d = 4608\) FLOPs/Byte（用 §2 计算器切到 V4.1 预设即可看到）。开源侧的对应演进是 README 2026.11.26 的「Mega MoE fused RMSNorm &amp; low-latency optimizations」：把层后 RMSNorm 吸进 combine 归约（§5.7 的 <code>kWithRMSNorm</code> 分支），进一步减少 kernel 数与激活读写。<span class="infer">「fused RMSNorm 服务于 V4.1 的少 kernel 部署」是时间线与功能上的合理对应（推断）；V4.1 论文未逐一点名 Mega-MoE 相对 V4 版的具体改动。</span></p>
+
+<h3>6.4 事实与推断的边界（汇总）</h3>
+<table>
+  <tr><th>类别</th><th>内容</th></tr>
+  <tr><td><b>论文证实</b></td><td>四阶段分解与 profiling 前提；波定义与稳态三并发；图 5a/b/c 含义与 1.42×/1.92×（V4-Flash 理论）；1.50–1.73×/最高 1.96×（实测，双平台）；6hd/3h 推导与 C/B≤2d=6144；pull-based dispatch；功耗与激活函数提案；MegaMoE 开源为 DeepGEMM 组件（PR #304）</td></tr>
+  <tr><td><b>源码证实</b>（main@09e7d8e）</td><td>symmetric memory（无 NVSHMEM/IBGDA）；512 线程 warp 特化与寄存器重分配；pull dispatch / push combine；M-block 就绪计数与 L1→L2 位掩码；ring buffer、warmup 波、双 domain 工作窃取；权重在 L1 epilogue 前置；FP8 cast（UE8M0，1×32）；共享专家同 kernel；FP32 combine 归约 + 可选 RMSNorm；block_m 启发式</td></tr>
+  <tr><td><b>本文推断</b>（均已就地标注）</td><td>判据的稳态口径局限；波数-效率线性惩罚模型；「专家波 ↔ M-block 就绪」的粒度对应；RL rollout 收益中启动间隙一环；fused RMSNorm 与 V4.1 的对应；图 1/3 与模拟器的时间比例均为示意</td></tr>
+  <tr><td><b>未核实</b></td><td>Ascend 实现；跨节点 RDMA 路径；训练侧 kernel；PR #304 与 main 的逐 commit 差异；生产波数策略与实测硬件/batch 配置</td></tr>
+</table>
+
+<h2 id="refs">参考来源</h2>
+<ol class="refs">
+  <li>DeepSeek-AI. <i>DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence</i>. arXiv:2606.19348. 本地归档 <code>paper/deepseek_v4.pdf</code>。本文依据：§2.1（p.7，√Softplus/去节点限制/Hash）、§3.1（p.15–16，图 5，判据与加速数字）、§3.2（p.17，Host Codegen）、§3.4.2（p.20，DualPipe）、§4.2.1（p.24–25，模型配置）、p.5（FP4 路由专家）。</li>
+  <li>DeepSeek-AI. <i>DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression</i>. 本地归档 <code>paper/deepseek_v41.pdf</code>。本文依据：§3.2（p.18–19，融合内核家族与 15/11 kernel）、p.22（384 专家/中间维 2304）。</li>
+  <li>deepseek-ai/DeepGEMM. <a href="https://github.com/deepseek-ai/DeepGEMM">github.com/deepseek-ai/DeepGEMM</a>，main@<code>09e7d8e</code>（2026-12-11 抓取）。本文核对文件：<code>README.md</code>、<code>deep_gemm/mega_moe/{inference,symmetric_buffer}.py</code>、<code>deep_gemm/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe_inference.cuh</code>、<code>deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh</code>、<code>deep_gemm/include/deep_gemm/comm/barrier.cuh</code>、<code>csrc/jit_kernels/heuristics/{mega_moe,mega_moe_inference}.hpp</code>、<code>tests/test_mega_moe_inference.py</code>。原始出处：<a href="https://github.com/deepseek-ai/DeepGEMM/pull/304">PR #304</a>（论文脚注）、<a href="https://github.com/deepseek-ai/DeepGEMM/pull/316">PR #316</a>（README benchmark）。</li>
+  <li>Zhang et al. <i>Comet: Fine-grained Computation-Communication Overlapping for Mixture-of-Experts</i>. arXiv:2502.19811（V4 论文引用 Zhang et al., 2025b；本文仅转述 V4 论文对其的描述与对比数字，未读原文）。</li>
+  <li>本站相关报告：<a href="deepseek-moe.html">DeepSeek MoE 进化史</a>（§5.2 重叠调度概述、§4 门控代码走读，其引用官方 inference/model.py）；<a href="../moe/moe-t3-v4.html">MoE 五讲·第 3 讲</a>；<a href="../deepseek-v41/deepseek-v41-t3-extensions.html">V4.1 第 3 讲</a>；<a href="../deepgemm/deepgemm-hopper-fp8.html">DeepGEMM Hopper FP8</a>；<a href="../misc/mbarrier.html">mbarrier 全解</a>。</li>
+</ol>
+
+<footer>生成于 2026-12-11 · paper-research 工作流 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 事实依据：paper/deepseek_v4.pdf §3.1（p.15–16，图 5）与 p.5/7/17/20/24–25；paper/deepseek_v41.pdf p.18–19/22；DeepGEMM main@09e7d8e（2026-12-11 抓取，代码片段均注明 文件:行号）· 推断处已逐条标注（黄色虚线框与行内「推断」），未核实项见 §5.9 · 模拟器与 roofline 为教学示意模型，非论文实测复现</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+
+  /* ================= 三模式甘特模拟器 ================= */
+  var P = { waves: 4, D: 60, T: 100, K: 60, pen: 2, speed: 1, focus: 'all', playing: false, t: 0 };
+  var cv = $('sim-canvas'), ctx = cv.getContext('2d');
+  var rafId = null, lastTs = null, sched = null;
+  var C = {
+    disp: '#e8842c', dispFill: '#f7c98f', dispText: '#7a4a12',
+    comp: '#2456c4', compFill: '#9db8e8', compText: '#12295e',
+    act: '#7c3aed', actFill: '#efe7fd', actText: '#5b21b6',
+    comb: '#1a9e6e', combFill: '#8fd4b8', combText: '#0c4a34',
+    idle: '#eef1f6', idleLine: '#d5dbe6', ink: '#1a1f2e', muted: '#5a6272'
+  };
+
+  function blk(s, e, label, kind) { return { s: s, e: e, label: label, kind: kind }; }
+
+  function overlapLen(a, b) {
+    var total = 0;
+    for (var i = 0; i < a.length; i++) for (var j = 0; j < b.length; j++) {
+      var lo = Math.max(a[i].s, b[j].s), hi = Math.min(a[i].e, b[j].e);
+      if (hi > lo) total += hi - lo;
+    }
+    return total;
+  }
+
+  function build() {
+    var D = P.D, T = P.T, K = P.K, N = P.waves;
+    /* --- 逐层同步 --- */
+    var nComm = [blk(0, D, 'Dispatch', 'disp'), blk(D + T, D + T + K, 'Combine', 'comb')];
+    var nComp = [blk(D, D + 0.6 * T, 'Linear-1', 'comp'), blk(D + 0.6 * T, D + 0.68 * T, 'Act', 'act'), blk(D + 0.68 * T, D + T, 'Linear-2', 'comp')];
+    var naive = {
+      title: '（a）逐层同步：全串行', rows: [{ name: '通信', blocks: nComm }, { name: '计算', blocks: nComp }],
+      makespan: D + T + K, hidden: 0, phases: null
+    };
+    /* --- Comet：固定两段，Dispatch↔L1、L2↔Combine 两个重叠窗口 --- */
+    var d2 = D / 2, k2 = K / 2, l1 = 0.34 * T, l2 = 0.16 * T;
+    var cIn = [blk(0, d2, 'D1', 'disp'), blk(d2, 2 * d2, 'D2', 'disp')];
+    var cComp = [
+      blk(d2, d2 + l1, 'L1·Act ①', 'comp'), blk(d2 + l1, d2 + 2 * l1, 'L1·Act ②', 'comp'),
+      blk(d2 + 2 * l1, d2 + 2 * l1 + l2, 'L2 ①', 'comp'), blk(d2 + 2 * l1 + l2, d2 + T, 'L2 ②', 'comp')
+    ];
+    var k1s = d2 + 2 * l1 + l2;
+    var cOut = [blk(k1s, k1s + k2, 'K1', 'comb'), blk(Math.max(d2 + T, k1s + k2), Math.max(d2 + T, k1s + k2) + k2, 'K2', 'comb')];
+    var comet = {
+      title: '（b）Comet：两段部分重叠', rows: [{ name: '通信-入', blocks: cIn }, { name: '计算', blocks: cComp }, { name: '通信-出', blocks: cOut }],
+      makespan: cOut[1].e, hidden: overlapLen(cIn.concat(cOut), cComp) / (D + K), phases: null
+    };
+    /* --- MegaMoE：N 波，入/出两条通信流水 + 计算流水 --- */
+    var dw = D / N, kw = K / N, cw = (T / N) * (1 + (P.pen / 100) * (N - 1));
+    var mIn = [], mComp = [], mOut = [], prevC = 0, prevK = 0;
+    for (var i = 0; i < N; i++) {
+      mIn.push(blk(i * dw, (i + 1) * dw, 'W' + (i + 1), 'disp'));
+      var cs = Math.max((i + 1) * dw, prevC);
+      mComp.push(blk(cs, cs + cw, 'W' + (i + 1) + ' 计算', 'comp'));
+      prevC = cs + cw;
+      var ks = Math.max(prevC, prevK);
+      mOut.push(blk(ks, ks + kw, 'W' + (i + 1), 'comb'));
+      prevK = ks + kw;
+    }
+    var mega = {
+      title: '（c）MegaMoE：' + N + ' 波流水', rows: [{ name: '通信-入', blocks: mIn }, { name: '计算', blocks: mComp }, { name: '通信-出', blocks: mOut }],
+      makespan: prevK, hidden: overlapLen(mIn.concat(mOut), mComp) / (D + K),
+      phases: { fillEnd: mComp[0].s, steadyEnd: prevC, drainEnd: prevK }
+    };
+    var maxSpan = Math.max(naive.makespan, comet.makespan, mega.makespan);
+    return { naive: naive, comet: comet, mega: mega, maxSpan: maxSpan };
+  }
+
+  /* ---------- 绘制 ---------- */
+  var GUT = 92, RIGHT = 18, ROW_H = 24, ROW_GAP = 7, TITLE_H = 26, PANEL_GAP = 16;
+  function panelH(p) { return TITLE_H + p.rows.length * (ROW_H + ROW_GAP) + 10; }
+
+  function draw() {
+    if (!sched) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = cv.clientWidth || 860;
+    var panels = [sched.naive, sched.comet, sched.mega];
+    var cssH = 16;
+    panels.forEach(function (p) { cssH += panelH(p) + PANEL_GAP; });
+    cssH += 26;
+    if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+      cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+      cv.style.height = cssH + 'px';
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cssW, cssH);
+    var plotW = cssW - GUT - RIGHT;
+    var scale = plotW / sched.maxSpan;
+    var y = 12;
+    var keys = ['naive', 'comet', 'mega'];
+    for (var pi = 0; pi < panels.length; pi++) {
+      var p = panels[pi], key = keys[pi];
+      var dim = (P.focus !== 'all' && P.focus !== key);
+      ctx.globalAlpha = dim ? 0.32 : 1;
+      ctx.fillStyle = C.ink; ctx.font = 'bold 12px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(p.title, 10, y + 14);
+      var bodyY = y + TITLE_H;
+      /* MegaMoE 阶段底色 */
+      if (p.phases) {
+        var ph = p.phases;
+        var bands = [
+          { s: 0, e: ph.fillEnd, c: 'rgba(232,132,44,0.10)', t: '填充' },
+          { s: ph.fillEnd, e: ph.steadyEnd, c: 'rgba(36,86,196,0.07)', t: '稳态' },
+          { s: ph.steadyEnd, e: ph.drainEnd, c: 'rgba(26,158,110,0.10)', t: '排空' }
+        ];
+        bands.forEach(function (b) {
+          var x0 = GUT + b.s * scale, w = (b.e - b.s) * scale;
+          if (w <= 0) return;
+          ctx.fillStyle = b.c; ctx.fillRect(x0, bodyY - 4, w, p.rows.length * (ROW_H + ROW_GAP) + 4);
+          if (w > 34) {
+            ctx.fillStyle = C.muted; ctx.font = '10px "PingFang SC","Microsoft YaHei",sans-serif';
+            ctx.textAlign = 'center'; ctx.fillText(b.t, x0 + w / 2, bodyY + 8); ctx.textAlign = 'left';
+          }
+        });
+      }
+      for (var ri = 0; ri < p.rows.length; ri++) {
+        var row = p.rows[ri], ry = bodyY + ri * (ROW_H + ROW_GAP) + (p.phases ? 12 : 0);
+        ctx.fillStyle = C.muted; ctx.font = '11px "PingFang SC","Microsoft YaHei",sans-serif';
+        ctx.fillText(row.name, 10, ry + 16);
+        /* 空闲底轨 */
+        ctx.fillStyle = C.idle; ctx.fillRect(GUT, ry, plotW, ROW_H);
+        ctx.strokeStyle = C.idleLine; ctx.lineWidth = 1; ctx.strokeRect(GUT + 0.5, ry + 0.5, plotW - 1, ROW_H - 1);
+        row.blocks.forEach(function (b) {
+          var x0 = GUT + b.s * scale, w = Math.max((b.e - b.s) * scale, 1.5);
+          var fill = C[b.kind + 'Fill'] || C.compFill, stroke = C[b.kind] || C.comp, txt = C[b.kind + 'Text'] || C.compText;
+          ctx.fillStyle = fill; ctx.fillRect(x0, ry, w, ROW_H);
+          ctx.strokeStyle = stroke; ctx.strokeRect(x0 + 0.5, ry + 0.5, w - 1, ROW_H - 1);
+          /* 进行中高亮 */
+          if (P.t >= b.s && P.t < b.e && !dim) {
+            ctx.strokeStyle = '#b3261e'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, ry + 1, w - 2, ROW_H - 2); ctx.lineWidth = 1;
+          }
+          if (w > 30) {
+            ctx.fillStyle = txt; ctx.font = '10px "PingFang SC","Microsoft YaHei",sans-serif';
+            ctx.textAlign = 'center';
+            var label = b.label;
+            while (label.length > 1 && ctx.measureText(label).width > w - 6) label = label.slice(0, -1);
+            ctx.fillText(label, x0 + w / 2, ry + 16);
+            ctx.textAlign = 'left';
+          }
+        });
+      }
+      y += panelH(p) + (p.phases ? 12 : 0) + PANEL_GAP;
+      ctx.globalAlpha = 1;
+    }
+    /* 时间轴 */
+    ctx.strokeStyle = '#8a93a6'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(GUT, y + 2); ctx.lineTo(cssW - RIGHT, y + 2); ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10px "PingFang SC","Microsoft YaHei",sans-serif';
+    for (var tk = 0; tk <= 4; tk++) {
+      var tv = sched.maxSpan * tk / 4, tx = GUT + tv * scale;
+      ctx.beginPath(); ctx.moveTo(tx, y + 2); ctx.lineTo(tx, y + 7); ctx.stroke();
+      ctx.textAlign = tk === 0 ? 'left' : (tk === 4 ? 'right' : 'center');
+      ctx.fillText(Math.round(tv), tx, y + 19);
+    }
+    ctx.textAlign = 'left';
+    /* 播放头 */
+    var px = GUT + Math.min(P.t, sched.maxSpan) * scale;
+    ctx.strokeStyle = '#b3261e'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(px, 10); ctx.lineTo(px, y + 2); ctx.stroke();
+    ctx.fillStyle = '#b3261e';
+    ctx.beginPath(); ctx.moveTo(px - 5, 6); ctx.lineTo(px + 5, 6); ctx.lineTo(px, 13); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 1;
+  }
+
+  /* ---------- 统计与状态 ---------- */
+  function fmt(x) { return (Math.round(x * 10) / 10).toString(); }
+  function updateStats() {
+    var base = sched.naive.makespan;
+    [['naive', sched.naive], ['comet', sched.comet], ['mega', sched.mega]].forEach(function (pair) {
+      var key = pair[0], m = pair[1];
+      $('ms-' + key).textContent = fmt(m.makespan);
+      $('sp-' + key).textContent = (base / m.makespan).toFixed(2) + '×';
+      $('hd-' + key).textContent = Math.round(m.hidden * 100) + '%';
+      $('card-' + key).classList.toggle('focus', P.focus === key || (P.focus === 'all' && key === 'mega'));
+    });
+  }
+  function updateLive() {
+    $('sim-time').textContent = fmt(P.t);
+    var chip = $('sim-phase'), ph = sched.mega.phases;
+    var label, bg, fg;
+    if (P.t <= 0) { label = '未开始'; bg = 'var(--idle)'; fg = 'var(--muted)'; }
+    else if (P.t < ph.fillEnd) { label = '填充'; bg = 'var(--disp-soft)'; fg = 'var(--disp-deep)'; }
+    else if (P.t < ph.steadyEnd) { label = '稳态'; bg = 'var(--comp-soft)'; fg = 'var(--comp-deep)'; }
+    else if (P.t < ph.drainEnd) { label = '排空'; bg = 'var(--comb-soft)'; fg = 'var(--comb-deep)'; }
+    else { label = '完成'; bg = 'var(--comb-soft)'; fg = 'var(--comb-deep)'; }
+    chip.textContent = label; chip.style.background = bg; chip.style.color = fg;
+  }
+  function rebuild() {
+    sched = build();
+    P.t = 0; lastTs = null;
+    updateStats(); updateLive(); draw();
+    if (P.playing && rafId == null) rafId = requestAnimationFrame(tick);
+  }
+
+  /* ---------- 单循环动画 ---------- */
+  function tick(ts) {
+    rafId = null;
+    if (!P.playing) { lastTs = null; return; }
+    if (lastTs == null) lastTs = ts;
+    var dt = Math.min((ts - lastTs) / 1000, 0.1);
+    lastTs = ts;
+    P.t += dt * 40 * P.speed;
+    if (P.t >= sched.maxSpan) {
+      P.t = sched.maxSpan; P.playing = false;
+      $('sim-play').textContent = '▶ 播放';
+      updateLive(); draw();
+      return;
+    }
+    updateLive(); draw();
+    rafId = requestAnimationFrame(tick);
+  }
+  function setPlaying(on) {
+    P.playing = on;
+    $('sim-play').textContent = on ? '⏸ 暂停' : '▶ 播放';
+    if (on) {
+      if (P.t >= sched.maxSpan) P.t = 0;
+      lastTs = null;
+      if (rafId == null) rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  /* ---------- 控件（一次性绑定） ---------- */
+  $('sim-play').addEventListener('click', function () { setPlaying(!P.playing); });
+  $('sim-step').addEventListener('click', function () {
+    setPlaying(false);
+    P.t = Math.min(P.t + sched.maxSpan / 80, sched.maxSpan);
+    updateLive(); draw();
+  });
+  $('sim-reset').addEventListener('click', function () {
+    setPlaying(false); P.t = 0; updateLive(); draw();
+  });
+  $('sim-focus').addEventListener('change', function () { P.focus = this.value; updateStats(); draw(); });
+  $('sim-waves').addEventListener('input', function () {
+    P.waves = parseInt(this.value, 10);
+    $('sim-waves-out').textContent = P.waves;
+    $('sim-experts-out').textContent = Math.round(384 / P.waves);
+    var c = Math.max(5, Math.min(100, Math.round(P.T / P.waves)));
+    $('sim-c').value = c; $('sim-c-out').textContent = c;
+    rebuild();
+  });
+  $('sim-d').addEventListener('input', function () {
+    P.D = parseInt(this.value, 10); $('sim-d-out').textContent = P.D; rebuild();
+  });
+  $('sim-c').addEventListener('input', function () {
+    var c = parseInt(this.value, 10);
+    P.T = c * P.waves;
+    $('sim-c-out').textContent = c; $('sim-t-out').textContent = fmt(P.T);
+    rebuild();
+  });
+  $('sim-k').addEventListener('input', function () {
+    P.K = parseInt(this.value, 10); $('sim-k-out').textContent = P.K; rebuild();
+  });
+  $('sim-pen').addEventListener('input', function () {
+    P.pen = parseInt(this.value, 10); $('sim-pen-out').textContent = P.pen + '%'; rebuild();
+  });
+  $('sim-speed').addEventListener('input', function () {
+    P.speed = parseFloat(this.value); $('sim-speed-out').textContent = P.speed + '×';
+  });
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { resizeTimer = null; draw(); }, 120);
+  });
+
+  /* ================= 判据计算器 ================= */
+  function niceMax(v) {
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var n = v / p;
+    var m = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+    return m * p;
+  }
+  function calcUpdate() {
+    var d = Math.max(1, parseFloat($('calc-d').value) || 3072);
+    var Cf = Math.max(0.001, parseFloat($('calc-c').value) || 1000);   /* TFLOP/s */
+    var B = Math.max(0.001, parseFloat($('calc-b').value) || 180);     /* GB/s */
+    var bd = parseInt($('calc-disp').value, 10), bk = parseInt($('calc-comb').value, 10);
+    var thr = 6 * d / (bd + bk);            /* FLOPs/Byte */
+    var ratio = 1000 * Cf / B;              /* (TFLOP/s)/(GB/s) → FLOPs/Byte */
+    var ok = ratio <= thr;
+    var bmin = 1000 * Cf / thr;             /* GB/s */
+    $('calc-thr').textContent = fmt(thr);
+    $('calc-ratio').textContent = fmt(ratio);
+    $('calc-pergb').textContent = (thr / 1000).toFixed(2);
+    $('calc-bmin').textContent = fmt(bmin);
+    var v = $('calc-verdict');
+    v.className = 'verdict ' + (ok ? 'ok' : 'bad');
+    v.textContent = ok
+      ? '✓ 通信可被完全隐藏：C/B = ' + fmt(ratio) + ' ≤ 阈值 ' + fmt(thr) + ' FLOPs/Byte（带宽过了平衡线，继续堆带宽收益递减）'
+      : '✗ 通信无法完全隐藏：C/B = ' + fmt(ratio) + ' > 阈值 ' + fmt(thr) + ' FLOPs/Byte，需把带宽提到 ≥ ' + fmt(bmin) + ' GB/s（或降低算力/增大 d）';
+    /* roofline SVG */
+    var xmax = niceMax(Math.max(300, B * 1.5, bmin * 1.2));
+    var ymax = niceMax(Math.max(1500, Cf * 1.5, thr / 1000 * xmax * 0.4));
+    var X0 = 70, X1 = 720, Y0 = 280, Y1 = 30;
+    function sx(b) { return X0 + (X1 - X0) * b / xmax; }
+    function sy(c) { return Y0 - (Y0 - Y1) * c / ymax; }
+    var slope = thr / 1000; /* TFLOP/s per GB/s */
+    var bEnd = Math.min(xmax, ymax / slope);
+    var cEnd = slope * bEnd;
+    var s = '<svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="通信隐藏判据 roofline">';
+    s += '<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;}</style>';
+    s += '<polygon points="' + X0 + ',' + Y0 + ' ' + sx(bEnd) + ',' + sy(cEnd) + ' ' + sx(bEnd) + ',' + Y0 + '" fill="#e0f4ec"/>';
+    s += '<polygon points="' + X0 + ',' + Y0 + ' ' + sx(bEnd) + ',' + sy(cEnd) + ' ' + X0 + ',' + Y1 + ' ' + X0 + ',' + Y0 + '" fill="#fff2f0" opacity="0.5"/>';
+    s += '<line x1="' + X0 + '" y1="' + Y0 + '" x2="' + X1 + '" y2="' + Y0 + '" stroke="#8a93a6" stroke-width="1.5"/>';
+    s += '<line x1="' + X0 + '" y1="' + Y0 + '" x2="' + X0 + '" y2="' + Y1 + '" stroke="#8a93a6" stroke-width="1.5"/>';
+    for (var i = 1; i <= 4; i++) {
+      var bv = xmax * i / 4, cvv = ymax * i / 4;
+      s += '<line x1="' + sx(bv) + '" y1="' + Y0 + '" x2="' + sx(bv) + '" y2="' + (Y0 + 5) + '" stroke="#8a93a6"/>';
+      s += '<text x="' + sx(bv) + '" y="' + (Y0 + 18) + '" font-size="10" text-anchor="middle" fill="#5a6272">' + fmt(bv) + '</text>';
+      s += '<line x1="' + (X0 - 5) + '" y1="' + sy(cvv) + '" x2="' + X0 + '" y2="' + sy(cvv) + '" stroke="#8a93a6"/>';
+      s += '<text x="' + (X0 - 8) + '" y="' + (sy(cvv) + 3) + '" font-size="10" text-anchor="end" fill="#5a6272">' + fmt(cvv) + '</text>';
+    }
+    s += '<line x1="' + X0 + '" y1="' + Y0 + '" x2="' + sx(bEnd) + '" y2="' + sy(cEnd) + '" stroke="#1a9e6e" stroke-width="2"/>';
+    var lx = sx(bEnd * 0.62), ly = sy(slope * bEnd * 0.62);
+    s += '<text x="' + (lx + 8) + '" y="' + (ly - 8) + '" font-size="10.5" fill="#0f6b4a">边界 C = ' + (slope).toFixed(2) + '×B（阈值 ' + fmt(thr) + ' FLOPs/Byte）</text>';
+    s += '<text x="' + sx(xmax * 0.55) + '" y="' + (Y0 - 12) + '" font-size="11" fill="#0f6b4a">绿区：通信可完全隐藏</text>';
+    s += '<text x="' + (X0 + 12) + '" y="' + (Y1 + 16) + '" font-size="11" fill="#b3261e">红区：通信是瓶颈</text>';
+    var px = sx(Math.min(B, xmax)), py = sy(Math.min(Cf, ymax));
+    s += '<circle cx="' + px + '" cy="' + py + '" r="6" fill="' + (ok ? '#1a9e6e' : '#b3261e') + '" stroke="#fff" stroke-width="1.5"/>';
+    s += '<text x="' + (px + 10) + '" y="' + (py - 8) + '" font-size="10.5" fill="#1a1f2e">当前配置（B=' + fmt(B) + ', C=' + fmt(Cf) + '）</text>';
+    s += '<text x="' + ((X0 + X1) / 2) + '" y="318" font-size="11" text-anchor="middle" fill="#5a6272">互连带宽 B（GB/s，单向）</text>';
+    s += '<text x="16" y="' + ((Y0 + Y1) / 2) + '" font-size="11" fill="#5a6272" transform="rotate(-90 16 ' + ((Y0 + Y1) / 2) + ')" text-anchor="middle">算力 C（TFLOP/s）</text>';
+    s += '</svg>';
+    $('calc-roofline').innerHTML = s;
+  }
+  ['calc-d', 'calc-c', 'calc-b', 'calc-disp', 'calc-comb'].forEach(function (id) {
+    $(id).addEventListener('input', calcUpdate);
+    $(id).addEventListener('change', calcUpdate);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.preset-btns button'), function (btn) {
+    btn.addEventListener('click', function () {
+      $('calc-d').value = btn.getAttribute('data-d');
+      calcUpdate();
+    });
+  });
+
+  /* ---------- 初始化 ---------- */
+  sched = build();
+  updateStats(); updateLive(); draw();
+  calcUpdate();
+})();
+</script>
+</body>
+</html>
