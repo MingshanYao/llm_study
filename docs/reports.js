@@ -372,6 +372,13 @@ var REPORTS = [
     "group": "misc"
   },
   {
+    "slug": "misc/cluster-profit-optimizer",
+    "title": "LLM 集群利润最大化部署决策引擎：PD 分离 MINLP 寻优全解（附浏览器内求解器）",
+    "date": "2026-12-14",
+    "paper": "用户提供《LLM 集群利润最大化部署决策引擎规范 v1.0》（Input/Output JSON Schema + 约束 C1–C3 与利润目标函数）",
+    "group": "misc"
+  },
+  {
     "slug": "misc/mla-training-inference",
     "title": "MLA 训练与推理全解：低秩压缩、解耦 RoPE、weight absorption 与 FlashMLA kernel",
     "date": "2026-10-19",
@@ -755,7 +762,8 @@ var TOPICS = [
         "slugs": [
           "misc/mha-prefill-decode",
           "misc/attention-ai-calculator",
-          "deepseek-v4/v4pro-ridge-point"
+          "deepseek-v4/v4pro-ridge-point",
+          "misc/cluster-profit-optimizer"
         ]
       },
       { "name": "投机解码", "slugs": ["deepseek-v4/dspark-speculative-decoding"] },

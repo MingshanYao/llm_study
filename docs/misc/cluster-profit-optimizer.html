@@ -1,0 +1,1167 @@
+<!DOCTYPE html>
+<!-- 基于 docs/_template.html：head 内联 CSS 与钉死版本 + SRI 的 CDN 引用原样保留。
+     出处：用户提供《LLM 集群利润最大化部署决策引擎规范 v1.0》；补充建模均以 .infer 标注。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM 集群利润最大化部署决策引擎：PD 分离 MINLP 寻优全解（附浏览器内求解器）</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap {
+    color: var(--muted); font-size: 0.85em; margin: -6px 0 18px;
+  }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  /* ===== 本篇专属 ===== */
+  :root {
+    --pcol: #2456c4; --pcol-deep: #163a86; --pcol-soft: #e3ecfb;   /* Prefill：蓝 */
+    --dcol: #1a9e6e; --dcol-deep: #0f6b4a; --dcol-soft: #e0f4ec;   /* Decode：绿 */
+    --gold: #b7791f; --gold-soft: #fdf3e0;                         /* 金钱：金 */
+    --danger: #b3261e; --danger-soft: #fff2f0;
+  }
+  .toc {
+    background: var(--quote-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 20px; margin: 16px 0; font-size: 0.93em;
+  }
+  .toc ol { margin: 6px 0 2px; padding-left: 22px; }
+  .toc li { margin: 3px 0; }
+  .fig { overflow-x: auto; }
+  .fig svg { display: block; min-width: 640px; width: 100%; height: auto; }
+  .fig::-webkit-scrollbar, pre code::-webkit-scrollbar { height: 8px; width: 8px; }
+  .fig::-webkit-scrollbar-track, pre code::-webkit-scrollbar-track { background: #eef1f6; border-radius: 4px; }
+  .fig::-webkit-scrollbar-thumb, pre code::-webkit-scrollbar-thumb { background: #b9c6e0; border-radius: 4px; }
+  /* 显存条形图 */
+  .bar-wrap { margin: 12px 0; }
+  .bar-line { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 0.82em; }
+  .bar-line .bl { width: 210px; color: var(--muted); flex: none; }
+  .bar-track { flex: 1; background: #f1f4f9; border-radius: 4px; height: 18px; position: relative; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 4px 0 0 4px; background: linear-gradient(90deg, #2456c4, #4a7de0); }
+  .bar-fill.g { background: linear-gradient(90deg, #2f9e63, #58c08a); }
+  .bar-fill.o { background: linear-gradient(90deg, #e8862a, #f0a95e); }
+  .bar-val { width: 110px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  /* ===== 模拟器与计算器（沿用 megamoe-pipeline.html 约定） ===== */
+  .sim-wrap { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 16px 10px; margin: 14px 0; }
+  .sim-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 18px; padding: 10px 12px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
+  .ctl { font-size: 0.85em; color: var(--muted); }
+  .ctl b { color: var(--ink); font-weight: 600; }
+  .ctl .val { color: var(--pcol-deep); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ctl input[type="range"] { width: 100%; accent-color: var(--pcol); margin: 2px 0 0; }
+  .ctl select { width: 100%; font-size: 0.95em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  .ctl input[type="number"] { width: 100%; font-size: 0.95em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  .sim-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+  .sim-btns button { font-size: 0.9em; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--pcol); background: var(--pcol); color: #fff; cursor: pointer; font-family: inherit; }
+  .sim-btns button.ghost { background: #fff; color: var(--pcol-deep); }
+  .sim-btns button:hover { filter: brightness(1.08); }
+  .sim-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 10px 0; }
+  .stat-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 0.84em; background: #fff; color: var(--muted); }
+  .stat-card.focus { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-soft); }
+  .stat-card h4 { margin: 0 0 4px; font-size: 0.95em; color: var(--ink); }
+  .stat-card .big { font-size: 1.35em; font-weight: 700; color: var(--pcol-deep); font-variant-numeric: tabular-nums; }
+  .stat-card.focus .big { color: var(--gold); }
+  .stat-card .row { display: flex; justify-content: space-between; gap: 8px; }
+  .verdict { border-radius: 10px; padding: 10px 16px; margin: 10px 0; font-weight: 600; font-size: 0.95em; }
+  .verdict.ok { background: var(--dcol-soft); color: var(--dcol-deep); border: 1px solid var(--dcol); }
+  .verdict.bad { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+  .preset-btns button { font-size: 0.8em; padding: 2px 10px; margin: 2px 4px 2px 0; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--pcol-deep); cursor: pointer; font-family: inherit; }
+  .preset-btns button:hover { border-color: var(--pcol); background: var(--pcol-soft); }
+  .preset-btns button.active { border-color: var(--pcol); background: var(--pcol-soft); font-weight: 700; }
+  fieldset.grp { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 12px; margin: 10px 0; }
+  fieldset.grp legend { font-size: 0.88em; font-weight: 700; color: var(--pcol-deep); padding: 0 8px; }
+  fieldset.grp .sim-controls { margin-bottom: 0; }
+  details.adv { border: 1px dashed var(--warn-line); background: var(--warn-bg); border-radius: 10px; padding: 8px 14px; margin: 10px 0; }
+  details.adv summary { cursor: pointer; font-size: 0.9em; font-weight: 700; color: #9a7b1c; }
+  details.adv .sim-controls { background: #fff; }
+  .topk-wrap { overflow-x: auto; }
+  .topk-wrap table { min-width: 760px; font-size: 0.84em; }
+  .topk-wrap td, .topk-wrap th { padding: 5px 8px; white-space: nowrap; }
+  .topk-wrap tr.best td { background: var(--gold-soft); font-weight: 600; }
+  .num { font-variant-numeric: tabular-nums; }
+  @media (max-width: 640px) {
+    main { padding: 24px 12px 60px; }
+    .sim-controls { grid-template-columns: 1fr 1fr; }
+    .fig svg { min-width: 560px; }
+    .bar-line .bl { width: 130px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>LLM 集群利润最大化部署决策引擎</h1>
+<p style="color:var(--muted);margin-top:0">PD 分离 × 并行切分 × 精度选择的 MINLP 寻优 —— spec v1.0 逐条推导 + 浏览器内枚举求解器</p>
+
+<div class="meta">
+  <b>生成日期</b>：2026-12-14 ·
+  <b>出处</b>：用户提供《LLM 集群利润最大化部署决策引擎规范 (v1.0)》（System &amp; Optimization Specification，含 Input/Output JSON Schema 与约束/目标函数全文）<br>
+  <b>本文定位</b>：把 spec 当作一份「可执行的数学合同」逐条讲透——输入契约、三条硬约束的物理推导、吞吐与利润目标函数，并补齐 spec 未定义的 \(T_{\text{comm}}\)、\(BW_{\text{net}}\)、\(T_{\text{queue}}\)、\(\text{Rev}_{\text{off\_peak}}\) 等函数（全部以黄色「推断」框标注）；最后给出一个<b>在浏览器里直接跑的枚举求解器</b>，改参数即时输出利润最优部署。<br>
+  <b>相关阅读</b>：<a href="mha-prefill-decode.html">MHA prefill/decode 成本账本</a> · <a href="attention-ai-calculator.html">Attention AI 计算器</a> · <a href="collective-communication.html">集合通信零基础指南</a> · <a href="multi-gpu-attention-moe.html">多卡部署 Attention 与 MoE</a> · <a href="../deepseek-v4/v4pro-ridge-point.html">V4-Pro 算术强度账本</a> · <a href="../deepseek-v4/megamoe-pipeline.html">MegaMoE 全流程</a> · <a href="../deepseek-v4/dspark-speculative-decoding.html">DSpark 投机解码</a>
+</div>
+
+<div class="tldr">
+  <p><b>TL;DR</b>：给定 64 张 H100、一个 1.6T 总参 / 49B 激活的 MoE 模型、实测 MFU/MBU 和 API 定价，「怎么切卡最赚钱」是一个<b>混合整数非线性规划（MINLP）</b>：决策变量离散（P/D 各分多少卡、几个实例、什么精度），约束非线性（TPOT 是 batch size 的分式函数）。本文把 spec 的三条硬约束——<b>C1 显存装得下、C2 首字不超时、C3 单字不超时</b>——逐条推导出可计算的公式，然后穷举合法切分空间求净利润最优。</p>
+  <p><b>默认参数下的答案</b>：最优解约 <b>48 卡 Prefill（2 实例 × 24 卡，FP8）+ 16 卡 Decode（1 实例 × 16 卡，W4A8，B_D≈5642）</b>，有效 QPS≈266.6（瓶颈在 Prefill），时均净利 <b>≈ $2373/h</b>，毛利率 ~93%。第 9 章的求解器可以现场改任何参数重算。</p>
+  <p><b>审计发现</b>：spec 自带的示例输出（16P+48D、QPS 88.8、净利 $1246/h）<b>有三处不自洽</b>——16 卡 Prefill 装不下 FP8 权重（违反 C1）、TTFT 145 ms 与 $1246/h 均无法由公式复现。第 8 章逐条复核；QPS 88.8 本身倒是精确等于 16 卡 FP8 的 prefill 吞吐。求解器以约束为准，不凑示例数字。</p>
+</div>
+
+<div class="toc">
+  <b>本篇导航</b>
+  <ol>
+    <li><a href="#s1">系统概述：为什么 PD 分离，为什么是 MINLP</a></li>
+    <li><a href="#s2">输入契约 Input_Spec：五组参数与单位口径</a></li>
+    <li><a href="#s3">决策变量与搜索空间：合法切分到底有多少种</a></li>
+    <li><a href="#s4">约束 C1：单实例显存容量红线</a></li>
+    <li><a href="#s5">约束 C2：Prefill 首字延迟（TTFT）红线</a></li>
+    <li><a href="#s6">约束 C3：Decode 单字延迟（TPOT）红线 + TPOT–B_D 交互曲线</a></li>
+    <li><a href="#s7">吞吐与利润目标：木桶效应与三段计费</a></li>
+    <li><a href="#s8">补充建模汇总 + spec 示例自洽性检验</a></li>
+    <li><a href="#s9">交互求解器：浏览器内穷举寻优（主组件）</a></li>
+    <li><a href="#s10">输出规范 Output_Spec 与边缘情况</a></li>
+    <li><a href="#refs">参考来源</a></li>
+  </ol>
+</div>
+
+<h2 id="s1">1. 系统概述：为什么 PD 分离，为什么是 MINLP</h2>
+
+<h3>1.1 一条请求的两段人生：算力受限 vs 带宽受限</h3>
+<p>LLM 推理的一条请求天然分成两段（详细账本见 <a href="mha-prefill-decode.html">MHA prefill/decode 成本账本</a>）：</p>
+<ul>
+  <li><b>Prefill（预填充）</b>：把 \(L_{\text{in}}\) 个输入 token 一次性并行算完，产出首 token 与全量 KV Cache。矩阵乘的算术强度高，<b>吃算力（TFLOPS）</b>，效率用 MFU（Model FLOPs Utilization）刻画。SLA 指标是 <b>TTFT</b>（Time To First Token，首字延迟）。</li>
+  <li><b>Decode（解码）</b>：逐 token 自回归生成 \(L_{\text{out}}\) 个输出。每步只算一个 token 却要把权重和全部活跃 KV Cache 从 HBM 读一遍，算术强度极低，<b>吃显存带宽（TB/s）</b>，效率用 MBU（Model Bandwidth Utilization）刻画。SLA 指标是 <b>TPOT</b>（Time Per Output Token，单字延迟）。</li>
+</ul>
+<p>两段对硬件的诉求相反：prefill 想要更多算力、decode 想要更大带宽与显存。混在同一实例里会互相干扰（decode 的长尾 batch 被 prefill 的大 chunk 打断，TTFT/TPOT 双双抖动）。<b>PD 分离</b>把集群切成两个池子：P 池专做 prefill，算完把 KV Cache 经网络搬给 D 池；D 池专做大 batch 稳态解码。代价是一次 KV 迁移（本文 C2 的第二项）与两套独立的并行切分决策。</p>
+
+<h3>1.2 为什么这是一个 MINLP</h3>
+<p>spec 把引擎定义为<b>确定性混合整数非线性规划黑盒求解器</b>。拆开看：</p>
+<ul>
+  <li><b>混合整数（MI）</b>：决策变量 \(N_P, N_D, K_P, K_D\) 是整数卡数/实例数，精度是离散枚举（FP8/BF16/W4A8/FP4），单实例卡数 \(g\) 还被「节点卡数的约数或整数倍」规则锁在离散格点上。</li>
+  <li><b>非线性（NLP）</b>：C3 里 \(\text{TPOT}(B_D)\) 是 \(B_D\) 的仿射函数，但 \(\text{QPS}_D = K_D B_D / (\text{TPOT}(B_D)\cdot L_{\text{out}})\) 是<b>分式</b>；目标函数又套了 \(\min(\cdot)\) 木桶取小与 24h 分段加权。</li>
+  <li><b>确定性</b>：所有输入都是实测常数（MFU/MBU/加速比），没有随机到达过程——排队项只能做工程近似（见 §5.3 推断框）。</li>
+</ul>
+<p>好消息是：默认 64 卡规模下合法空间只有几万种组合（§3.3），<b>穷举 + 单调性剪枝就能拿到全局最优</b>，不需要启发式。这正是第 9 章求解器能在浏览器里 &lt;10 ms 跑完的原因。</p>
+
+<h3>1.3 全景图</h3>
+<div class="fig">
+<svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PD 分离集群架构与三条约束的位置">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <defs>
+    <marker id="cpo-arr" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#64748b"/>
+    </marker>
+    <marker id="cpo-arr-g" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#1a9e6e"/>
+    </marker>
+  </defs>
+  <text x="20" y="28" font-size="13" font-weight="bold" fill="#1e293b">PD 分离集群：请求流、KV 迁移与三条硬约束的位置（默认 64×H100，最优解 48P + 16D）</text>
+  <!-- 请求入口 -->
+  <rect x="20" y="120" width="120" height="90" rx="10" fill="#f4f7fd" stroke="#2456c4"/>
+  <text x="80" y="150" font-size="12" text-anchor="middle" fill="#163a86" font-weight="bold">API 请求流</text>
+  <text x="80" y="172" font-size="10.5" text-anchor="middle" fill="#5a6272">L_in=4000 tokens</text>
+  <text x="80" y="190" font-size="10.5" text-anchor="middle" fill="#5a6272">前缀命中 α=50%</text>
+  <!-- P 池 -->
+  <rect x="190" y="70" width="250" height="190" rx="12" fill="#e3ecfb" stroke="#2456c4" stroke-width="1.5"/>
+  <text x="315" y="96" font-size="13" text-anchor="middle" fill="#163a86" font-weight="bold">Prefill 池（N_P=48 卡）</text>
+  <rect x="210" y="112" width="95" height="60" rx="8" fill="#fff" stroke="#2456c4"/>
+  <text x="257" y="136" font-size="11" text-anchor="middle" fill="#163a86">实例 1</text>
+  <text x="257" y="154" font-size="10" text-anchor="middle" fill="#5a6272">g_P=24 · FP8</text>
+  <rect x="325" y="112" width="95" height="60" rx="8" fill="#fff" stroke="#2456c4"/>
+  <text x="372" y="136" font-size="11" text-anchor="middle" fill="#163a86">实例 2</text>
+  <text x="372" y="154" font-size="10" text-anchor="middle" fill="#5a6272">g_P=24 · FP8</text>
+  <text x="315" y="200" font-size="10.5" text-anchor="middle" fill="#163a86">算力受限：QPS_P ∝ N_P·F_peak·η_P</text>
+  <text x="315" y="220" font-size="10.5" text-anchor="middle" fill="#b3261e" font-weight="bold">C1 显存红线 · C2 TTFT ≤ 800 ms</text>
+  <text x="315" y="240" font-size="10" text-anchor="middle" fill="#5a6272">K_P=2 个实例，各跨 3 节点</text>
+  <!-- KV 迁移箭头 -->
+  <line x1="440" y1="165" x2="540" y2="165" stroke="#1a9e6e" stroke-width="2.5" marker-end="url(#cpo-arr-g)"/>
+  <text x="490" y="145" font-size="11" text-anchor="middle" fill="#0f6b4a" font-weight="bold">KV 迁移</text>
+  <text x="490" y="190" font-size="10" text-anchor="middle" fill="#5a6272">49.15 MB/请求</text>
+  <text x="490" y="206" font-size="10" text-anchor="middle" fill="#5a6272">BW_net=200 GB/s</text>
+  <!-- D 池 -->
+  <rect x="545" y="70" width="230" height="190" rx="12" fill="#e0f4ec" stroke="#1a9e6e" stroke-width="1.5"/>
+  <text x="660" y="96" font-size="13" text-anchor="middle" fill="#0f6b4a" font-weight="bold">Decode 池（N_D=16 卡）</text>
+  <rect x="565" y="112" width="190" height="60" rx="8" fill="#fff" stroke="#1a9e6e"/>
+  <text x="660" y="136" font-size="11" text-anchor="middle" fill="#0f6b4a">实例 1 · g_D=16 · W4A8</text>
+  <text x="660" y="154" font-size="10" text-anchor="middle" fill="#5a6272">大 EP 切分 · B_D≈5642 并发</text>
+  <text x="660" y="200" font-size="10.5" text-anchor="middle" fill="#0f6b4a">带宽受限：TPOT ≤ 30 ms</text>
+  <text x="660" y="220" font-size="10.5" text-anchor="middle" fill="#b3261e" font-weight="bold">C1 KV 容量 · C3 TPOT 红线</text>
+  <text x="660" y="240" font-size="10" text-anchor="middle" fill="#5a6272">投机解码 γ_spec=1.6×</text>
+  <!-- 出口 -->
+  <line x1="775" y1="165" x2="815" y2="165" stroke="#64748b" stroke-width="2" marker-end="url(#cpo-arr)"/>
+  <rect x="820" y="120" width="65" height="90" rx="10" fill="#fdf3e0" stroke="#b7791f"/>
+  <text x="852" y="150" font-size="11" text-anchor="middle" fill="#8a5a12" font-weight="bold">计费</text>
+  <text x="852" y="170" font-size="9.5" text-anchor="middle" fill="#5a6272">miss/hit</text>
+  <text x="852" y="186" font-size="9.5" text-anchor="middle" fill="#5a6272">/output</text>
+  <line x1="140" y1="165" x2="185" y2="165" stroke="#64748b" stroke-width="2" marker-end="url(#cpo-arr)"/>
+  <!-- 底部：目标函数 -->
+  <rect x="190" y="295" width="585" height="60" rx="10" fill="#fdf3e0" stroke="#b7791f"/>
+  <text x="482" y="320" font-size="12" text-anchor="middle" fill="#8a5a12" font-weight="bold">目标：max Π = (16/24)·Rev_peak + (8/24)·Rev_off_peak − 64×$2.50/h</text>
+  <text x="482" y="342" font-size="11" text-anchor="middle" fill="#5a6272">QPS_eff = min(QPS_P, QPS_D, demand) —— 木桶取小，白天在线 + 夜间批处理加权</text>
+</svg>
+</div>
+<p class="cap"><b>图 A</b>：PD 分离架构。三条硬约束分别把守「装得下」（C1）、「首字快」（C2）、「单字快」（C3）；目标函数在满足全部约束的离散切分空间里挑净利润最大者。图中数字为默认参数下求解器的最优解（§9 可复现）。</p>
+
+<h2 id="s2">2. 输入契约 Input_Spec：五组参数与单位口径</h2>
+<p>输入是一个 JSON 对象，五个必填分组：<code>hardware</code>（硬件与网络）、<code>model</code>（模型结构）、<code>engine</code>（引擎实测效率）、<code>workload</code>（流量与 SLA）、<code>business</code>（定价与成本）。下面逐组列出字段、默认示例值与物理含义——这些就是第 9 章求解器的全部输入。</p>
+
+<h3>2.1 hardware：硬件基础设施与网络拓扑</h3>
+<table>
+  <tr><th>字段</th><th>示例值</th><th>含义与注意点</th></tr>
+  <tr><td><code>gpu_model</code></td><td>H100-SXM5-80GB</td><td>仅标签，不参与计算</td></tr>
+  <tr><td><code>total_gpus</code> / <code>gpus_per_node</code></td><td>64 / 8</td><td>集群总卡数与单节点卡数；后者决定合法 \(g\) 的格点（§3）</td></tr>
+  <tr><td><code>hbm_capacity_gb</code></td><td>80.0</td><td>单卡显存；C1 的左端</td></tr>
+  <tr><td><code>hbm_bandwidth_tb_s</code></td><td>3.35</td><td>单卡 HBM 带宽；C3 的分母主力</td></tr>
+  <tr><td><code>peak_tflops_fp8</code> / <code>peak_tflops_fp4</code></td><td>1979 / 0</td><td>稠密峰值算力；FP4 填 0 表示无原生支持（该精度将被剔除，见 §8 推断）</td></tr>
+  <tr><td><code>intra_node_bw_gb_s</code></td><td>900</td><td>节点内 NVLink <b>双向</b>带宽</td></tr>
+  <tr><td><code>inter_node_bw_gb_s</code></td><td>400</td><td>跨节点 IB/RoCE <b>双向</b>总带宽</td></tr>
+  <tr><td><code>inter_node_latency_us</code></td><td>2.5</td><td>跨节点单跳延迟；\(T_{\text{comm}}\) 的延迟项</td></tr>
+  <tr><td><code>host_dram_gb_per_node</code> / <code>nvme_tb_per_node</code></td><td>2048 / 30</td><td>L2/L3 KV Cache 池容量。spec v1.0 的约束与目标函数未使用（分层 KV 卸载属调度策略扩展），本文求解器同样不消费，仅透传</td></tr>
+</table>
+
+<h3>2.2 model：模型结构与显存特征</h3>
+<table>
+  <tr><th>字段</th><th>示例值</th><th>含义与注意点</th></tr>
+  <tr><td><code>model_name</code></td><td>DeepSeek-V4-Pro</td><td>标签</td></tr>
+  <tr><td><code>total_params_b</code> / <code>active_params_b</code></td><td>1600 / 49</td><td>总参数（B=1e9）决定<b>权重体积</b>；激活参数决定<b>每 token FLOPs</b>（≈2×P_active）。MoE 二者相差 32 倍，正是「权重巨大、计算便宜」的根源</td></tr>
+  <tr><td><code>num_layers</code></td><td>64</td><td>层数；\(T_{\text{comm}}\) 逐层累加</td></tr>
+  <tr><td><code>num_routed_experts</code> / <code>top_k_experts</code></td><td>256 / 8</td><td>路由专家数与每 token 激活数；影响 EP 切分合法性与 all-to-all 体积</td></tr>
+  <tr><td><code>kv_bytes_per_token</code></td><td>12288</td><td><b>单 token 全部层合计</b>的 KV 字节数（已含 MLA/DSA 压缩收益）。切勿再乘层数</td></tr>
+  <tr><td><code>supported_prefill_precisions</code></td><td>["FP8","BF16"]</td><td>P 侧精度候选集</td></tr>
+  <tr><td><code>supported_decode_precisions</code></td><td>["W4A8","FP8"]</td><td>D 侧精度候选集（W4A8 = 权重 4bit、激活 8bit）</td></tr>
+</table>
+
+<h3>2.3 engine：推理引擎实测效率</h3>
+<table>
+  <tr><th>字段</th><th>示例值</th><th>含义</th></tr>
+  <tr><td><code>mfu_prefill</code>（\(\eta_P\)）</td><td>0.55</td><td>Prefill 有效算力利用率，范围 [0.05, 1]</td></tr>
+  <tr><td><code>mbu_decode</code>（\(\eta_D\)）</td><td>0.70</td><td>Decode 有效显存带宽利用率，范围 [0.05, 1]</td></tr>
+  <tr><td><code>speculative_speedup</code>（\(\gamma_{\text{spec}}\)）</td><td>1.60</td><td>投机解码（MTP/DSpark，见 <a href="../deepseek-v4/dspark-speculative-decoding.html">DSpark 解读</a>）等效单步吞吐放大倍数，≥1</td></tr>
+  <tr><td><code>system_reserved_hbm_gb</code></td><td>8.0</td><td>单卡 CUDA Context / 激活 / 通信缓冲预留</td></tr>
+  <tr><td><code>enable_mega_moe</code></td><td>true</td><td>是否启用 MegaMoE 式通信-计算重叠（影响 \(T_{\text{comm}}\) 建模，§6.3）</td></tr>
+</table>
+
+<h3>2.4 workload：流量特征与 SLA 红线</h3>
+<table>
+  <tr><th>字段</th><th>示例值</th><th>含义</th></tr>
+  <tr><td><code>avg_input_tokens</code>（\(L_{\text{in}}\)）/ <code>avg_output_tokens</code>（\(L_{\text{out}}\)）</td><td>4000 / 1000</td><td>平均输入/输出长度</td></tr>
+  <tr><td><code>prefix_cache_hit_rate</code>（\(\alpha_{\text{hit}}\)）</td><td>0.50</td><td>前缀缓存命中率，[0, 0.99]；只省 prefill 计算，不省 KV 迁移（spec 原文口径）</td></tr>
+  <tr><td><code>ttft_sla_ms</code> / <code>tpot_sla_ms</code></td><td>800 / 30</td><td>两条延迟红线</td></tr>
+  <tr><td><code>target_demand_qps</code></td><td>-1</td><td>-1 = 无限需求（算力打满即止）；否则按给定 QPS 封顶</td></tr>
+  <tr><td><code>off_peak_hours_per_day</code>（\(H_{\text{off}}\)）</td><td>8.0</td><td>夜间低谷批处理时长</td></tr>
+</table>
+
+<h3>2.5 business：定价与成本</h3>
+<table>
+  <tr><th>字段</th><th>示例值</th><th>含义</th></tr>
+  <tr><td><code>price_input_miss_per_1m</code>（\(P_{\text{miss}}\)）</td><td>$0.55</td><td>未命中前缀的输入 token 单价（每百万 token）</td></tr>
+  <tr><td><code>price_input_hit_per_1m</code>（\(P_{\text{hit}}\)）</td><td>$0.055</td><td>命中前缀的输入单价，通常为 miss 的 1/10</td></tr>
+  <tr><td><code>price_output_per_1m</code>（\(P_{\text{out}}\)）</td><td>$2.20</td><td>输出 token 单价</td></tr>
+  <tr><td><code>off_peak_discount_ratio</code>（\(\delta\)）</td><td>0.50</td><td>错峰批处理价格折扣</td></tr>
+  <tr><td><code>gpu_cost_per_hour</code>（\(C_{\text{gpu}}\)）</td><td>$2.50</td><td>单卡每小时全包成本（折旧/电费/机柜）。注意目标函数按<b>集群总卡数</b>计费——闲置卡也烧钱</td></tr>
+</table>
+
+<div class="infer">
+<b>单位口径约定</b>（spec 未显式声明，本文统一如下，求解器同口径）：
+① GB = 1e9 字节、TB/s = 1e12 B/s（十进制；若按 GiB=2^30 解释会差 ~7%）；
+② <code>intra/inter_node_bw_gb_s</code> 为<b>双向</b>带宽，单向有效传输取其一半（900→450 GB/s、400→200 GB/s）；
+③ <code>kv_bytes_per_token</code>=12288 B 已是<b>全部 64 层合计</b>（MLA 压缩后每层每 token 192 B 的量级），任何公式里都不得再乘 <code>num_layers</code>；
+④ 参数量 B=1e9；价格单位 USD/1e6 tokens。
+</div>
+
+<h2 id="s3">3. 决策变量与搜索空间：合法切分到底有多少种</h2>
+
+<h3>3.1 决策变量</h3>
+<p>spec 定义的决策组合 \(\mathcal{X}\)：</p>
+<ul>
+  <li>\(N_P, N_D \in \mathbb{Z}^+\)：分给 Prefill / Decode 的总卡数，\(N_P + N_D \le N_{\text{total}}\)（允许闲置——但成本照付，§7）。</li>
+  <li>\(K_P, K_D \in \mathbb{Z}^+\)：实例数。单实例卡数 \(g_P = N_P/K_P\)、\(g_D = N_D/K_D\) 必须是整数，且为 <code>gpus_per_node</code> 的<b>约数或整数倍</b>。</li>
+  <li>\(\text{Prec}_P \in\) <code>supported_prefill_precisions</code>，\(\text{Prec}_D \in\) <code>supported_decode_precisions</code>。</li>
+  <li>\(B_D \in \mathbb{Z}^+\)：单 Decode 实例的稳态并发 batch size。</li>
+</ul>
+
+<h3>3.2 「约数或整数倍」规则的物理含义</h3>
+<p>以 8 卡节点为例，合法 \(g\) 集合为：</p>
+<div class="formula">\[ G = \{d : d \mid 8,\ d \le 8\} \cup \{8k : 1 \le k \le \lfloor N_{\text{total}}/8 \rfloor\} = \{1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64\} \]</div>
+<p>约数侧（1/2/4/8）保证实例能塞进单节点、独享 NVLink 域；整数倍侧（16/24/…）保证实例按整节点对齐扩展，不会出现「半节点」碎片让 NVLink 域被两个实例撕裂。注意 24 = 3×8 合法而 12 不合法——它既不是 8 的约数也不是整数倍。</p>
+
+<h3>3.3 空间规模与两个关键剪枝</h3>
+<p>对每一侧，枚举 \((g, K)\) 满足 \(g \in G,\ 1 \le K \le \lfloor N_{\text{total}}/g \rfloor\)，共 \(\sum_{g \in G} \lfloor 64/g \rfloor = 132\) 种，乘上精度候选（≤2）得每侧 ≤264 行。两侧配对并过滤 \(N_P+N_D \le 64\) 后约 3.5 万对——每对只做常数次算术，现代浏览器 &lt;10 ms。两个剪枝把空间进一步压小：</p>
+<ul>
+  <li><b>\(B_D\) 不需要搜索</b>：C3 的 \(\text{TPOT}(B_D)\) 对 \(B_D\) 单调递增，而 \(\text{QPS}_D \propto B_D/\text{TPOT}(B_D)\) 单调递增（分子线性、分母仿射且截距为正），所以<b>最优 \(B_D\) 一定取约束上限</b>：\(B_D^\star = \min(B_D^{C1}, B_D^{C3})\)（§4、§6 给出两个上限的闭式）。</li>
+  <li><b>\(\text{QPS}_P\) 与 \(K_P, g_P\) 的拆分无关</b>：\(\text{QPS}_P = K_P g_P F \eta_P / (2 P_{\text{active}} L_{\text{in,eff}}) = N_P F \eta_P / (2 P_{\text{active}} L_{\text{in,eff}})\)——只依赖总卡数与精度。实例拆分只影响 C1/C2 可行性，不影响吞吐（§7.1）。</li>
+</ul>
+
+<h2 id="s4">4. 约束 C1：单实例显存容量红线</h2>
+
+<h3>4.1 权重体积：1.05 系数与精度字节数</h3>
+<p>spec 原文：模型单份权重体积（含 5% 量化元数据开销）</p>
+<div class="formula">\[ W_{\text{bytes}}(\text{Prec}) = 1.05 \times P_{\text{total}} \times \text{BytesPerParam}(\text{Prec}) \]</div>
+<div class="infer">
+<b>BytesPerParam 映射</b>：FP8 = 1 B，BF16 = 2 B，W4A8 = 0.5 B（权重 4bit 存储，激活 8bit 只影响计算通路不占权重显存），FP4 = 0.5 B。1.05 系数解释为量化 scale/zero-point 与加载元数据开销。代入 \(P_{\text{total}}=1600\)B：<b>W(FP8) = 1680 GB，W(BF16) = 3360 GB，W(W4A8) = 840 GB</b>。
+</div>
+<p>MoE 的残酷之处在这里显形：虽然每 token 只激活 49B 参数，但<b>全部 256 个专家的权重都必须常驻显存</b>（路由随时可能选中任何专家）。1680 GB 的 FP8 权重意味着单实例至少要 \(\lceil 1680/72 \rceil = 24\) 张 H100（每卡可用 80−8=72 GB）。</p>
+
+<h3>4.2 Prefill 侧：权重 + 在途 chunk 的 KV + 激活</h3>
+<div class="formula">\[ g_P \cdot (M_{\text{HBM}} - M_{\text{reserved}}) \;\ge\; W_{\text{bytes}}(\text{Prec}_P) + L_{\text{in}} \cdot KV_{\text{token}} \cdot B_{P,\text{chunk}} \]</div>
+<div class="infer">
+<b>\(B_{P,\text{chunk}} = 1</b>（chunked prefill 每实例在途 1 个请求 chunk，求解器可调 1–8）；另加激活工作区常数 <b>\(M_{\text{act}} \approx 1\) GB</b>（\(L_{\text{in}} \cdot h \cdot 2\)B 量级的中间张量，spec 未单列，显式补上）。于是 FP8 prefill 的最小实例规模：\(g_P \ge \lceil (1680 + 0.049 + 1)/72 \rceil = \mathbf{24}\)。BF16 则需 \(g_P \ge 48\)。
+</div>
+
+<h3>4.3 Decode 侧：剩下的显存全部换并发</h3>
+<p>spec 原文两步：</p>
+<div class="formula">\[ M_{\text{KV\_avail}} = g_D \cdot (M_{\text{HBM}} - M_{\text{reserved}}) - W_{\text{bytes}}(\text{Prec}_D) > 0 \]</div>
+<div class="formula">\[ B_D \;\le\; \left\lfloor \frac{M_{\text{KV\_avail}}}{\left(L_{\text{in}} + \frac{L_{\text{out}}}{2}\right) \cdot KV_{\text{token}}} \right\rfloor \quad\text{（记作 } B_D^{C1}\text{）} \]</div>
+<p>分母用 \(L_{\text{in}} + L_{\text{out}}/2\) 而非 \(L_{\text{in}}+L_{\text{out}}\)：稳态下请求均匀分布在生成进度上，平均活跃 KV 长度是输入全长加一半输出。每请求平均 KV = \((4000+500)\times 12288 = 55.296\) MB。数值例：</p>
+<table>
+  <tr><th>D 实例配置</th><th>权重</th><th>总可用显存</th><th>M_KV_avail</th><th>B_D^C1</th></tr>
+  <tr><td>g_D=16 · W4A8</td><td>840 GB</td><td>16×72 = 1152 GB</td><td>312 GB</td><td class="num">5642</td></tr>
+  <tr><td>g_D=48 · W4A8</td><td>840 GB</td><td>48×72 = 3456 GB</td><td>2616 GB</td><td class="num">47309</td></tr>
+  <tr><td>g_D=8 · W4A8</td><td>840 GB</td><td>8×72 = 576 GB</td><td><b>−264 GB ✗</b></td><td>不可行</td></tr>
+  <tr><td>g_D=16 · FP8</td><td>1680 GB</td><td>1152 GB</td><td><b>−528 GB ✗</b></td><td>不可行</td></tr>
+</table>
+
+<div class="bar-wrap">
+  <div class="bar-line"><span class="bl">P 实例 g_P=24 · FP8（1728 GB）</span><div class="bar-track"><div class="bar-fill" style="width:97.2%"></div></div><span class="bar-val">权重 1680 GB</span></div>
+  <div class="bar-line"><span class="bl">　└ KV 缓冲 + 激活</span><div class="bar-track"><div class="bar-fill o" style="width:2.8%"></div></div><span class="bar-val">≈ 48 GB 余量</span></div>
+  <div class="bar-line"><span class="bl">D 实例 g_D=16 · W4A8（1152 GB）</span><div class="bar-track"><div class="bar-fill g" style="width:72.9%"></div></div><span class="bar-val">权重 840 GB</span></div>
+  <div class="bar-line"><span class="bl">　└ KV 池（B_D=5642）</span><div class="bar-track"><div class="bar-fill g" style="width:27.1%"></div></div><span class="bar-val">312 GB</span></div>
+</div>
+<p class="cap"><b>显存账本</b>：Prefill 实例几乎被权重吃满（97%），Decode 实例靠 W4A8 把权重压到一半，腾出 312 GB 换 5642 路并发——<b>decode 侧量化省下的每一个字节都直接变成并发与收入</b>。</p>
+
+<div class="infer">
+<b>EP 不均分的近似</b>：当 \(g\) 不整除 256（如 g=24/40/48），专家无法均分，最重 rank 的权重略高于 \(W/g\)。本文沿用 spec 的均摊口径 \(W/g\)，不做硬约束（否则 g=24 这个唯一的小实例 prefill 解会被误杀）；工程落地时应按 \(\lceil E/g \rceil\) 复核最重 rank。
+</div>
+
+<h2 id="s5">5. 约束 C2：Prefill 首字延迟（TTFT）红线</h2>
+
+<h3>5.1 spec 原文与三项拆解</h3>
+<p>有效需计算的输入长度（前缀命中部分免算）：\(L_{\text{in,eff}} = L_{\text{in}} \cdot (1 - \alpha_{\text{hit}})\)。spec 原文：</p>
+<div class="formula">\[ \text{TTFT}=\underbrace{\frac{2\cdot P_{\text{active}}\cdot L_{\text{in,eff}}}{g_{P}\cdot F_{\text{peak}}(\text{Prec}_{P})\cdot \eta _{P}}}_{\text{计算延迟}}+\underbrace{\frac{L_{\text{in}}\cdot KV_{\text{token}}}{BW_{\text{net}}(g_{P},g_{D})}}_{\text{KV传输延迟}}+T_{\text{queue}}\;\le\; \text{TTFT}_{\text{SLA}} \]</div>
+<ul>
+  <li><b>计算项</b>：每 token 前向 FLOPs ≈ \(2 P_{\text{active}}\)（一次乘加计 2 FLOPs，MoE 只算激活的 49B），乘 \(L_{\text{in,eff}}\) 得单请求总 FLOPs，除以实例有效算力 \(g_P F_{\text{peak}} \eta_P\)。默认参数下分子 = \(2\times 49\text{e}9\times 2000 = 1.96\times 10^{14}\) FLOPs。</li>
+  <li><b>KV 传输项</b>：注意分子是<b>全长</b> \(L_{\text{in}}\) 而非 \(L_{\text{in,eff}}\)——spec 口径下命中前缀的 KV 也要搬给 D 池（D 池生成时需要完整上下文 KV）。4000×12288 = 49.15 MB/请求。</li>
+  <li><b>排队项</b>：请求在 P 池入口等待调度的时间，spec 未定义（推断见下）。</li>
+</ul>
+
+<h3>5.2 数值例：C2 在默认参数下非常宽松</h3>
+<table>
+  <tr><th>g_P（FP8）</th><th>计算项</th><th>KV 迁移（跨节点）</th><th>T_queue（κ=0.1）</th><th>TTFT 合计</th><th>C1 可行？</th></tr>
+  <tr><td>8</td><td class="num">22.51 ms</td><td class="num">0.246 ms</td><td class="num">2.25 ms</td><td class="num">25.0 ms</td><td>✗（576 &lt; 1730 GB）</td></tr>
+  <tr><td>16</td><td class="num">11.25 ms</td><td class="num">0.246 ms</td><td class="num">1.13 ms</td><td class="num">12.6 ms</td><td>✗（1152 &lt; 1730 GB）</td></tr>
+  <tr><td>24</td><td class="num">7.50 ms</td><td class="num">0.246 ms</td><td class="num">0.75 ms</td><td class="num"><b>8.50 ms</b></td><td>✓</td></tr>
+</table>
+<p>800 ms 的 SLA 对比 8.5 ms 的实际 TTFT 有近百倍裕量——<b>默认参数下真正的战场是 C1（装得下）与经济性，而不是 C2</b>。C2 会在短输入 SLA（如 50 ms）或小集群大模型场景下变成主导约束，求解器里它始终在场。</p>
+
+<div class="infer">
+<b>\(BW_{\text{net}}(g_P,g_D)\)</b>：记 \(n_P=\lceil g_P/8\rceil,\ n_D=\lceil g_D/8\rceil\)。若 \(n_P=n_D=1\) 且 P/D 实例共置同一节点，KV 走 NVLink：\(BW_{\text{net}} = 900/2 = 450\) GB/s；否则任一实例跨节点，KV 迁移必过 IB：\(BW_{\text{net}} = 400/2 = 200\) GB/s（双向带宽取半为单向）。49.15 MB → 0.246 ms，相对计算项是二阶小量。
+</div>
+<div class="infer">
+<b>\(T_{\text{queue}} = \kappa \cdot T_{\text{compute}}\)，\(\kappa\) 默认 0.10</b>（求解器可调 0–0.5）。论证：\(\text{QPS}_{\text{eff}}=\min(\text{能力})\) 已隐含准入控制，稳态利用率 \(\rho\le 1\)；精确排队时长需要到达过程统计（Input_Spec 未提供），故用「计算时间的 10%」作工程裕量近似，\(\kappa=0\) 即理想无排队。<b>\(B_{P,\text{chunk}}=1\)</b> 与激活常数 \(M_{\text{act}}=1\) GB 见 §4.2 推断框。
+</div>
+
+<h2 id="s6">6. 约束 C3：Decode 单字延迟（TPOT）红线</h2>
+
+<h3>6.1 spec 原文：每步要读多少字节</h3>
+<div class="formula">\[ \text{TPOT}(B_{D})=\frac{\dfrac{W_{\text{bytes}}(\text{Prec}_{D})}{g_{D}}+\dfrac{B_{D}\cdot \left(L_{\text{in}}+\dfrac{L_{\text{out}}}{2}\right)\cdot KV_{\text{token}}}{g_{D}}}{BW_{\text{HBM}}\cdot \eta _{D}\cdot \gamma _{\text{spec}}}+T_{\text{comm}}(g_{D})\;\le\; \text{TPOT}_{\text{SLA}} \]</div>
+<p>大 EP 切分下，单步前向每张卡要读：<b>本卡分摊的权重</b> \(W/g_D\)（所有专家每步都被 batch 中某些 token 命中，近似全读）+ <b>本卡分摊的活跃 KV</b> \(B_D(L_{\text{in}}+L_{\text{out}}/2)KV/g_D\)（KV 按 DP 维度分摊到各 rank）。除以有效带宽 \(BW_{\text{HBM}}\eta_D\)，再除以投机解码加速比 \(\gamma_{\text{spec}}\)——一次验证多个 draft token，等效把单步成本摊薄（原理见 <a href="../deepseek-v4/dspark-speculative-decoding.html">DSpark 解读</a>）。最后加跨机通信延迟 \(T_{\text{comm}}\)。</p>
+<div class="infer">
+<b>\(\gamma_{\text{spec}}\) 的作用域</b>：spec 原文把 \(\gamma_{\text{spec}}\) 放在整个分母上，即同时摊薄权重读取与 KV 读取。物理上更精确的口径是只摊权重项（KV 读取随验证 token 数增加），本文<b>遵循 spec 原文</b>并在此注明差异；\(\gamma\) 本身是实测等效值，口径差异已被吸收进实测。
+</div>
+<div class="infer">
+<b>KV 与权重的分摊语义（review 补充）</b>：spec 把 KV 除以 \(g_D\)，隐含「KV 在所有 rank 间完全分片」。真实 TP+EP 部署里，MLA 的压缩 KV 在同一 DP 组的 TP rank 间是<b>复制</b>的，每卡实际 KV 读取 ≈ \(B_D\cdot KV_{\text{req}}/dp\)（\(dp=g_D/tp\)），是 spec 口径的 \(tp\) 倍——spec 公式对并发是<b>乐观上界</b>，工程落地应按 dp 口径复核 C1/C3。反方向地，「权重全读」在小 \(B_D\) 时是<b>保守</b>估计：MoE 每步只有部分专家被路由命中，实际权重读取量低于 \(W/g_D\)。两处近似方向相反，求解器遵循 spec 口径。
+</div>
+
+<h3>6.2 单调性与 B_D 的闭式上限</h3>
+<p>\(\text{TPOT}(B_D)\) 是 \(B_D\) 的仿射增函数，所以 C3 给出第二个 batch 上限（反解即得）：</p>
+<div class="formula">\[ B_D^{C3} = \left\lfloor \frac{(\text{TPOT}_{\text{SLA}} - T_{\text{comm}}(g_D))\cdot BW_{\text{HBM}}\,\eta_D\,\gamma_{\text{spec}}\cdot g_D - W_{\text{bytes}}(\text{Prec}_D)}{\left(L_{\text{in}}+\frac{L_{\text{out}}}{2}\right)\cdot KV_{\text{token}}} \right\rfloor \]</div>
+<p>若 \(\text{TPOT}_{\text{SLA}} \le T_{\text{comm}}\) 或分子为负，则该配置被 C3 直接判死。结合 C1：<b>\(B_D^\star = \min(B_D^{C1}, B_D^{C3})\)</b>。而 \(\text{QPS}_D = K_D B_D/(\text{TPOT}(B_D) L_{\text{out}})\) 对 \(B_D\) 单调增（分子线性、分母仿射且截距为正），故取上限即最优——<b>batch 维度的搜索被两个 floor 闭式取代</b>。数值例（g_D=16，W4A8）：\(B_D^{C1}=5642\)，\(B_D^{C3}=16254\)，C1 绑定，\(\text{TPOT}(5642)=19.19+1.04=20.2\) ms ≤ 30 ✓。</p>
+
+<h3>6.3 T_comm(g_D) 的显式建模</h3>
+<div class="infer">
+<b>分段通信模型</b>（机内 TP all-reduce + 跨节点 EP all-to-all，逐层累加）。新增推断参数：隐藏维 \(h=7168\)（V3/V4-Pro 口径，Input_Spec 未给）、激活字节 \(b=2\)、机内单跳延迟 \(\ell_{\text{nvl}}=1.5\ \mu s\)、每步固定调度开销 \(t_{\text{sched}}=0.2\) ms。记 \(tp=\min(g_D,8)\)、\(n=\lceil g_D/8\rceil\)、单向带宽 \(B_{\text{nvl}}=450\) GB/s、\(B_{\text{ib}}=200\) GB/s：
+<div class="formula">\[ T_{\text{comm}}(g_D) = L\cdot\big(t_{\text{tp}} + t_{\text{ep}}\big) + t_{\text{sched}} \]</div>
+<div class="formula">\[ t_{\text{tp}} = \mathbb{1}[tp>1]\cdot\Big(\tfrac{2(tp-1)}{tp}\cdot\tfrac{h\,b}{B_{\text{nvl}}} + 2\ell_{\text{nvl}}\Big),\qquad t_{\text{ep}} = \mathbb{1}[g_D>1]\cdot 2\cdot\Big(2\log_2 n\cdot \ell_{\text{ib}} + \tfrac{n-1}{n}\cdot\tfrac{k\,h\,b}{B_{\text{ib}}}\Big) \]</div>
+其中 \(2\times\) 为 dispatch+combine 两次 all-to-all；跨节点延迟按 tree 深度 \(2\log_2 n\) 跳计；\(n=1\) 时 \(\log_2 n=0\)、体积项为 0（单节点 all-to-all 走 NVSwitch 单跳，固定延迟并入 \(t_{\text{sched}}\)）。<b>enable_mega_moe=true 时丢弃 EP 带宽体积项、只留延迟项</b>——依据 MegaMoE 的结论：满足 \(C/B\le 2d\) 时通信体积可被计算完全掩盖，暴露的只剩延迟/同步（见 <a href="../deepseek-v4/megamoe-pipeline.html">MegaMoE 全流程</a>）。局限：体积项按单 token 消息计、与 \(B_D\) 无关，是 spec「\(T_{\text{comm}}\) 只依赖 \(g_D\)」口径下的延迟主导近似。
+</div>
+<p> Sanity check（mega_moe=true）：\(g_D=8\)（单节点）≈ 0.40 ms；\(g_D=16\)（2 节点）≈ 1.04 ms；\(g_D=48\)（6 节点）≈ 2.05 ms。单调递增、几 ms 量级，与 30 ms SLA 相比是可控但不可忽略的项——<b>大 EP 的通信税随节点数对数增长</b>。</p>
+
+<h3>6.4 交互：TPOT–B_D 曲线</h3>
+<p>下面这条曲线把 C1/C3 两条红线画在一起（按 spec 默认参数；主求解器在 §9）。横轴是 batch size，纵轴是 TPOT；绿色竖线是显存上限 \(B_D^{C1}\)，红色横线是 SLA，交点即 \(B_D^{C3}\)。最优点永远在两条上限的较小者处。</p>
+<div class="sim-wrap" id="tpot-widget">
+  <div class="sim-controls">
+    <label class="ctl"><b>g_D（单实例卡数）</b><br><select id="tw-g"></select></label>
+    <label class="ctl"><b>Decode 精度</b><br><select id="tw-prec"><option>W4A8</option><option>FP8</option></select></label>
+    <div class="ctl"><b>读出的上限</b><div id="tw-read" style="margin-top:4px"></div></div>
+  </div>
+  <div class="fig" id="tw-fig" style="margin:8px 0"></div>
+</div>
+
+<h2 id="s7">7. 吞吐与利润目标：木桶效应与三段计费</h2>
+
+<h3>7.1 两个池子的吞吐上限</h3>
+<div class="formula">\[ \text{QPS}_{P}=K_{P}\cdot \frac{g_{P}\cdot F_{\text{peak}}(\text{Prec}_{P})\cdot \eta _{P}}{2\cdot P_{\text{active}}\cdot L_{\text{in,eff}}} \;=\; \frac{N_P\cdot F_{\text{peak}}\cdot \eta_P}{2\cdot P_{\text{active}}\cdot L_{\text{in,eff}}} \]</div>
+<div class="formula">\[ \text{QPS}_{D}=K_{D}\cdot \frac{B_{D}}{\text{TPOT}(B_{D})\cdot L_{\text{out}}} \]</div>
+<p>第一个等号右边是本文反复用到的关键洞察：<b>P 池吞吐只依赖总卡数 \(N_P\) 与精度</b>，实例怎么拆（K_P、g_P）只影响可行性不影响吞吐。D 池则相反：吞吐强烈依赖 \(g_D\)（通过 \(T_{\text{comm}}\) 与权重摊薄）和 \(B_D\)。系统成交取木桶：</p>
+<div class="formula">\[ \text{QPS}_{\text{eff}}=\begin{cases}\min (\text{QPS}_{P},\text{QPS}_{D}),&\text{if demand}=-1\\ \min (\text{QPS}_{P},\text{QPS}_{D},\text{demand}),&\text{otherwise}\end{cases} \]</div>
+
+<div class="fig">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="木桶效应：QPS_eff 取三块短板的最小值">
+  <style>text { font-family: 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif; }</style>
+  <text x="20" y="28" font-size="13" font-weight="bold" fill="#1e293b">木桶效应（默认参数最优解 48P+16D）：水位 = min(QPS_P, QPS_D, demand)</text>
+  <!-- 桶底 -->
+  <line x1="120" y1="280" x2="780" y2="280" stroke="#1e293b" stroke-width="2"/>
+  <!-- 水 -->
+  <rect x="180" y="107" width="440" height="173" fill="#e3ecfb" opacity="0.85"/>
+  <line x1="180" y1="107" x2="620" y2="107" stroke="#2456c4" stroke-width="2" stroke-dasharray="6 3"/>
+  <text x="400" y="200" font-size="14" text-anchor="middle" fill="#163a86" font-weight="bold">QPS_eff = 266.6</text>
+  <text x="400" y="222" font-size="11" text-anchor="middle" fill="#5a6272">成交吞吐 = 收入的水位</text>
+  <!-- 板 P -->
+  <rect x="160" y="107" width="24" height="173" fill="#2456c4"/>
+  <text x="172" y="92" font-size="12" text-anchor="middle" fill="#163a86" font-weight="bold">QPS_P</text>
+  <text x="172" y="300" font-size="11" text-anchor="middle" fill="#5a6272">266.6（短板）</text>
+  <!-- 板 D -->
+  <rect x="616" y="99" width="24" height="181" fill="#1a9e6e"/>
+  <text x="628" y="84" font-size="12" text-anchor="middle" fill="#0f6b4a" font-weight="bold">QPS_D</text>
+  <text x="628" y="300" font-size="11" text-anchor="middle" fill="#5a6272">279.0</text>
+  <!-- demand 板 -->
+  <rect x="700" y="55" width="24" height="225" fill="none" stroke="#b7791f" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="712" y="45" font-size="12" text-anchor="middle" fill="#8a5a12" font-weight="bold">demand</text>
+  <text x="712" y="300" font-size="11" text-anchor="middle" fill="#5a6272">∞（-1）</text>
+  <!-- 溢出标注 -->
+  <path d="M 640 103 C 660 103 660 107 676 107" fill="none" stroke="#b3261e" stroke-width="1.5" stroke-dasharray="3 2"/>
+  <text x="662" y="130" font-size="10.5" fill="#b3261e">D 池多出的 12.4 QPS</text>
+  <text x="662" y="146" font-size="10.5" fill="#b3261e">白白闲置（漏掉的水）</text>
+  <text x="120" y="60" font-size="11" fill="#5a6272">纵轴：QPS（块高 ∝ 吞吐上限）</text>
+</svg>
+</div>
+<p class="cap"><b>图 B</b>：木桶取小。默认最优解处 P 池是短板（266.6 &lt; 278.5），D 池约 4% 的能力被浪费——这正是求解器继续尝试把卡从 D 挪向 P 的动力（但 g_D=8 装不下 W4A8 权重，16 卡已是 D 池最小可行实例，见 §8.3）。</p>
+
+<h3>7.2 三段计费：每个请求值多少钱</h3>
+<div class="formula">\[ \text{Rev}_{\text{peak}}=3600\cdot \text{QPS}_{\text{eff}}\cdot 10^{-6}\Big[L_{\text{in}}(1-\alpha _{\text{hit}})P_{\text{miss}}+L_{\text{in}}\alpha _{\text{hit}}P_{\text{hit}}+L_{\text{out}}P_{\text{out}}\Big] \]</div>
+<table>
+  <tr><th>计费段</th><th>token 数/请求</th><th>单价（$/1M）</th><th>收入/请求</th></tr>
+  <tr><td>输入 miss（4000×50%）</td><td class="num">2000</td><td class="num">0.55</td><td class="num">$0.00110</td></tr>
+  <tr><td>输入 hit（4000×50%）</td><td class="num">2000</td><td class="num">0.055</td><td class="num">$0.00011</td></tr>
+  <tr><td>输出</td><td class="num">1000</td><td class="num">2.20</td><td class="num">$0.00220</td></tr>
+  <tr><td><b>合计</b></td><td></td><td></td><td class="num"><b>$0.00341</b></td></tr>
+</table>
+<p>输出 token 贡献了 65% 的收入——<b>decode 能力直接决定收入大头</b>，但 prefill 又是成交量的闸门，这就是 PD 配比优化的经济学张力。QPS_eff=266.6 时 \(\text{Rev}_{\text{peak}} = 3600\times 266.6\times 0.00341 \approx \$3272/\text{h}\)。</p>
+
+<h3>7.3 目标函数：24h 加权净利</h3>
+<div class="formula">\[ \max _{\mathcal{X}}\quad \Pi =\left(\frac{24-H_{\text{off}}}{24}\cdot \text{Rev}_{\text{peak}}+\frac{H_{\text{off}}}{24}\cdot \text{Rev}_{\text{off\_peak}}\right)-N_{\text{total}}\cdot C_{\text{gpu}} \]</div>
+<div class="infer">
+<b>\(\text{Rev}_{\text{off\_peak}}\) 建模</b>：夜间 \(H_{\text{off}}=8\)h 转离线批处理——SLA 暂停、前缀命中归零（\(\alpha_{\text{off}}=0\)，批任务无共享前缀）、需求视为无限积压、价格全部打 \(\delta=0.5\) 折：
+<div class="formula">\[ \text{Rev}_{\text{off}} = 3600\cdot \min\big(\text{QPS}_P(\alpha{=}0),\ \text{QPS}_D\big)\cdot 10^{-6}\cdot \delta\cdot\big[L_{\text{in}} P_{\text{miss}} + L_{\text{out}} P_{\text{out}}\big] \]</div>
+注意 \(\text{QPS}_P(\alpha{=}0)\) 比在线时低（4000 token 全算，默认 48P 时 133.3），命中折扣消失但吞吐减半，两个效应部分对冲。默认最优解处 \(\text{Rev}_{\text{off}}\approx\$1056/\text{h}\)。这比朴素假设 \(\text{Rev}_{\text{off}}=\delta\cdot\text{Rev}_{\text{peak}}\)（$1636/h）保守且机理清晰。\(\alpha_{\text{off}}\)、\(\delta\) 均暴露为可调参数。
+</div>
+<p>成本项按 spec 原文是 <b>\(N_{\text{total}}\cdot C_{\text{gpu}}\)：集群全部 64 卡×$2.50 = $160/h，闲置卡也烧钱</b>（与 spec 示例 hourly_infra_cost_usd=160 一致）。所以「需求受限就少用卡」并不省钱——省钱的唯一途径是更高的成交 QPS 或更低的单卡成本。代入最优解：</p>
+<div class="formula">\[ \Pi = \tfrac{16}{24}\times 3272 + \tfrac{8}{24}\times 1056 - 160 \approx \mathbf{\$2373/h},\qquad \text{毛利率} = \frac{2533-160}{2533}\approx 93.7\% \]</div>
+
+<h2 id="s8">8. 补充建模汇总 + spec 示例自洽性检验</h2>
+
+<h3>8.1 全部推断公式一张表</h3>
+<table>
+  <tr><th>项</th><th>本文取值/公式</th><th>默认常数</th><th>依据</th></tr>
+  <tr><td>BytesPerParam</td><td>FP8=1, BF16=2, W4A8=0.5, FP4=0.5</td><td>—</td><td>权重存储位宽；W4A8 激活位宽不占权重显存</td></tr>
+  <tr><td>F_peak(Prec)</td><td>FP8→peak_fp8；BF16→peak_fp8/2；W4A8→peak_fp8（A8 通路）；FP4→peak_fp4，为 0 则剔除该精度</td><td>BF16 减半按 H100 989.5/1979 比例</td><td>硬件数据手册比例；W4A8 kernel 效率差异并入 η</td></tr>
+  <tr><td>BW_net(g_P,g_D)</td><td>双方均单节点→intra/2；否则→inter/2</td><td>450 / 200 GB/s</td><td>双向带宽取半；KV 迁移路径由实例跨节点性决定</td></tr>
+  <tr><td>T_comm(g_D)</td><td>§6.3 分段公式（TP ring + EP tree 延迟 + 体积项）</td><td>h=7168, b=2, ℓ_nvl=1.5µs, t_sched=0.2ms</td><td>α-β 通信模型（见 <a href="collective-communication.html">集合通信指南</a>）；mega_moe 掩盖体积项</td></tr>
+  <tr><td>T_queue</td><td>κ·T_compute</td><td>κ=0.10</td><td>稳态 ρ≤1 的工程裕量；无到达过程统计</td></tr>
+  <tr><td>B_P,chunk / M_act</td><td>1 / +1 GB</td><td>可调 1–8</td><td>chunked prefill 在途 chunk；激活工作区量级</td></tr>
+  <tr><td>Rev_off_peak</td><td>§7.3 推断框</td><td>α_off=0, δ=0.5</td><td>离线批处理：无共享前缀、无限积压、折扣价</td></tr>
+  <tr><td>parallel_strategy 串</td><td>tp=min(g,8), dp=g/tp, ep=g 若整除专家数否则取最大 2 幂因子；P: TP{tp}[_DP{dp}]_EP{ep}，D: DP{dp}_EP{ep}</td><td>—</td><td>TP 必须机内；256=2^8 的因子皆 2 幂</td></tr>
+  <tr><td>单位口径</td><td>GB=1e9；双向带宽取半；KV_token 已含全层</td><td>—</td><td>§2 推断框</td></tr>
+</table>
+
+<h3>8.2 spec 示例输出逐条复核</h3>
+<p>spec 的 Output_Spec 示例给了一套「16P+48D、QPS 88.8、TTFT 145 ms、TPOT 15.2 ms、净利 $1246.5/h」的数字。用本文模型（即 spec 自己的公式 + 上述推断）逐条对账：</p>
+<table>
+  <tr><th>spec 示例值</th><th>本文复算</th><th>结论</th></tr>
+  <tr><td>effective_qps = 88.8</td><td class="num">QPS_P(N_P=16, FP8) = 16×1979e12×0.55/(2×49e9×2000) = <b>88.85</b></td><td>✓ 精确复现——示例 QPS 就是 16 卡 FP8 prefill 吞吐</td></tr>
+  <tr><td>16P（g_P=8, K_P=2）FP8</td><td class="num">C1 需 1680+49+1 ≈ 1730 GB，实有 8×72 = 576 GB</td><td>✗ <b>违反 C1</b>，权重装不下；FP8 prefill 最小实例 24 卡</td></tr>
+  <tr><td>estimated_ttft_ms = 145.0</td><td class="num">g_P=8 时计算 22.5 + 迁移 0.25 + 排队 2.25 ≈ 25 ms</td><td>✗ 需 T_queue≈122 ms 才凑到 145（隐含未声明的重排队假设）</td></tr>
+  <tr><td>estimated_tpot_ms = 15.2（B_D=3600）</td><td class="num">g_D=48 W4A8、B_D=3600：≈7.8 ms；15.2 ms 对应 B_D≈27600；若按 C1 上限 B_D=47309 则 ≈21.2 ms</td><td>✗ 三个口径互不一致，示例未按「取上限」口径</td></tr>
+  <tr><td>kv_cache_utilization = 68.5%</td><td class="num">B_D=3600 时 KV=199 GB；68.5% 反推 M_KV_avail≈291 GB → g_D≈16</td><td>✗ 与示例自己的 g_D=48（avail=2616 GB，util 应为 7.6%）矛盾</td></tr>
+  <tr><td>hourly_net_profit = $1246.5</td><td class="num">QPS 88.85 → Rev_peak≈$1091/h；Π≈$684/h（本文 off-peak 模型）或 $749/h（宽松假设 Rev_off=δ·Rev_peak）</td><td>✗ 均不可复现；$1246.5 需 QPS≈137</td></tr>
+  <tr><td>billed_input_tps=355200 / output_tps=88800</td><td class="num">88.8×4000 / 88.8×1000</td><td>✓ 与 QPS 88.8 自洽</td></tr>
+  <tr><td>策略串 TP8_EP16（g_P=8）/ DP6_EP48</td><td class="num">EP16 需 16 rank &gt; g_P=8；48 ∤ 256 专家</td><td>✗ 两处均与实例规模/专家数矛盾</td></tr>
+</table>
+<p><b>结论</b>：示例的 QPS 与计费 tps 是自洽的，但拓扑违反 C1、TTFT/净利/KV 利用率无法由公式复现。本文求解器<b>以约束为准</b>，不凑示例数字。</p>
+
+<h3>8.3 本文模型的真最优（求解器验收基准）</h3>
+<p>默认参数、demand=-1 时穷举可得：<b>N_P=48（g_P=24, K_P=2, FP8）+ N_D=16（g_D=16, K_D=1, W4A8）</b>：</p>
+<ul>
+  <li>QPS_P = 266.6；B_D = min(5642, 16254) = 5642；TPOT = 20.2 ms；QPS_D = 5642/(0.0202×1000) ≈ 279.0 → 瓶颈 <b>PREFILL</b>，QPS_eff = 266.6。</li>
+  <li>TTFT ≈ 8.5 ms；Rev_peak ≈ $3272/h，Rev_off ≈ $1056/h，<b>Π ≈ $2373/h</b>，毛利率 ~93.7%。</li>
+  <li>邻域验证：40P+24D → QPS_eff=222（更差）；56P+8D → decode 8×72=576 &lt; 840 GB 不可行；48P+16D 已是「P 池最大可行扩张 + D 池最小可行实例」的角点解。</li>
+</ul>
+<p>这些数字是第 9 章求解器的验收基准（实现时以运行结果复核，不硬凑）。</p>
+
+<h2 id="s9">9. 交互求解器：浏览器内穷举寻优</h2>
+<p>下面就是 spec 定义的引擎本身：改任何输入 → 预计算 P/D 两张可行配置表（C1/C2/C3 过滤 + \(B_D\) 闭式上限）→ 配对穷举 \(N_P+N_D\le N_{\text{total}}\) → 按 \(\Pi\) 排序取 Top-8。默认参数下全空间 &lt;10 ms，输入防抖 120 ms 自动重算。黄色折叠区是 §8.1 的全部推断常数，同样可调。</p>
+
+<div class="sim-wrap" id="solver">
+  <div class="preset-btns" id="preset-btns"></div>
+  <div id="controls"></div>
+  <div class="sim-btns">
+    <button id="solve-btn">重新寻优</button>
+    <span class="ctl" id="solve-time"></span>
+  </div>
+  <div id="verdict"></div>
+  <div class="sim-stats" id="stats"></div>
+  <div id="solver-output">
+    <h4>Top-8 候选切分对比（candidate_comparison，按 Π 排序）</h4>
+    <div class="topk-wrap" id="topk"></div>
+    <h4>最优配置（Output_Spec JSON）</h4>
+    <pre><code class="language-json" id="json-code"></code></pre>
+    <h4>利润曲线：每个 N_P 分配下可达的最大时均净利</h4>
+    <div class="fig" id="curve"></div>
+    <p class="cap">曲线上的每个点 = 固定 Prefill 卡数后，对 D 侧所有可行配置取最优。金点为全局最优；曲线在不可行区间断开。</p>
+    <h4>敏感性扫描：最优解随商业参数漂移</h4>
+    <div class="sim-controls">
+      <label class="ctl"><b>扫描变量</b><br>
+        <select id="sens-var">
+          <option value="pout">输出单价 P_out</option>
+          <option value="cgpu">单卡时成本 C_gpu</option>
+          <option value="hit">前缀命中率 α_hit</option>
+          <option value="demand">需求上限 demand</option>
+        </select>
+      </label>
+      <div class="ctl" style="align-self:end"><button id="sens-btn" style="font-size:0.9em;padding:6px 16px;border-radius:8px;border:1px solid var(--pcol);background:var(--pcol);color:#fff;cursor:pointer;font-family:inherit">扫描 30 点</button></div>
+      <div class="ctl" id="sens-status" style="align-self:end"></div>
+    </div>
+    <div class="fig" id="sens-fig"></div>
+    <p class="cap">蓝线 = 最优时均净利（左轴）；绿线 = 最优解的 N_P 卡数（右轴）。看最优拓扑如何随价格/成本/命中率/需求漂移——这是「动态重切分」决策的依据。</p>
+  </div>
+</div>
+
+<h2 id="s10">10. 输出规范 Output_Spec 与边缘情况</h2>
+
+<h3>10.1 四段输出与求解器的对应</h3>
+<table>
+  <tr><th>Output_Spec 字段</th><th>来源</th></tr>
+  <tr><td><code>optimal_topology.{prefill,decode}_gpus / _instances / _precision</code></td><td>最优候选的 \(N, K, \text{Prec}\) 直接映射</td></tr>
+  <tr><td><code>optimal_topology.*_parallel_strategy</code></td><td>§8.1 策略串生成规则（tp=min(g,8), dp=g/tp, ep=最大合法 2 幂因子）</td></tr>
+  <tr><td><code>optimal_topology.target_decode_batch_size</code></td><td>\(B_D^\star=\min(B_D^{C1},B_D^{C3})\)</td></tr>
+  <tr><td><code>performance_metrics.effective_qps / bottleneck_stage</code></td><td>木桶取小；demand 封顶 → DEMAND_CAPPED，否则比较 QPS_P/QPS_D → PREFILL/DECODE</td></tr>
+  <tr><td><code>performance_metrics.total_billed_input_tps / total_output_tps</code></td><td>QPS_eff×L_in（含命中部分，按 hit 价计费）/ QPS_eff×L_out</td></tr>
+  <tr><td><code>performance_metrics.estimated_ttft_ms / estimated_tpot_ms</code></td><td>C2/C3 左侧表达式在最优配置处求值</td></tr>
+  <tr><td><code>performance_metrics.kv_cache_utilization_pct</code></td><td>\(B_D^\star\cdot(L_{\text{in}}+L_{\text{out}}/2)KV / M_{\text{KV\_avail}}\)；C1 绑定时 = 100%</td></tr>
+  <tr><td><code>financial_projection.hourly_gross_revenue_usd</code></td><td>24h 加权收入 \(\frac{24-H}{24}\text{Rev}_{\text{peak}}+\frac{H}{24}\text{Rev}_{\text{off}}\)（时均口径）</td></tr>
+  <tr><td><code>financial_projection.hourly_infra_cost_usd / hourly_net_profit_usd / gross_margin_pct</code></td><td>\(N_{\text{total}}C_{\text{gpu}}\) / \(\Pi\) / \((\text{Rev}-\text{Cost})/\text{Rev}\)</td></tr>
+  <tr><td><code>candidate_comparison</code></td><td>Top-8 数组（含各自拓扑/指标/利润），供可解释性审计</td></tr>
+</table>
+
+<h3>10.2 边缘情况清单（用预设按钮现场演示）</h3>
+<ul>
+  <li><b>无可行解</b>：预设「H100×32」——FP8 prefill 最小实例 24 卡 + W4A8 decode 最小实例 16 卡 = 40 &gt; 32，PD 分离物理上放不下。求解器输出红色诊断：统计各约束拒绝数，指出主导卡点并给出人话建议（减模型/加卡/换更低精度）。</li>
+  <li><b>需求封顶</b>：预设「需求受限 demand=50」——bottleneck_stage=DEMAND_CAPPED，高峰收入被封顶（Π 降到 ≈$601/h）。但注意一个反直觉结论：<b>最优解并不缩卡</b>（仍是 48P+16D）——成本按全集群计、缩卡不省钱，而夜间批处理不受 demand 封顶，Rev_off 仍随 P 池容量增长。利润真正平手时，求解器才按「占用卡数更少」tie-break（为弹性缩容留空间）。</li>
+  <li><b>需求为零</b>：demand=0（注意不是 -1）——白天在线收入归零（q=0，DEMAND_CAPPED），但夜间批处理照常，最优解退化为「最大化 Rev_off」的 P 重拓扑。-1 才是无限需求的哨兵值，0 是合法封顶。</li>
+  <li><b>FP4 剔除</b>：peak_tflops_fp4=0 的硬件（H100/H800）上 FP4 自动退出搜索空间；B200 预设（FP4=9000 TFLOPS）则纳入。</li>
+  <li><b>除零防御</b>：\(\alpha_{\text{hit}}\) clamp 到 ≤0.999 且 \(L_{\text{in,eff}}\ge 1\)；\(L_{\text{out}}\ge 1\)；价格/成本非负；reserved ≥ 单卡 HBM 时直接给出「每卡可用显存 ≤ 0」诊断而不是无穷大卡数。</li>
+  <li><b>夜间重切分</b>：本 spec 的 \(\Pi\) 是「一套拓扑吃 24h」的静态最优。白天/夜间动态重切分（夜间把 P 卡挪给 D 跑批）属调度策略扩展，敏感性扫描里 demand 曲线可以定性看到需求变化时最优拓扑的漂移方向。</li>
+</ul>
+
+<h2 id="refs">参考来源</h2>
+<ol class="refs">
+  <li>用户提供《LLM 集群利润最大化部署决策引擎规范 (v1.0)》：Input/Output JSON Schema、约束 C1–C3、吞吐与目标函数全文（本文 §2–§7 的公式均逐条引自该 spec，推断补充处已逐条标注）。</li>
+  <li>仓库内成本账本与通信建模依据：<a href="mha-prefill-decode.html">MHA prefill/decode 账本</a>、<a href="attention-ai-calculator.html">Attention AI 计算器</a>、<a href="collective-communication.html">集合通信零基础指南</a>（α-β 模型、ring/tree 延迟）、<a href="multi-gpu-attention-moe.html">多卡部署 Attention 与 MoE</a>（TP/EP 切分与显存账）。</li>
+  <li><a href="../deepseek-v4/v4pro-ridge-point.html">DeepSeek-V4-Pro 算术强度账本</a>（roofline 分野）、<a href="../deepseek-v4/megamoe-pipeline.html">MegaMoE 全流程</a>（C/B≤2d 通信掩盖结论，T_comm 体积项取舍依据）、<a href="../deepseek-v4/dspark-speculative-decoding.html">DSpark 投机解码</a>（γ_spec 来源）。</li>
+  <li>硬件常数：NVIDIA H100/H800/B200 数据手册（HBM 容量/带宽、FP8/FP4 稠密峰值、NVLink 带宽）；求解器预设中的 B200 数值为公开规格近似。</li>
+</ol>
+
+<footer>生成于 2026-12-14 · paper-research 工作流 · 公式由 MathJax 3.2.2 渲染，代码高亮由 highlight.js 11.9.0 提供 · 事实性内容以论文与官方源码为准，推断处已逐条标注</footer>
+
+</main>
+<script id="cpo-core">
+/* 核心数学层：与 DOM 无关，可独立在 Node 中验证。公式与 §4–§8 一一对应。 */
+(function(){
+"use strict";
+var DEFAULTS = {
+  gpu_model:"H100-SXM5-80GB", total:64, gpn:8, hbm:80, hbmbw:3.35, fp8:1979, fp4:0,
+  nvl:900, ib:400, lat:2.5, reserved:8, dram:2048, nvme:30,
+  model_name:"DeepSeek-V4-Pro", ptotal:1600, pactive:49, layers:64, experts:256, topk:8, kv:12288,
+  pprecs:["FP8","BF16"], dprecs:["W4A8","FP8"],
+  mfu:0.55, mbu:0.70, gamma:1.60, megamoe:true,
+  lin:4000, lout:1000, hit:0.50, ttft:800, tpot:30, demand:-1, hoff:8,
+  pmiss:0.55, phit:0.055, pout:2.20, delta:0.50, cgpu:2.50,
+  h:7168, kappa:0.10, l_nvl:1.5, t_sched:0.2, alpha_off:0, bchunk:1, mact:1
+};
+var PRESETS = [
+  { id:"h100x64", label:"H100×64（spec 默认）", over:{} },
+  { id:"h800x64", label:"H800×64（NVLink 400）", over:{ gpu_model:"H800-SXM5-80GB", nvl:400 } },
+  { id:"b200x64", label:"B200×64（FP4 原生）", over:{ gpu_model:"B200-192GB", hbm:192, hbmbw:8, fp8:4500, fp4:9000, nvl:1800, ib:800, reserved:12, cgpu:4.0, pprecs:["FP8","BF16","FP4"], dprecs:["W4A8","FP8","FP4"] } },
+  { id:"h100x32", label:"H100×32（无可行解）", over:{ total:32 } },
+  { id:"demand50", label:"需求受限 demand=50", over:{ demand:50 } }
+];
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function bpp(p){ return p==="BF16" ? 2 : p==="FP8" ? 1 : 0.5; }
+function fpeak(p,x){ if(p==="FP8")return x.fp8; if(p==="BF16")return x.fp8/2; if(p==="FP4")return x.fp4; return x.fp8; }
+function wbytes(prec,x){ return 1.05*x.ptotal*1e9*bpp(prec); }
+function legalG(total,gpn){
+  var s={},g;
+  for(g=1;g<=gpn;g++) if(gpn%g===0) s[g]=1;
+  for(g=gpn;g<=total;g+=gpn) s[g]=1;
+  return Object.keys(s).map(Number).sort(function(a,b){return a-b;});
+}
+function bwNet(gP,gD,x){
+  var nP=Math.ceil(gP/x.gpn), nD=Math.ceil(gD/x.gpn);
+  return ((nP===1&&nD===1)? x.nvl : x.ib)/2*1e9;
+}
+function tcomm(g,x){
+  var tp=Math.min(g,x.gpn), n=Math.ceil(g/x.gpn);
+  var Bn=x.nvl/2*1e9, Bi=x.ib/2*1e9;
+  var ttp = tp>1 ? 2*(tp-1)/tp*(x.h*2)/Bn + 2*x.l_nvl*1e-6 : 0;
+  var tep = 0;
+  if(n>1){
+    var vol = x.megamoe ? 0 : (n-1)/n*(x.topk*x.h*2)/Bi;
+    tep = 2*(2*Math.log2(n)*x.lat*1e-6 + vol);
+  }
+  return x.layers*(ttp+tep) + x.t_sched*1e-3;
+}
+function strategy(g,x,side){
+  var tp=Math.min(g,x.gpn), dp=g/tp, ep=1, e;
+  for(e=2;e<=g;e*=2){ if(g%e===0 && x.experts%e===0) ep=e; }
+  if(side==="P") return "TP"+tp+(dp>1?"_DP"+dp:"")+"_EP"+ep;
+  return "DP"+dp+"_EP"+ep;
+}
+function r1(v){ return Math.round(v*10)/10; }
+function r2(v){ return Math.round(v*100)/100; }
+function cmpCand(a,b){ return (b.profit-a.profit) || (b.q-a.q) || (a.used-b.used); }
+
+function solve(x){
+  var t0=(typeof performance!=="undefined"&&performance.now)?performance.now():Date.now();
+  var hit=Math.min(Math.max(x.hit,0),0.999);
+  var lin=Math.max(Math.round(x.lin),1), lout=Math.max(Math.round(x.lout),1);
+  var linEff=Math.max(lin*(1-hit),1);
+  var linOff=Math.max(lin*(1-x.alpha_off),1);
+  var total=Math.max(Math.round(x.total),2), gpn=Math.max(Math.round(x.gpn),1);
+  var perCard=(x.hbm-x.reserved)*1e9;
+  if(perCard<=0){
+    return { feasible:false, top:[], best:null, bestByNp:{},
+      rejects:{c1p:0,c1d:0,c2:0,c3:0,cards:0}, counts:{P:0,D:0,pairs:0}, ms:0,
+      diag:"预留显存 reserved（"+x.reserved+" GB）≥ 单卡 HBM（"+x.hbm+" GB）：每卡可用显存 ≤ 0，任何实例都装不下权重。请调小 reserved 或换更大显存的卡。",
+      san:{lin:lin,lout:lout,hit:hit,cost:total*x.cgpu,wPeak:(24-x.hoff)/24,wOff:x.hoff/24,total:total,gpn:gpn} };
+  }
+  var kvr=(lin+lout/2)*x.kv;
+  var G=legalG(total,gpn);
+  var rejects={c1p:0,c1d:0,c2:0,c3:0,cards:0};
+  var P=[],D=[];
+  var pprecs=x.pprecs.filter(function(p){return fpeak(p,x)>0;});
+  var dprecs=x.dprecs.filter(function(p){return fpeak(p,x)>0;});
+  var pNeeds=[], dNeeds=[];
+  pprecs.forEach(function(prec){
+    var W=wbytes(prec,x), F=fpeak(prec,x)*1e12;
+    var need=W+lin*x.kv*x.bchunk+x.mact*1e9;
+    pNeeds.push({prec:prec,need:need,minG:Math.ceil(need/perCard)});
+    G.forEach(function(g){
+      if(g*perCard<need){rejects.c1p++;return;}
+      var tcomp=2*x.pactive*1e9*linEff/(g*F*x.mfu);
+      var trI=lin*x.kv/(x.ib/2*1e9), trN=lin*x.kv/(x.nvl/2*1e9);
+      if(tcomp*(1+x.kappa)+Math.min(trI,trN)>x.ttft/1000){rejects.c2++;return;}
+      var maxK=Math.floor(total/g);
+      for(var K=1;K<=maxK;K++){
+        P.push({g:g,K:K,N:g*K,prec:prec,F:F,tcomp:tcomp,trI:trI,trN:trN,
+          qps:g*K*F*x.mfu/(2*x.pactive*1e9*linEff),
+          qpsOff:g*K*F*x.mfu/(2*x.pactive*1e9*linOff)});
+      }
+    });
+  });
+  dprecs.forEach(function(prec){
+    var W=wbytes(prec,x);
+    var BWe=x.hbmbw*1e12*x.mbu*x.gamma;
+    dNeeds.push({prec:prec,W:W,minG:Math.ceil(W/perCard)});
+    G.forEach(function(g){
+      var avail=g*perCard-W;
+      if(avail<=0){rejects.c1d++;return;}
+      var tc=tcomm(g,x);
+      var Bc1=Math.floor(avail/kvr);
+      var Bc3=Math.floor(((x.tpot/1000-tc)*BWe*g-W)/kvr);
+      if(Bc1<1||Bc3<1){rejects.c3++;return;}
+      var B=Math.min(Bc1,Bc3);
+      var tpot=(W/g+B*kvr/g)/BWe+tc;
+      var maxK=Math.floor(total/g);
+      for(var K=1;K<=maxK;K++){
+        D.push({g:g,K:K,N:g*K,prec:prec,avail:avail,B:B,tpot:tpot,tc:tc,
+          qps:K*B/(tpot*lout), util:B*kvr/avail});
+      }
+    });
+  });
+  var cost=total*x.cgpu;
+  var revReqPeak=(lin*(1-hit)*x.pmiss+lin*hit*x.phit+lout*x.pout)*1e-6;
+  var revReqOff=(linOff*x.pmiss+lin*x.alpha_off*x.phit+lout*x.pout)*1e-6*x.delta;
+  var wPeak=(24-x.hoff)/24, wOff=x.hoff/24;
+  var demand=(x.demand>=0)?x.demand:Infinity;
+  var all=[], bestByNp={}, validPairs=0;
+  P.forEach(function(p){
+    D.forEach(function(d){
+      if(p.N+d.N>total){rejects.cards++;return;}
+      var nP=Math.ceil(p.g/gpn), nD=Math.ceil(d.g/gpn);
+      var tr=(nP===1&&nD===1)?p.trN:p.trI;
+      var ttft=p.tcomp*(1+x.kappa)+tr;
+      if(ttft>x.ttft/1000){rejects.c2++;return;}
+      var cap=Math.min(p.qps,d.qps);
+      var q=Math.min(cap,demand);
+      var bn=(demand<cap)?"DEMAND_CAPPED":(p.qps<d.qps?"PREFILL":"DECODE");
+      var revP=3600*q*revReqPeak;
+      var revO=3600*Math.min(p.qpsOff,d.qps)*revReqOff;
+      var profit=wPeak*revP+wOff*revO-cost;
+      var cand={p:p,d:d,q:q,ttft:ttft,profit:profit,revP:revP,revO:revO,bn:bn,used:p.N+d.N};
+      all.push(cand); validPairs++;
+      if(!bestByNp[p.N]||cmpCand(cand,bestByNp[p.N])<0) bestByNp[p.N]=cand;
+    });
+  });
+  all.sort(cmpCand);
+  var top=[], seen={};
+  for(var i=0;i<all.length&&top.length<8;i++){
+    var c=all[i], sig=c.p.N+"/"+c.p.prec+"/"+c.d.N+"/"+c.d.prec+"/"+c.d.B;
+    if(seen[sig]) continue;
+    seen[sig]=1; top.push(c);
+  }
+  var ms=((typeof performance!=="undefined"&&performance.now)?performance.now():Date.now())-t0;
+  var diag="";
+  if(!top.length){
+    var parts=[];
+    if(!P.length){
+      pNeeds.forEach(function(nd){
+        var legal=null;
+        for(var i=0;i<G.length;i++){ if(G[i]>=nd.minG){legal=G[i];break;} }
+        parts.push(nd.prec+" prefill 权重+缓冲需 "+r1(nd.need/1e9)+" GB，单实例至少 "+nd.minG+" 卡"+(legal?"（合法格点 "+legal+"）":"，集群全部卡也不够"));
+      });
+      diag="C1/C2 卡死 Prefill 侧："+parts.join("；")+"。";
+    } else if(!D.length){
+      dNeeds.forEach(function(nd){
+        var legal=null;
+        for(var i=0;i<G.length;i++){ if(G[i]>=nd.minG){legal=G[i];break;} }
+        parts.push(nd.prec+" decode 权重需 "+r1(nd.W/1e9)+" GB，单实例至少 "+nd.minG+" 卡"+(legal?"（合法格点 "+legal+"）":"，集群全部卡也不够"));
+      });
+      diag="C1/C3 卡死 Decode 侧："+parts.join("；")+"（若 TPOT_SLA ≤ T_comm 则任何 batch 都超时）。";
+    } else {
+      var minP=Math.min.apply(null,P.map(function(p){return p.N;}));
+      var minD=Math.min.apply(null,D.map(function(d){return d.N;}));
+      diag="两侧各自可行但 "+minP+"+"+minD+"="+ (minP+minD) +" > "+total+"：集群太小，无法 PD 分离部署该模型。建议减小模型/加卡/放开 g 格点规则。";
+    }
+    diag+=" 拒绝统计：C1_P="+rejects.c1p+"，C1_D="+rejects.c1d+"，C2="+rejects.c2+"，C3="+rejects.c3+"。";
+  }
+  return { feasible:top.length>0, top:top, best:top[0]||null, bestByNp:bestByNp,
+    rejects:rejects, counts:{P:P.length,D:D.length,pairs:validPairs}, ms:ms, diag:diag,
+    san:{lin:lin,lout:lout,hit:hit,cost:cost,wPeak:wPeak,wOff:wOff,total:total,gpn:gpn} };
+}
+
+function buildOutput(res,x){
+  if(!res.feasible) return null;
+  var b=res.best, p=b.p, d=b.d, s=res.san;
+  var gross=s.wPeak*b.revP+s.wOff*b.revO;
+  function row(c,i){
+    return { rank:i+1,
+      prefill:c.p.N+"="+c.p.K+"x"+c.p.g+" "+c.p.prec+" "+strategy(c.p.g,x,"P"),
+      decode:c.d.N+"="+c.d.K+"x"+c.d.g+" "+c.d.prec+" "+strategy(c.d.g,x,"D"),
+      batch_size:c.d.B, effective_qps:r1(c.q), bottleneck:c.bn,
+      ttft_ms:r1(c.ttft*1000), tpot_ms:r2(c.d.tpot*1000),
+      net_profit_usd_per_h:r1(c.profit) };
+  }
+  return {
+    optimal_topology:{
+      prefill_gpus:p.N, prefill_instances:p.K,
+      prefill_parallel_strategy:strategy(p.g,x,"P"), prefill_precision:p.prec,
+      decode_gpus:d.N, decode_instances:d.K,
+      decode_parallel_strategy:strategy(d.g,x,"D"), decode_precision:d.prec,
+      target_decode_batch_size:d.B
+    },
+    performance_metrics:{
+      effective_qps:r1(b.q), bottleneck_stage:b.bn,
+      total_billed_input_tps:Math.round(b.q*s.lin), total_output_tps:Math.round(b.q*s.lout),
+      estimated_ttft_ms:r1(b.ttft*1000), estimated_tpot_ms:r2(d.tpot*1000),
+      kv_cache_utilization_pct:r1(d.util*100)
+    },
+    financial_projection:{
+      hourly_gross_revenue_usd:r1(gross), hourly_infra_cost_usd:r1(s.cost),
+      hourly_net_profit_usd:r1(b.profit),
+      gross_margin_pct:gross>0?r1((gross-s.cost)/gross*100):0
+    },
+    candidate_comparison:res.top.map(row)
+  };
+}
+window.CPO={ DEFAULTS:DEFAULTS, PRESETS:PRESETS, clone:clone, solve:solve, buildOutput:buildOutput,
+  strategy:strategy, tcomm:tcomm, legalG:legalG, wbytes:wbytes, bpp:bpp, fpeak:fpeak, bwNet:bwNet, r1:r1, r2:r2 };
+})();
+</script>
+<script id="cpo-ui">
+/* UI 层：控件生成、渲染、SVG 图表。核心数学全部来自 window.CPO。 */
+(function(){
+"use strict";
+var C=window.CPO;
+function $(id){ return document.getElementById(id); }
+function fmt(v,d){ return Number(v).toLocaleString("en-US",{maximumFractionDigits:d==null?1:d,minimumFractionDigits:0}); }
+function tick(v){ var a=Math.abs(v); if(a>=10000) return (v/1000).toFixed(0)+"k"; if(a>=100) return v.toFixed(0); if(a>=1) return v.toFixed(1); return v.toFixed(2); }
+
+/* ---------- 通用 SVG 折线图（支持双轴 / 参考线 / 标记点） ---------- */
+function chartSVG(cfg){
+  var W=860,H=300,mL=70,mT=20,mB=44,mR=cfg.right?66:24;
+  var iw=W-mL-mR, ih=H-mT-mB;
+  var xs=[],ysL=[],ysR=[];
+  cfg.series.forEach(function(s){ s.pts.forEach(function(p){ xs.push(p[0]); (s.axis==="r"?ysR:ysL).push(p[1]); }); });
+  (cfg.vlines||[]).forEach(function(v){ xs.push(v.x); });
+  if(cfg.mark) xs.push(cfg.mark.x);
+  if(!xs.length) return "";
+  var xmin=Math.min.apply(null,xs), xmax=Math.max.apply(null,xs);
+  if(xmax===xmin) xmax=xmin+1;
+  function rng(ys,inc0){ var lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys); if(inc0){lo=Math.min(lo,0);hi=Math.max(hi,0);} if(hi===lo)hi=lo+1; var pad=(hi-lo)*0.08; return [lo-pad,hi+pad]; }
+  var L=rng(ysL.length?ysL:[0,1],true), R=ysR.length?rng(ysR,false):null;
+  function X(x){ return mL+(x-xmin)/(xmax-xmin)*iw; }
+  function YL(y){ return mT+ih-(y-L[0])/(L[1]-L[0])*ih; }
+  function YR(y){ return mT+ih-(y-R[0])/(R[1]-R[0])*ih; }
+  var s='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" role="img"><style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;}</style>';
+  var i,yv,y;
+  for(i=0;i<=4;i++){
+    yv=L[0]+(L[1]-L[0])*i/4; y=YL(yv);
+    s+='<line x1="'+mL+'" y1="'+y.toFixed(1)+'" x2="'+(W-mR)+'" y2="'+y.toFixed(1)+'" stroke="#e3e7ee"/>';
+    s+='<text x="'+(mL-6)+'" y="'+(y+4).toFixed(1)+'" font-size="10" text-anchor="end" fill="#5a6272">'+tick(yv)+'</text>';
+    if(R){ var rv=R[0]+(R[1]-R[0])*i/4; s+='<text x="'+(W-mR+6)+'" y="'+(y+4).toFixed(1)+'" font-size="10" fill="#0f6b4a">'+tick(rv)+'</text>'; }
+  }
+  if(L[0]<0&&L[1]>0) s+='<line x1="'+mL+'" y1="'+YL(0).toFixed(1)+'" x2="'+(W-mR)+'" y2="'+YL(0).toFixed(1)+'" stroke="#b3261e" stroke-dasharray="4 3" opacity="0.5"/>';
+  for(i=0;i<=4;i++){
+    var xv=xmin+(xmax-xmin)*i/4;
+    s+='<text x="'+X(xv).toFixed(1)+'" y="'+(H-mB+18)+'" font-size="10" text-anchor="middle" fill="#5a6272">'+tick(xv)+'</text>';
+  }
+  (cfg.hlines||[]).forEach(function(h){
+    y=YL(h.y);
+    s+='<line x1="'+mL+'" y1="'+y.toFixed(1)+'" x2="'+(W-mR)+'" y2="'+y.toFixed(1)+'" stroke="'+h.color+'" stroke-width="1.5" stroke-dasharray="6 3"/>';
+    s+='<text x="'+(W-mR-4)+'" y="'+(y-5).toFixed(1)+'" font-size="10" text-anchor="end" fill="'+h.color+'">'+h.label+'</text>';
+  });
+  (cfg.vlines||[]).forEach(function(v){
+    var x=X(v.x);
+    s+='<line x1="'+x.toFixed(1)+'" y1="'+mT+'" x2="'+x.toFixed(1)+'" y2="'+(mT+ih)+'" stroke="'+v.color+'" stroke-width="1.5" stroke-dasharray="6 3"/>';
+    s+='<text x="'+(x+4).toFixed(1)+'" y="'+(mT+12)+'" font-size="10" fill="'+v.color+'">'+v.label+'</text>';
+  });
+  cfg.series.forEach(function(sr){
+    if(sr.pts.length<2) return;
+    var Y=sr.axis==="r"?YR:YL;
+    var pts=sr.pts.map(function(p){ return X(p[0]).toFixed(1)+","+Y(p[1]).toFixed(1); }).join(" ");
+    s+='<polyline points="'+pts+'" fill="none" stroke="'+sr.color+'" stroke-width="2"'+(sr.dash?' stroke-dasharray="5 3"':'')+'/>';
+  });
+  if(cfg.mark){
+    s+='<circle cx="'+X(cfg.mark.x).toFixed(1)+'" cy="'+YL(cfg.mark.y).toFixed(1)+'" r="5" fill="#b7791f" stroke="#fff" stroke-width="1.5"/>';
+    s+='<text x="'+(X(cfg.mark.x)+8).toFixed(1)+'" y="'+(YL(cfg.mark.y)-8).toFixed(1)+'" font-size="11" font-weight="bold" fill="#8a5a12">'+cfg.mark.label+'</text>';
+  }
+  s+='<text x="'+(mL+iw/2)+'" y="'+(H-6)+'" font-size="11" text-anchor="middle" fill="#5a6272">'+cfg.xLabel+'</text>';
+  s+='<text x="14" y="'+(mT+ih/2)+'" font-size="11" fill="#163a86" transform="rotate(-90 14 '+(mT+ih/2)+')" text-anchor="middle">'+cfg.yLabelL+'</text>';
+  if(cfg.yLabelR) s+='<text x="'+(W-10)+'" y="'+(mT+ih/2)+'" font-size="11" fill="#0f6b4a" transform="rotate(90 '+(W-10)+' '+(mT+ih/2)+')" text-anchor="middle">'+cfg.yLabelR+'</text>';
+  var lx=mL;
+  cfg.series.forEach(function(sr){
+    if(!sr.label) return;
+    s+='<line x1="'+lx+'" y1="10" x2="'+(lx+18)+'" y2="10" stroke="'+sr.color+'" stroke-width="2"'+(sr.dash?' stroke-dasharray="5 3"':'')+'/>';
+    s+='<text x="'+(lx+22)+'" y="14" font-size="10.5" fill="#5a6272">'+sr.label+'</text>';
+    lx+=22+sr.label.length*11+18;
+  });
+  s+='</svg>';
+  return s;
+}
+
+/* ---------- §6.4 TPOT–B_D 小件（按 spec 默认参数） ---------- */
+function twRender(){
+  var x=C.DEFAULTS, g=parseInt($("tw-g").value,10), prec=$("tw-prec").value;
+  var W=C.wbytes(prec,x), per=(x.hbm-x.reserved)*1e9, avail=g*per-W;
+  var read=$("tw-read"), fig=$("tw-fig");
+  if(avail<=0){
+    read.innerHTML='<span style="color:var(--danger)">C1 不可行：'+prec+' 权重 '+fmt(W/1e9,0)+' GB &gt; 可用 '+fmt(g*per/1e9,0)+' GB</span>';
+    fig.innerHTML=""; return;
+  }
+  var kvr=(x.lin+x.lout/2)*x.kv, BWe=x.hbmbw*1e12*x.mbu*x.gamma, tc=C.tcomm(g,x);
+  var Bc1=Math.floor(avail/kvr), Bc3=Math.floor(((x.tpot/1000-tc)*BWe*g-W)/kvr);
+  function tpotMs(B){ return ((W/g+B*kvr/g)/BWe+tc)*1000; }
+  if(Bc3<1){
+    read.innerHTML='<span style="color:var(--danger)">C3 卡死：T_comm='+fmt(tc*1000,2)+' ms，SLA 内放不下任何 batch</span>';
+    fig.innerHTML=""; return;
+  }
+  var Bs=Math.min(Bc1,Bc3), bind=Bc1<=Bc3?"C1 显存绑定":"C3 延迟绑定";
+  read.innerHTML='B_D(C1) = <b>'+fmt(Bc1,0)+'</b> · B_D(C3) = <b>'+fmt(Bc3,0)+'</b><br>B* = <b>'+fmt(Bs,0)+'</b>（'+bind+'）· TPOT* = <b>'+fmt(tpotMs(Bs),1)+' ms</b> ≤ '+x.tpot+' ms ✓';
+  var xmax=Math.max(Bc1,Bc3)*1.15, pts=[], i;
+  for(i=0;i<=60;i++){ var B=xmax*i/60; pts.push([B,tpotMs(B)]); }
+  var vl=[{x:Bc1,color:"#1a9e6e",label:"C1 上限"}];
+  if(Bc3<=xmax) vl.push({x:Bc3,color:"#e8862a",label:"C3 上限"});
+  fig.innerHTML=chartSVG({
+    series:[{pts:pts,color:"#2456c4",label:"TPOT(B_D)"}],
+    hlines:[{y:x.tpot,color:"#b3261e",label:"TPOT SLA "+x.tpot+" ms"}],
+    vlines:vl,
+    mark:{x:Bs,y:tpotMs(Bs),label:"B*="+fmt(Bs,0)},
+    xLabel:"B_D（并发 batch size）", yLabelL:"TPOT（ms）"
+  });
+}
+
+/* ---------- §9 主求解器 UI ---------- */
+var GROUPS=[
+ {name:"hardware · 硬件与网络", fields:[
+  {k:"total",label:"集群总卡数 N_total",min:8,max:256,step:8,range:1},
+  {k:"gpn",label:"单节点卡数",min:1,max:16,step:1},
+  {k:"hbm",label:"单卡 HBM（GB）",min:16,max:288,step:8},
+  {k:"hbmbw",label:"HBM 带宽（TB/s）",min:0.5,max:12,step:0.05},
+  {k:"fp8",label:"FP8 峰值（TFLOPS）",min:100,max:10000,step:1},
+  {k:"fp4",label:"FP4 峰值（0=无原生）",min:0,max:20000,step:1},
+  {k:"nvl",label:"NVLink 双向（GB/s）",min:50,max:2000,step:10},
+  {k:"ib",label:"跨节点双向（GB/s）",min:25,max:1600,step:25},
+  {k:"lat",label:"跨节点延迟（µs）",min:0.5,max:20,step:0.5},
+  {k:"reserved",label:"单卡预留显存（GB）",min:0,max:32,step:1}
+ ]},
+ {name:"model · 模型结构", fields:[
+  {k:"ptotal",label:"总参数（B）",min:1,max:4000,step:1},
+  {k:"pactive",label:"激活参数（B）",min:0.5,max:400,step:0.5},
+  {k:"layers",label:"层数 L",min:1,max:160,step:1},
+  {k:"experts",label:"路由专家数",min:1,max:1024,step:1},
+  {k:"topk",label:"top_k 专家",min:1,max:32,step:1},
+  {k:"kv",label:"KV 字节/token（全层）",min:64,max:131072,step:64},
+  {k:"pprecs",label:"Prefill 精度候选",type:"checks",opts:["FP8","BF16","FP4"]},
+  {k:"dprecs",label:"Decode 精度候选",type:"checks",opts:["W4A8","FP8","FP4"]}
+ ]},
+ {name:"engine · 引擎实测效率", fields:[
+  {k:"mfu",label:"MFU prefill η_P",min:0.05,max:1,step:0.01,range:1},
+  {k:"mbu",label:"MBU decode η_D",min:0.05,max:1,step:0.01,range:1},
+  {k:"gamma",label:"投机加速 γ_spec",min:1,max:3,step:0.05,range:1},
+  {k:"megamoe",label:"MegaMoE 通信掩盖",type:"check"}
+ ]},
+ {name:"workload · 流量与 SLA", fields:[
+  {k:"lin",label:"平均输入 L_in",min:1,max:131072,step:100},
+  {k:"lout",label:"平均输出 L_out",min:1,max:32768,step:50},
+  {k:"hit",label:"前缀命中率 α_hit",min:0,max:0.99,step:0.01,range:1},
+  {k:"ttft",label:"TTFT SLA（ms）",min:10,max:5000,step:10,range:1},
+  {k:"tpot",label:"TPOT SLA（ms）",min:5,max:200,step:1,range:1},
+  {k:"demand",label:"需求上限 QPS（-1=∞）",min:-1,max:2000,step:1,range:1},
+  {k:"hoff",label:"低谷时长 H_off（h）",min:0,max:24,step:1,range:1}
+ ]},
+ {name:"business · 定价与成本", fields:[
+  {k:"pmiss",label:"输入 miss $/1M",min:0,max:20,step:0.05},
+  {k:"phit",label:"输入 hit $/1M",min:0,max:20,step:0.005},
+  {k:"pout",label:"输出 $/1M",min:0,max:50,step:0.1,range:1},
+  {k:"delta",label:"错峰折扣 δ",min:0,max:1,step:0.05,range:1},
+  {k:"cgpu",label:"单卡时成本 $",min:0,max:15,step:0.1,range:1}
+ ]}
+];
+var ADV={name:"高级假设（§8.1 推断常数，全部可调）", fields:[
+  {k:"h",label:"隐藏维 h",min:1024,max:16384,step:256},
+  {k:"kappa",label:"排队系数 κ",min:0,max:0.5,step:0.01,range:1},
+  {k:"l_nvl",label:"机内单跳延迟 ℓ_nvl（µs）",min:0,max:10,step:0.1},
+  {k:"t_sched",label:"每步调度开销（ms）",min:0,max:2,step:0.05},
+  {k:"alpha_off",label:"低谷命中率 α_off",min:0,max:0.99,step:0.01},
+  {k:"bchunk",label:"Prefill 在途 chunk 数",min:1,max:8,step:1},
+  {k:"mact",label:"激活工作区（GB）",min:0,max:16,step:0.5}
+]};
+var cur=C.clone(C.DEFAULTS), lastRes=null, tm=null;
+
+function buildControls(){
+  var host=$("controls"), html="";
+  function fieldHTML(f){
+    var h='<label class="ctl"><b>'+f.label+'</b>';
+    if(f.type==="checks"){
+      h+='<br>';
+      f.opts.forEach(function(o){ h+='<span style="margin-right:10px;white-space:nowrap"><input type="checkbox" data-k="'+f.k+'" value="'+o+'"> '+o+'</span>'; });
+    } else if(f.type==="check"){
+      h+=' <input type="checkbox" data-k="'+f.k+'" style="width:auto">';
+    } else {
+      if(f.range) h+=' <span class="val" id="v_'+f.k+'"></span>';
+      h+='<br>';
+      if(f.range) h+='<input type="range" id="rg_'+f.k+'" data-k="'+f.k+'" min="'+f.min+'" max="'+f.max+'" step="'+f.step+'">';
+      h+='<input type="number" id="in_'+f.k+'" data-k="'+f.k+'" min="'+f.min+'" max="'+f.max+'" step="'+f.step+'">';
+    }
+    return h+'</label>';
+  }
+  GROUPS.forEach(function(g){
+    html+='<fieldset class="grp"><legend>'+g.name+'</legend><div class="sim-controls">'+g.fields.map(fieldHTML).join("")+'</div></fieldset>';
+  });
+  html+='<details class="adv"><summary>'+ADV.name+'</summary><div class="sim-controls">'+ADV.fields.map(fieldHTML).join("")+'</div></details>';
+  host.innerHTML=html;
+  host.addEventListener("input",function(e){
+    var el=e.target, k=el.getAttribute("data-k");
+    if(k&&el.type==="range"){ var n=$("in_"+k); if(n){ n.value=el.value; } }
+    if(k&&el.type==="number"&&el.id==="in_"+k){ var r=$("rg_"+k); if(r){ r.value=el.value; } }
+    syncVals();
+    clearTimeout(tm); tm=setTimeout(run,120);
+  });
+}
+function allFields(){ var a=[]; GROUPS.forEach(function(g){ a=a.concat(g.fields); }); return a.concat(ADV.fields); }
+function syncVals(){
+  allFields().forEach(function(f){
+    if(f.range){ var v=$("v_"+f.k), n=$("in_"+f.k); if(v&&n) v.textContent=n.value; }
+  });
+}
+function applyState(){
+  allFields().forEach(function(f){
+    if(f.type==="checks"){
+      document.querySelectorAll('input[data-k="'+f.k+'"]').forEach(function(cb){ cb.checked=cur[f.k].indexOf(cb.value)>=0; });
+    } else if(f.type==="check"){
+      document.querySelector('input[data-k="'+f.k+'"]').checked=!!cur[f.k];
+    } else {
+      var n=$("in_"+f.k); if(n) n.value=cur[f.k];
+      var r=$("rg_"+f.k); if(r) r.value=cur[f.k];
+    }
+  });
+  syncVals();
+}
+function readControls(){
+  allFields().forEach(function(f){
+    if(f.type==="checks"){
+      var arr=[];
+      document.querySelectorAll('input[data-k="'+f.k+'"]:checked').forEach(function(cb){ arr.push(cb.value); });
+      cur[f.k]=arr.length?arr:[f.opts[0]];
+    } else if(f.type==="check"){
+      cur[f.k]=document.querySelector('input[data-k="'+f.k+'"]').checked;
+    } else {
+      var v=parseFloat($("in_"+f.k).value);
+      cur[f.k]=isNaN(v)?C.DEFAULTS[f.k]:v;
+    }
+  });
+}
+function pstr(p){ return p.N+"="+p.K+"×"+p.g+" "+p.prec+" "+C.strategy(p.g,cur,"P"); }
+function dstr(d){ return d.N+"="+d.K+"×"+d.g+" "+d.prec+" "+C.strategy(d.g,cur,"D"); }
+function run(){
+  readControls();
+  var res=C.solve(cur); lastRes=res;
+  $("solve-time").textContent="寻优 "+res.ms.toFixed(1)+" ms · P 表 "+res.counts.P+" 行 · D 表 "+res.counts.D+" 行 · 有效配对 "+fmt(res.counts.pairs,0);
+  var out=$("solver-output");
+  if(!res.feasible){
+    $("verdict").innerHTML='<div class="verdict bad">✗ 无可行解 —— '+res.diag+'</div>';
+    $("stats").innerHTML=""; out.style.display="none"; return;
+  }
+  out.style.display="";
+  var b=res.best, s=res.san;
+  $("verdict").innerHTML='<div class="verdict ok">✓ 全局最优：'+pstr(b.p)+' ＋ '+dstr(b.d)+'，B_D='+fmt(b.d.B,0)+'，瓶颈 '+b.bn+'，时均净利 $'+fmt(b.profit,0)+'/h</div>';
+  var gross=s.wPeak*b.revP+s.wOff*b.revO;
+  $("stats").innerHTML=
+    '<div class="stat-card focus"><h4>时均净利 Π</h4><div class="big">$'+fmt(b.profit,0)+'/h</div><div class="row"><span>日利润</span><span>$'+fmt(b.profit*24,0)+'</span></div></div>'+
+    '<div class="stat-card"><h4>有效 QPS</h4><div class="big">'+fmt(b.q,1)+'</div><div class="row"><span>瓶颈</span><span>'+b.bn+'</span></div></div>'+
+    '<div class="stat-card"><h4>TTFT</h4><div class="big">'+fmt(b.ttft*1000,1)+' ms</div><div class="row"><span>SLA</span><span>'+cur.ttft+' ms</span></div></div>'+
+    '<div class="stat-card"><h4>TPOT</h4><div class="big">'+fmt(b.d.tpot*1000,1)+' ms</div><div class="row"><span>SLA</span><span>'+cur.tpot+' ms</span></div></div>'+
+    '<div class="stat-card"><h4>B_D 并发</h4><div class="big">'+fmt(b.d.B,0)+'</div><div class="row"><span>KV 利用率</span><span>'+fmt(b.d.util*100,1)+'%</span></div></div>'+
+    '<div class="stat-card"><h4>时均收入 / 成本</h4><div class="big">$'+fmt(gross,0)+'</div><div class="row"><span>成本</span><span>$'+fmt(s.cost,0)+'</span></div><div class="row"><span>毛利率</span><span>'+fmt(gross>0?(gross-s.cost)/gross*100:0,1)+'%</span></div></div>';
+  var rows=res.top.map(function(c,i){
+    return '<tr'+(i===0?' class="best"':'')+'><td>'+(i+1)+'</td><td>'+pstr(c.p)+'</td><td>'+dstr(c.d)+'</td><td class="num">'+fmt(c.d.B,0)+'</td><td class="num">'+fmt(c.q,1)+'</td><td>'+c.bn+'</td><td class="num">'+fmt(c.ttft*1000,1)+'</td><td class="num">'+fmt(c.d.tpot*1000,1)+'</td><td class="num">$'+fmt(c.profit,0)+'</td></tr>';
+  }).join("");
+  $("topk").innerHTML='<table><tr><th>#</th><th>Prefill 配置</th><th>Decode 配置</th><th>B_D</th><th>QPS_eff</th><th>瓶颈</th><th>TTFT ms</th><th>TPOT ms</th><th>净利 $/h</th></tr>'+rows+'</table>';
+  var pre=$("json-code").parentNode;
+  pre.innerHTML='<code class="language-json" id="json-code"></code>';
+  var code=$("json-code");
+  code.textContent=JSON.stringify(C.buildOutput(res,cur),null,2);
+  if(window.hljs) hljs.highlightElement(code);
+  var keys=Object.keys(res.bestByNp).map(Number).sort(function(a,b){return a-b;});
+  var pts=keys.map(function(k){ return [k,res.bestByNp[k].profit]; });
+  $("curve").innerHTML=chartSVG({
+    series:[{pts:pts,color:"#2456c4",label:"最优 Π(N_P)"}],
+    mark:{x:b.p.N,y:b.profit,label:"最优 N_P="+b.p.N},
+    xLabel:"N_P（Prefill 卡数）", yLabelL:"时均净利 $/h"
+  });
+}
+function runSens(){
+  var v=$("sens-var").value, base=C.clone(cur), lo, hi, lab;
+  if(v==="pout"){ lo=base.pout*0.25; hi=Math.max(base.pout*3,1); lab="输出单价 $/1M"; }
+  else if(v==="cgpu"){ lo=0; hi=Math.max(base.cgpu*3,1); lab="单卡时成本 $"; }
+  else if(v==="hit"){ lo=0; hi=0.95; lab="前缀命中率 α_hit"; }
+  else { var q0=(lastRes&&lastRes.feasible)?lastRes.best.q:100; lo=Math.max(q0*0.1,1); hi=q0*2; lab="需求上限 QPS"; }
+  var t0=performance.now(), prof=[], np=[], i;
+  for(i=0;i<30;i++){
+    var val=lo+(hi-lo)*i/29, xx=C.clone(base);
+    xx[v]=val;
+    var r=C.solve(xx);
+    if(r.feasible){ prof.push([val,r.best.profit]); np.push([val,r.best.p.N]); }
+  }
+  var ms=performance.now()-t0;
+  $("sens-status").textContent="30 次寻优 · 共 "+ms.toFixed(0)+" ms";
+  if(!prof.length){ $("sens-fig").innerHTML='<p style="color:var(--danger)">扫描区间内无可行解。</p>'; return; }
+  $("sens-fig").innerHTML=chartSVG({
+    right:true,
+    series:[{pts:prof,color:"#2456c4",label:"最优净利 $/h"},{pts:np,color:"#1a9e6e",dash:1,axis:"r",label:"最优 N_P（卡）"}],
+    xLabel:lab, yLabelL:"时均净利 $/h", yLabelR:"N_P 卡数"
+  });
+}
+function buildPresets(){
+  var host=$("preset-btns");
+  C.PRESETS.forEach(function(p,i){
+    var b=document.createElement("button");
+    b.textContent=p.label;
+    b.addEventListener("click",function(){
+      cur=C.clone(C.DEFAULTS);
+      Object.keys(p.over).forEach(function(k){ cur[k]=p.over[k]; });
+      applyState(); run();
+      host.querySelectorAll("button").forEach(function(x){ x.classList.remove("active"); });
+      b.classList.add("active");
+    });
+    if(i===0) b.classList.add("active");
+    host.appendChild(b);
+  });
+}
+/* 初始化 */
+buildControls(); buildPresets(); applyState();
+$("solve-btn").addEventListener("click",run);
+$("sens-btn").addEventListener("click",runSens);
+var gsel=$("tw-g");
+C.legalG(C.DEFAULTS.total,C.DEFAULTS.gpn).forEach(function(g){
+  var o=document.createElement("option"); o.value=g; o.textContent=g+" 卡"; if(g===16) o.selected=true; gsel.appendChild(o);
+});
+gsel.addEventListener("change",twRender);
+$("tw-prec").addEventListener("change",twRender);
+twRender(); run();
+})();
+</script>
+<script>hljs.highlightAll();</script>
+</body>
+</html>
