@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<!-- 专题报告：Agent Skills 生态与写法指南 —— SKILL.md 规范、知名仓库分类盘点、设计模式提炼。
+     head 的内联 CSS 与钉死版本 + SRI 的 CDN 引用与 docs/_template.html 保持一致，不得更换 CDN 或去掉 integrity。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent Skills 生态与写法指南：SKILL.md 规范、知名仓库盘点与九种设计模式（附骨架生成器）</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<style>
+  :root {
+    --ink: #1a1f2e; --muted: #5a6272; --line: #e3e7ee;
+    --accent: #2456c4; --accent-soft: #eef3fc; --code-bg: #f6f8fa;
+    --quote-bg: #f4f7fd; --warn-bg: #fff8e8; --warn-line: #e6c96a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: #fbfbfd;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.75; font-size: 16px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.9em; line-height: 1.35; margin: 0 0 6px; }
+  h2 { font-size: 1.4em; margin: 2.2em 0 0.7em; padding-bottom: 6px; border-bottom: 2px solid var(--line); scroll-margin-top: 64px; }
+  h3 { font-size: 1.12em; margin: 1.6em 0 0.5em; color: var(--accent); scroll-margin-top: 64px; }
+  h4 { font-size: 1.02em; margin: 1.3em 0 0.4em; }
+  p, li { color: #2a3040; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta {
+    color: var(--muted); font-size: 0.9em; background: var(--accent-soft);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 18px 0 8px;
+  }
+  .meta b { color: var(--ink); }
+  .tldr {
+    background: var(--quote-bg); border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; padding: 14px 20px; margin: 26px 0;
+  }
+  .tldr p { margin: 6px 0; }
+  .infer {
+    background: var(--warn-bg); border: 1px dashed var(--warn-line); border-radius: 8px;
+    padding: 10px 16px; margin: 14px 0; font-size: 0.95em;
+  }
+  .infer::before { content: "推断"; font-weight: 700; color: #9a7b1c; margin-right: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  tr:nth-child(even) td { background: #fafbfd; }
+  table code, li code, p code {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 0.88em;
+    font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  pre { margin: 14px 0; padding: 0; }
+  pre code {
+    display: block; background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.55;
+    font-size: 0.86em; font-family: "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  }
+  .cap {
+    color: var(--muted); font-size: 0.85em; margin: -6px 0 18px;
+  }
+  .cap b { color: var(--ink); }
+  .fig { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .formula { overflow-x: auto; }
+  footer { color: var(--muted); font-size: 0.85em; border-top: 1px solid var(--line); margin-top: 48px; padding-top: 14px; }
+  ol.refs li, ul.refs li { margin: 6px 0; }
+  .pill {
+    display: inline-block; background: var(--accent-soft); color: var(--accent);
+    border-radius: 999px; padding: 1px 10px; font-size: 0.82em; margin-right: 6px;
+  }
+  /* 骨架生成器 */
+  .gen { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .gen label { display: block; font-size: 0.9em; font-weight: 600; margin: 12px 0 4px; }
+  .gen input[type=text], .gen textarea {
+    width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    font-size: 0.92em; font-family: inherit; background: var(--code-bg); color: var(--ink);
+  }
+  .gen textarea { resize: vertical; min-height: 64px; }
+  .gen .radios { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.92em; margin-top: 4px; }
+  .gen .radios label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; }
+  .gen .checks { display: flex; gap: 18px; font-size: 0.92em; margin-top: 10px; }
+  .gen .checks label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; }
+  .gen button {
+    margin-top: 14px; background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: 8px 20px; font-size: 0.95em; cursor: pointer;
+  }
+  .gen button:hover { background: #1c46a0; }
+  .gen button.ghost { background: #fff; color: var(--accent); border: 1px solid var(--accent); margin-left: 10px; }
+  .gen pre { margin-top: 16px; }
+  .gen .hint { color: var(--muted); font-size: 0.85em; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Agent Skills 生态与写法指南</h1>
+<p style="color:var(--muted); margin-top:0;">SKILL.md 规范 · 知名仓库分类盘点 · 九种设计模式 · 附骨架生成器</p>
+
+<div class="meta">
+  <b>日期</b>：2026-12-17 ·
+  <b>素材</b>：GitHub 官方仓库与 SKILL.md 源码直读（anthropics/skills、cursor/plugins 中的 pstack 等），辅以社区盘点文章交叉核对 ·
+  <b>说明</b>：各仓库迭代很快，本文只记录结构性事实（设计思路、文件组织、工作机制），不记录 star 数等易变数字；第三方文章中的规模数据均已标注来源口径。
+</div>
+
+<div class="tldr">
+  <p><b>一句话</b>：Agent Skill 就是一个带 <code>SKILL.md</code> 的文件夹，把"一位资深工程师怎么干某类活"写成 agent 能按需加载、按步执行的流程。</p>
+  <p><b>核心机制</b>：渐进披露（progressive disclosure）——元数据常驻上下文，正文触发才加载，脚本/参考资料按需才读。上下文是稀缺资源，这是整个规范的第一设计约束。</p>
+  <p><b>生态格局</b>：官方定规范（anthropics/skills），社区卷方法论（superpowers、mattpocock/skills、addyosmani/agent-skills、pstack），个人卷判断力（karpathy 四条军规、ponytail 七级阶梯），领域卷确定性（impeccable 62 条硬规则、obsidian-skills 格式规范）。</p>
+  <p><b>最值钱的经验</b>：把判断写成规则、把检查沉到脚本、把教训固化成结构——而不是往 prompt 里堆更多文字。</p>
+</div>
+
+<p>
+  <span class="pill"><a href="#sec1">① 是什么</a></span>
+  <span class="pill"><a href="#sec2">② SKILL.md 解剖</a></span>
+  <span class="pill"><a href="#sec3">③ 生态全景</a></span>
+  <span class="pill"><a href="#sec4">④ 仓库详解</a></span>
+  <span class="pill"><a href="#sec5">⑤ pstack 深读</a></span>
+  <span class="pill"><a href="#sec6">⑥ 九种写法模式</a></span>
+  <span class="pill"><a href="#sec7">⑦ 动手写一个</a></span>
+</p>
+
+<h2 id="sec1">1. Agent Skills 是什么：一个文件夹形式的开放规范</h2>
+
+<p>Anthropic 在 2025 年推出 Agent Skills：一个 skill 就是一个文件夹，里面必须有一个 <code>SKILL.md</code>（YAML frontmatter + Markdown 正文），可选携带脚本、参考文档、素材。Agent 干活时<b>自己判断</b>该不该用某个 skill，不需要用户改配置或每次手动点名。这套格式后来成为开放规范，Claude Code、Codex、Cursor、Gemini CLI、Qoder 等主流 coding agent 都认。</p>
+
+<p>它和几个容易混淆的概念的分工：</p>
+
+<table>
+  <tr><th>机制</th><th>本质</th><th>上下文成本</th><th>适合放什么</th></tr>
+  <tr><td><code>CLAUDE.md</code> / <code>AGENTS.md</code></td><td>常驻规则文件，每个会话全文注入</td><td>每次都付</td><td>项目级红线：构建命令、代码规范、目录约定</td></tr>
+  <tr><td><b>Skill</b></td><td>按需加载的任务流程包</td><td>元数据常驻，正文触发才付</td><td>某类任务的完整章法：步骤、检查、示例、脚本</td></tr>
+  <tr><td>MCP</td><td>工具连接协议，给 agent 接外部能力</td><td>工具 schema 常驻</td><td>数据库、API、内部系统的访问能力</td></tr>
+  <tr><td>Subagent</td><td>隔离上下文的执行者</td><td>独立上下文，主线程只收摘要</td><td>大输出搜索、并行任务、需要干净上下文的活</td></tr>
+</table>
+
+<p>四者经常配合出现：skill 的正文里可以指挥 agent 调 MCP 工具、派 subagent；而"每个会话都必须遵守"的少数红线才值得放进 CLAUDE.md。karpathy-guidelines 和 ponytail 这类行为约束型 skill 干脆两种形态都发（skill + 规则文件），让用户按"要不要常驻"自己选。</p>
+
+<h2 id="sec2">2. SKILL.md 解剖：frontmatter、目录结构与渐进披露</h2>
+
+<h3>2.1 最小结构</h3>
+
+<pre><code class="language-text">pdf-processing/              ← skill 文件夹，名字即 skill 名
+├── SKILL.md                 ← 唯一必需文件
+├── references/              ← 可选：深度参考文档，按需读
+│   └── forms.md
+├── scripts/                 ← 可选：可执行脚本，按需跑
+│   └── fill_form.py
+└── assets/                  ← 可选：模板、字体、素材
+    └── template.pdf</code></pre>
+
+<pre><code class="language-markdown">---
+name: pdf-processing
+description: Extract text and tables from PDFs, fill forms, merge
+  documents. Use when the user mentions PDFs, forms, or document
+  extraction.
+---
+
+# PDF Processing
+
+## Steps
+1. 用 `scripts/extract.py` 抽取文本（不要手写解析器）
+2. 表单类任务先读 `references/forms.md`
+3. 输出前用 PyMuPDF 重新打开文件验证页数与字段
+
+## Verification
+- 抽取结果非空且页数与源文件一致才算完成</code></pre>
+
+<p>frontmatter 必填字段只有两个：</p>
+
+<table>
+  <tr><th>字段</th><th>约束</th><th>作用</th></tr>
+  <tr><td><code>name</code></td><td>小写字母 + 连字符，≤ 64 字符</td><td>skill 标识，也是斜杠命令名</td></tr>
+  <tr><td><code>description</code></td><td>≤ 1024 字符</td><td><b>触发器</b>：agent 靠它判断当前任务要不要加载这个 skill。要同时写"做什么"和"什么时候用"，带上用户可能说出的关键词</td></tr>
+</table>
+
+<p>常见可选字段（各家 harness 支持度略有差异，以各自文档为准）：<code>disable-model-invocation: true</code> 禁止模型自动触发、只能用户手动敲命令（pstack 的 poteto-mode 就是这么做的）；<code>allowed-tools</code> 限定 skill 激活时可用的工具。</p>
+
+<h3>2.2 渐进披露：三级加载</h3>
+
+<div class="fig">
+<svg viewBox="0 0 860 280" role="img" aria-label="SKILL.md 渐进披露三级加载流程">
+  <defs>
+    <marker id="m1a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2456c4"/></marker>
+    <marker id="m1b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#e8862a"/></marker>
+  </defs>
+  <rect x="16" y="50" width="250" height="150" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="141" y="80" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1f2e">① 元数据 · 常驻</text>
+  <text x="141" y="106" text-anchor="middle" font-size="12" fill="#2a3040">name + description</text>
+  <text x="141" y="128" text-anchor="middle" font-size="12" fill="#2a3040">启动时注入系统提示</text>
+  <text x="141" y="150" text-anchor="middle" font-size="12" fill="#2a3040">agent 据此判断是否触发</text>
+  <text x="141" y="176" text-anchor="middle" font-size="11" fill="#5a6272">每个 skill 约几十 token</text>
+  <line x1="268" y1="125" x2="301" y2="125" stroke="#2456c4" stroke-width="2" marker-end="url(#m1a)"/>
+  <text x="285" y="112" text-anchor="middle" font-size="11" fill="#2456c4">命中</text>
+  <rect x="305" y="50" width="250" height="150" rx="10" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="430" y="80" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1f2e">② SKILL.md 正文</text>
+  <text x="430" y="106" text-anchor="middle" font-size="12" fill="#2a3040">触发后整篇加载</text>
+  <text x="430" y="128" text-anchor="middle" font-size="12" fill="#2a3040">步骤 · 规则 · 示例</text>
+  <text x="430" y="150" text-anchor="middle" font-size="12" fill="#2a3040">建议控制在 500 行以内</text>
+  <text x="430" y="176" text-anchor="middle" font-size="11" fill="#5a6272">≈ 5k token 以内</text>
+  <line x1="557" y1="125" x2="590" y2="125" stroke="#e8862a" stroke-width="2" marker-end="url(#m1b)"/>
+  <text x="575" y="112" text-anchor="middle" font-size="11" fill="#e8862a">深入</text>
+  <rect x="594" y="50" width="250" height="150" rx="10" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="719" y="80" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1f2e">③ 捆绑资源</text>
+  <text x="719" y="106" text-anchor="middle" font-size="12" fill="#2a3040">references/ scripts/ assets/</text>
+  <text x="719" y="128" text-anchor="middle" font-size="12" fill="#2a3040">需要时才读或执行</text>
+  <text x="719" y="150" text-anchor="middle" font-size="12" fill="#2a3040">token 成本按需增长</text>
+  <text x="719" y="176" text-anchor="middle" font-size="11" fill="#5a6272">脚本执行结果才进上下文</text>
+  <text x="430" y="240" text-anchor="middle" font-size="12" fill="#5a6272">关键：绝大多数 skill 永远停在第 ① 级，只有被命中的那个才付 ②③ 的成本</text>
+</svg>
+</div>
+<p class="cap"><b>图 1</b> · 渐进披露三级加载。装 100 个 skill 的常驻成本只是 100 条 name+description；正文和资源只在任务命中时进入上下文。这解释了两条写法铁律：description 决定生死（写不好永远不触发），正文要短（细节下沉到 references/）。</p>
+
+<p>由此推出官方反复强调的几条写法要点：</p>
+<ul>
+  <li><b>description 用第三人称写"做什么 + 何时用"</b>。反例："Helps with documents"（永远不会被准确触发）；正例："Extract text and tables from PDFs, fill forms. Use when the user mentions PDFs, forms, or document extraction."</li>
+  <li><b>正文写流程与判断，不写百科全书</b>。超过 500 行就该拆：细节挪进 <code>references/*.md</code>，正文只留一句"表单任务先读 references/forms.md"。</li>
+  <li><b>能写脚本就别写指令</b>。"用这个脚本抽取"比"你可以用 pypdf 库，注意处理加密文件，注意……"更省 token 且结果确定——脚本跑完只有结果进上下文。</li>
+  <li><b>每一步以验证收尾</b>。"重新打开生成的文件检查页数"这类可执行检查，比"确保输出正确"有效得多。</li>
+</ul>
+
+<h2 id="sec3">3. 生态全景：五类仓库</h2>
+
+<div class="fig">
+<svg viewBox="0 0 860 430" role="img" aria-label="Agent Skills 生态五类仓库分类图">
+  <rect x="330" y="16" width="200" height="40" rx="10" fill="#163a86"/>
+  <text x="430" y="41" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">Agent Skills 生态</text>
+  <line x1="430" y1="56" x2="430" y2="76" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="94" y1="76" x2="766" y2="76" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="94" y1="76" x2="94" y2="96" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="262" y1="76" x2="262" y2="96" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="430" y1="76" x2="430" y2="96" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="598" y1="76" x2="598" y2="96" stroke="#c9d2e0" stroke-width="2"/>
+  <line x1="766" y1="76" x2="766" y2="96" stroke="#c9d2e0" stroke-width="2"/>
+
+  <rect x="16" y="96" width="156" height="34" rx="8" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="94" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#2456c4">官方规范</text>
+  <rect x="184" y="96" width="156" height="34" rx="8" fill="#eef3fc" stroke="#163a86"/>
+  <text x="262" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#163a86">方法论框架</text>
+  <rect x="352" y="96" width="156" height="34" rx="8" fill="#fbe3cc" stroke="#e8862a"/>
+  <text x="430" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#b05f10">行为约束</text>
+  <rect x="520" y="96" width="156" height="34" rx="8" fill="#d9f0e2" stroke="#2f9e63"/>
+  <text x="598" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#1f7046">领域专用</text>
+  <rect x="688" y="96" width="156" height="34" rx="8" fill="#f6f8fa" stroke="#c9d2e0"/>
+  <text x="766" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#5a6272">精选合集</text>
+
+  <rect x="16" y="146" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="94" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">anthropics/skills</text>
+  <text x="94" y="186" text-anchor="middle" font-size="10.5" fill="#5a6272">官方标准 · 文档处理</text>
+  <rect x="16" y="206" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="94" y="227" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">openai/skills</text>
+  <text x="94" y="246" text-anchor="middle" font-size="10.5" fill="#5a6272">Codex 官方技能</text>
+
+  <rect x="184" y="146" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="262" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">superpowers</text>
+  <text x="262" y="186" text-anchor="middle" font-size="10.5" fill="#5a6272">obra · 开发方法论</text>
+  <rect x="184" y="206" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="262" y="227" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">mattpocock/skills</text>
+  <text x="262" y="246" text-anchor="middle" font-size="10.5" fill="#5a6272">grill 追问 · TDD</text>
+  <rect x="184" y="266" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="262" y="287" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">agent-skills</text>
+  <text x="262" y="306" text-anchor="middle" font-size="10.5" fill="#5a6272">Addy Osmani · 全周期</text>
+  <rect x="184" y="326" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="262" y="347" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">pstack</text>
+  <text x="262" y="366" text-anchor="middle" font-size="10.5" fill="#5a6272">poteto · 路由 + 剧本</text>
+
+  <rect x="352" y="146" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="430" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">karpathy-guidelines</text>
+  <text x="430" y="186" text-anchor="middle" font-size="10.5" fill="#5a6272">四条军规 · 推文衍生</text>
+  <rect x="352" y="206" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="430" y="227" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">ponytail</text>
+  <text x="430" y="246" text-anchor="middle" font-size="10.5" fill="#5a6272">七级阶梯 · 反过度设计</text>
+
+  <rect x="520" y="146" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="598" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">impeccable</text>
+  <text x="598" y="186" text-anchor="middle" font-size="10.5" fill="#5a6272">前端 · 62 条硬规则</text>
+  <rect x="520" y="206" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="598" y="227" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">taste-skill</text>
+  <text x="598" y="246" text-anchor="middle" font-size="10.5" fill="#5a6272">设计品味 · 真实素材</text>
+  <rect x="520" y="266" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="598" y="287" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">obsidian-skills</text>
+  <text x="598" y="306" text-anchor="middle" font-size="10.5" fill="#5a6272">kepano · 笔记格式</text>
+  <rect x="520" y="326" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="598" y="347" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">Understand-Anything</text>
+  <text x="598" y="366" text-anchor="middle" font-size="10.5" fill="#5a6272">老代码知识图谱</text>
+
+  <rect x="688" y="146" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="766" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">awesome-agent-skills</text>
+  <text x="766" y="186" text-anchor="middle" font-size="10.5" fill="#5a6272">VoltAgent · 1000+ 精选</text>
+  <rect x="688" y="206" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="766" y="227" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">awesome-claude-skills</text>
+  <text x="766" y="246" text-anchor="middle" font-size="10.5" fill="#5a6272">ComposioHQ</text>
+  <rect x="688" y="266" width="156" height="50" rx="8" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="766" y="287" text-anchor="middle" font-size="11" font-weight="700" fill="#1a1f2e">awesome-agent-skills</text>
+  <text x="766" y="306" text-anchor="middle" font-size="10.5" fill="#5a6272">heilcheng · 真实团队</text>
+
+  <text x="430" y="406" text-anchor="middle" font-size="11.5" fill="#5a6272">左三列管「怎么干活」，右两列管「干什么活、去哪找」</text>
+</svg>
+</div>
+<p class="cap"><b>图 2</b> · 生态五类分区。方法论框架提供完整开发流程；行为约束只装判断力不装流程；领域专用把某类产物的质量标准固化；精选合集是索引不是实现。一个团队通常"一个方法论框架 + 一两个行为约束 + 按需的领域 skill"就够，装十个不如吃透一个。</p>
+
+<h2 id="sec4">4. 知名仓库分类详解</h2>
+
+<h3>4.1 官方规范：anthropics/skills 与 openai/skills</h3>
+
+<p><a href="https://github.com/anthropics/skills">anthropics/skills</a> 是 Anthropic 官方仓库，也是整个生态的事实标准。内容分两类：</p>
+<ul>
+  <li><b>文档四件套</b>：<code>docx</code> / <code>pdf</code> / <code>pptx</code> / <code>xlsx</code>——生产级文档处理 skill，每个都带大量 Python 脚本，是"能写脚本就别写指令"的最佳示范。Claude 网页版的文档能力就跑在这套 skill 上。</li>
+  <li><b>开发者工具</b>：<code>skill-creator</code>（教你写 skill 的 skill）、<code>mcp-builder</code>（构建 MCP server 的流程）、<code>webapp-testing</code>（Playwright 驱动的前端验证）等。</li>
+</ul>
+<p><a href="https://github.com/openai/skills">openai/skills</a> 是 OpenAI 侧的官方仓库，面向 Codex。两家共用同一套 SKILL.md 开放规范，这也是"一次编写、多 agent 复用"的前提。学写法先读 anthropics/skills 的 <code>skill-creator</code>，它就是官方写法指南的可执行版本。</p>
+
+<h3>4.2 方法论框架：把开发流程装进 agent</h3>
+
+<h4>obra/superpowers —— 可组合的技能框架</h4>
+<p>Jesse Vincent（obra，Perl 社区老兵、前 Anthropic）的 <a href="https://github.com/obra/superpowers">superpowers</a> 是最早出圈的社区框架。它不是技能大杂烩，而是一条完整方法论：<b>brainstorming</b>（动手前先苏格拉底式提问对齐设计）→ <b>writing-plans</b>（写成带验证点的小步计划）→ 执行阶段强制 <b>test-driven-development</b>（红绿重构）→ <b>systematic-debugging</b>（先复现再定位）→ <b>requesting-code-review</b>。技能之间互相引用、可组合，还配了 git worktree 隔离等工程细节。它的价值不在单个 skill，而在示范了"skill 可以引用 skill"的框架化写法。</p>
+
+<h4>mattpocock/skills —— 动手前先把你烤问一遍</h4>
+<p>Matt Pocock（Total TypeScript 作者）的 <a href="https://github.com/mattpocock/skills">skills</a> 是他本人每天在用的工作流，近 40 个 skill。核心判断：<b>agent 最贵的翻车是"没懂你要什么就开干"，解法在动手之前</b>。常用命令：</p>
+<table>
+  <tr><th>命令</th><th>作用</th></tr>
+  <tr><td><code>/grill-me</code></td><td>对你的计划连环追问，一次一个问题，把设计树每个分支问到底</td></tr>
+  <tr><td><code>/grill-with-docs</code></td><td>追问的同时维护术语表 GLOSSARY.md 和架构决策记录</td></tr>
+  <tr><td><code>/tdd</code></td><td>红绿重构循环，一次交付一片功能</td></tr>
+  <tr><td><code>/diagnosing-bugs</code></td><td>疑难 bug 与性能回归的分阶段诊断循环</td></tr>
+  <tr><td><code>/handoff</code></td><td>把当前会话压缩成交接文档，换个 agent（或明天的自己）接着干</td></tr>
+  <tr><td><code>/teach</code></td><td>拿当前目录当工作区，分多次会话教你新东西</td></tr>
+</table>
+<p>触发分两种：<code>/grill-me</code> 这类要手动敲，<code>/tdd</code> 这类 agent 碰到合适任务自动调。定位是真实工程而非 vibe coding——随手糊 demo 会嫌它问得太多。</p>
+
+<h4>addyosmani/agent-skills —— 九条命令跑完一个开发周期</h4>
+<p>Addy Osmani（Google Chrome 团队）的 <a href="https://github.com/addyosmani/agent-skills">agent-skills</a> 把开发生命周期切成九条入口命令：<code>/spec</code> → <code>/plan</code> → <code>/build</code> → <code>/test</code> → <code>/review</code> → <code>/ship</code>，外加 <code>/constraints</code>（质量红线）、<code>/webperf</code>、<code>/code-simplify</code> 三个专项。背后是 25 个按生命周期分组的 skill，装的是 Google 工程实践：测试金字塔、Hyrum 定律、切斯特顿栅栏。两个特色设计值得单独学：</p>
+<ul>
+  <li><b>借口反驳表</b>：每个 skill 末尾预置一张表，专门对付 agent 说"测试我稍后补""这个边界情况不会发生"——每条借口后面跟着一段写好的反驳。这是把"agent 会怎么偷懒"提前枚举进 skill。</li>
+  <li><b>doubt-driven-development</b>：高风险决策现场自我对抗一轮——先立论、提取依据、再怀疑自己、和解、停笔。</li>
+</ul>
+
+<h3>4.3 行为约束：只装判断力，不装流程</h3>
+
+<h4>karpathy-guidelines —— 四条军规</h4>
+<p><a href="https://github.com/multica-ai/andrej-karpathy-skills">multica-ai/andrej-karpathy-skills</a> 把 Karpathy 吐槽 LLM 写代码毛病的推文整理成一个 skill（注意：是社区整理，非 Karpathy 本人维护）。四条原则：</p>
+<ol>
+  <li><b>Think Before Coding</b>：先说明假设，有歧义主动问，不脑补直接写；</li>
+  <li><b>Simplicity First</b>：只做需求明确要求的，拒绝过度抽象和额外功能；</li>
+  <li><b>Surgical Changes</b>：只改需要改的，不顺手重构、格式化无关代码；</li>
+  <li><b>Goal-Driven Execution</b>：先明确可验证目标，迭代验证。</li>
+</ol>
+<p>仓库同时发 CLAUDE.md / skill / 插件三种形态，curl 一份 CLAUDE.md 放项目根目录即可零成本生效。它是"最小 skill"的极端样本：一个文件、四条规则，管的是判断而不是步骤。</p>
+
+<h4>ponytail —— 七级阶梯反过度设计</h4>
+<p><a href="https://github.com/DietrichGebert/ponytail">DietrichGebert/ponytail</a> 的口号是"最好的代码是不必写出来的代码"。写代码前从上往下找第一个能站住的台阶：</p>
+<table>
+  <tr><th>级</th><th>问自己</th></tr>
+  <tr><td>1</td><td>这功能能不能不做？</td></tr>
+  <tr><td>2</td><td>代码库里是不是已经有了？</td></tr>
+  <tr><td>3</td><td>标准库能不能干？</td></tr>
+  <tr><td>4</td><td>平台原生特性行不行？（如浏览器原生日期选择器）</td></tr>
+  <tr><td>5</td><td>已装的依赖里有没有现成的？</td></tr>
+  <tr><td>6</td><td>能不能一行搞定？</td></tr>
+  <tr><td>7</td><td>都不行，才写最少能用的代码，带逻辑的留一个小测试</td></tr>
+</table>
+<p>两条底线写得清楚：<b>懒的是写，读代码不懒</b>（改动牵扯的调用链先读明白）；<b>校验、安全、可访问性永远不许砍</b>。另配 <code>/ponytail-review</code>（救火老手视角审 diff）、<code>/ponytail-audit</code>（全库体检）等命令。README 里的对比案例：加日期选择器，裸 agent 手搓 335 行，ponytail 发现项目已有 Input 组件 + 浏览器原生能力，10 行拼完。</p>
+
+<h3>4.4 前端与设计：一个管出效果，一个管守底线</h3>
+
+<h4>Leonxlnx/taste-skill —— 让 agent 像设计师一样干活</h4>
+<p><a href="https://github.com/Leonxlnx/taste-skill">taste-skill</a> 治"AI 页面一眼假"：配图生成感、版式模板味。单个 skill <code>design-taste-frontend</code> 强制六步：读 brief 列出客户独有的东西 → 从 20 个艺术方向随机发三张牌挑一张 → 一句话把客户素材和方向绑成创意 → 只用 Wikimedia Commons / Openverse / 大都会博物馆等开放收藏的<b>真实照片视频</b> → 真浏览器三个宽度自检（发现模板味直接判失败）→ 看自己的截图修最要紧的三个问题，最多三轮。那 20 个方向是作者研究 247 个精选站点归纳的。跑一次约 30–45 分钟，适合正经落地页，不适合随手 demo。</p>
+
+<h4>pbakaus/impeccable —— 设计语言 + 确定性规则</h4>
+<p>Paul Bakaus（jQuery UI 作者、前 Google AMP 负责人）的 <a href="https://github.com/pbakaus/impeccable">impeccable</a> 从官方 frontend-design skill 起家，往前走了两步：</p>
+<ul>
+  <li><b>24 个子命令</b>挂在 <code>/impeccable</code> 下，形成一套设计词汇：<code>init</code>（建 PRODUCT.md 产品上下文）、<code>audit</code>（无障碍/性能/响应式体检）、<code>critique</code>、<code>polish</code>、<code>bolder</code>（给无聊设计加料）、<code>quieter</code>（给用力过猛降温）、<code>harden</code>（补错误处理与边界）。</li>
+  <li><b>62 条确定性检测规则</b>由 CLI 和浏览器插件直接跑，不用 LLM 不用 key。AI 前端八股——Inter 字体打天下、紫到蓝渐变、卡片套卡片、彩色底配灰字——规则里直接点名。<b>模型嘴上答应改没用，规则不答应就过不去</b>，还能零成本挂 CI。</li>
+</ul>
+
+<h3>4.5 领域专用：格式规范与代码理解</h3>
+
+<h4>kepano/obsidian-skills —— Obsidian CEO 亲自下场</h4>
+<p>Steph Ango（kepano，Obsidian CEO）的 <a href="https://github.com/kepano/obsidian-skills">obsidian-skills</a> 共 6 个 skill：<code>obsidian-markdown</code>（wikilink/callout/属性规矩）、<code>obsidian-bases</code>（.base 数据库视图）、<code>json-canvas</code>（.canvas 画布）、<code>obsidian-cli</code>、<code>defuddle</code>（网页抽成干净 markdown 再喂 agent，省 token）、<code>knap</code>（JSON/CSV 按模板批量渲染 markdown）。后两个不绑 Obsidian，任何 agent 都能拿来用。这是"产品官方给 agent 写格式规范"的范本——生成格式和手工写的一致，agent 不会把笔记库搞乱。</p>
+
+<h4>Egonex-AI/Understand-Anything —— 二十万行代码变成一张图</h4>
+<p><a href="https://github.com/Egonex-AI/Understand-Anything">Understand-Anything</a> 给"刚接手老仓库"的场景：多 agent 流水线扫全库建知识图谱，<b>tree-sitter 做确定性结构解析</b>（同样代码每次产出同样的边），<b>LLM 只负责语义层</b>（这个文件是干嘛的）。图谱是增量更新的 JSON 文件，直接 commit 进仓库，同事一条 npx 命令打开交互面板，不用 LLM 不用 key。命令族：<code>/understand</code>（建图）、<code>/understand-chat</code>（向代码库提问）、<code>/understand-diff</code>（改动波及分析）、<code>/understand-onboard</code>（新人上手指南）。</p>
+
+<h3>4.6 精选合集：索引不是实现</h3>
+<table>
+  <tr><th>仓库</th><th>定位</th></tr>
+  <tr><td><a href="https://github.com/VoltAgent/awesome-agent-skills">VoltAgent/awesome-agent-skills</a></td><td>1000+ skill 精选，官方团队 + 社区，跨 agent 兼容标注齐全</td></tr>
+  <tr><td><a href="https://github.com/ComposioHQ/awesome-claude-skills">ComposioHQ/awesome-claude-skills</a></td><td>按类别整理 skills、资源与工具</td></tr>
+  <tr><td><a href="https://github.com/heilcheng/awesome-agent-skills">heilcheng/awesome-agent-skills</a></td><td>侧重真实工程团队在用的 skill，附教程，明确拒绝批量生成的水文</td></tr>
+</table>
+<p>另有第三方索引站 <a href="https://www.skills.sh">skills.sh</a>、GitHub topics <a href="https://github.com/topics/agent-skills">agent-skills</a> 可以按关键词淘。</p>
+
+<h2 id="sec5">5. pstack 深读：单入口路由 + 原则粒度渐进披露</h2>
+
+<p>"土豆姐" Lauren Tan（GitHub ID <b>poteto</b>，React Compiler 核心成员，先后在 Meta、Netflix、Cursor 工作）的工程技能库 <b>pstack</b>，现收录于 Cursor 官方插件仓库 <a href="https://github.com/cursor/plugins/blob/main/pstack/skills/poteto-mode/SKILL.md">cursor/plugins</a>。据社区移植版口径约 45 个 skill、23 个 playbook、37 个本地角色 agent。它是目前设计密度最高的个人 skill 库，架构和别家都不同：</p>
+
+<div class="fig">
+<svg viewBox="0 0 860 440" role="img" aria-label="pstack 单入口路由架构图">
+  <defs>
+    <marker id="m3a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#163a86"/></marker>
+  </defs>
+  <rect x="310" y="16" width="240" height="48" rx="10" fill="#163a86"/>
+  <text x="430" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">/poteto-mode</text>
+  <text x="430" y="54" text-anchor="middle" font-size="10.5" fill="#dce6f5">单入口 · 任务路由 · 不可协商规则</text>
+  <line x1="430" y1="64" x2="430" y2="106" stroke="#163a86" stroke-width="2" marker-end="url(#m3a)"/>
+  <text x="442" y="90" font-size="11" fill="#163a86">匹配任务</text>
+  <rect x="40" y="110" width="780" height="96" rx="10" fill="#eef3fc" stroke="#2456c4"/>
+  <text x="56" y="134" font-size="13" font-weight="700" fill="#2456c4">Playbooks · 20+ 场景剧本</text>
+  <rect x="52" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="110" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Feature</text>
+  <rect x="180" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="238" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Bug fix</text>
+  <rect x="308" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="366" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Perf issue</text>
+  <rect x="436" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="494" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Refactoring</text>
+  <rect x="564" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="622" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Shipping</text>
+  <rect x="692" y="150" width="116" height="40" rx="8" fill="#ffffff" stroke="#2456c4"/>
+  <text x="750" y="175" text-anchor="middle" font-size="11.5" fill="#1a1f2e">Autopilot</text>
+  <line x1="230" y1="206" x2="230" y2="246" stroke="#163a86" stroke-width="2" marker-end="url(#m3a)"/>
+  <text x="242" y="230" font-size="11" fill="#163a86">按需读</text>
+  <line x1="640" y1="206" x2="640" y2="246" stroke="#163a86" stroke-width="2" marker-end="url(#m3a)"/>
+  <text x="652" y="230" font-size="11" fill="#163a86">派发</text>
+  <rect x="40" y="250" width="380" height="130" rx="10" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="56" y="276" font-size="13" font-weight="700" fill="#1a1f2e">原则库 · leaf skills</text>
+  <text x="56" y="300" font-size="11.5" fill="#2a3040">Core / Architecture / Verification</text>
+  <text x="56" y="322" font-size="11.5" fill="#2a3040">Delegation / Meta · 共 24 条原则</text>
+  <text x="56" y="344" font-size="11.5" fill="#2a3040">用到哪条，才读那条的全文</text>
+  <text x="56" y="366" font-size="11" fill="#5a6272">渐进披露做到原则粒度</text>
+  <rect x="460" y="250" width="360" height="130" rx="10" fill="#ffffff" stroke="#c9d2e0"/>
+  <text x="476" y="276" font-size="13" font-weight="700" fill="#1a1f2e">子代理编排</text>
+  <text x="476" y="300" font-size="11.5" fill="#2a3040">按角色分配模型与推理档位</text>
+  <text x="476" y="322" font-size="11.5" fill="#2a3040">跨厂商评审团 · second opinion</text>
+  <text x="476" y="344" font-size="11.5" fill="#2a3040">重试默认开新 agent + 完整交接</text>
+  <text x="476" y="366" font-size="11" fill="#5a6272">主线程只留摘要，守住上下文</text>
+  <text x="430" y="414" text-anchor="middle" font-size="11.5" fill="#5a6272">每个 playbook 步骤以验证收尾 · 大输出路由给子代理</text>
+</svg>
+</div>
+<p class="cap"><b>图 3</b> · pstack 路由架构（据 poteto-mode SKILL.md 源码整理）。<code>/poteto-mode</code> 设置 <code>disable-model-invocation: true</code>，只能手动激活；激活后它把任务路由到 playbook，playbook 的每一步再按需引用原则 leaf skill、派发子代理。图中仅展示 6 个代表性 playbook，完整清单还包括 Investigation、Hillclimb、Prototype、Eval、Babysit、Session pickup 等 20 余个。</p>
+
+<h3>5.1 原则库：24 条原则，五组</h3>
+<p>每条原则是一个独立的 <code>principle-&lt;title&gt;</code> leaf skill，主文件只留一句话摘要 + 适用时机，<b>用到哪条才读哪条的全文</b>——把渐进披露做到了原则粒度。摘录几条最有代表性的：</p>
+<table>
+  <tr><th>组</th><th>原则</th><th>内容</th></tr>
+  <tr><td rowspan="3">Core</td><td>Laziness Protocol</td><td>偏向删除和最小改动；想加抽象层时先停</td></tr>
+  <tr><td>Attack the Premise</td><td>两次修复败在同一个前提上，就把前提写下来直接验证，别再写第三个假设它成立的修复</td></tr>
+  <tr><td>Build the Lever</td><td>非平凡的活，造一个能做/能证明它的工具（codemod、脚本、生成器），工具才是评审者可复跑的产物</td></tr>
+  <tr><td rowspan="2">Architecture</td><td>Model the Domain</td><td>分支多、形状假设散落多文件时，用状态机/类型模型/表驱动编码领域，而不是散落 if</td></tr>
+  <tr><td>Make Operations Idempotent</td><td>会经历崩溃重试的命令与生命周期步骤，要收敛到同一终态</td></tr>
+  <tr><td rowspan="2">Verification</td><td>Prove It Works</td><td>对真实产物验证，不是对代理指标或"能编译"验证</td></tr>
+  <tr><td>Explain the Number</td><td>报告任何测量数字前，先找出它被什么限制、排除它测的不是你以为的东西</td></tr>
+  <tr><td>Delegation</td><td>Guard the Context Window</td><td>大输出、长文件、扇出规划路由给子代理，主线程只留摘要</td></tr>
+  <tr><td>Meta</td><td>Encode Lessons in Structure</td><td>发现同一条指令写第二遍时，把它固化成 lint、元数据标志、运行时检查或脚本，而不是继续堆文字</td></tr>
+</table>
+
+<h3>5.2 子代理编排与自治边界</h3>
+<ul>
+  <li><b>按角色配模型</b>：代码/ prose /判断、琐碎机械编辑、评审团各有默认模型与推理档位，用户可用 <code>/setup-pstack</code> 覆写；评审团刻意跨厂商取 second opinion。</li>
+  <li><b>新代理优先</b>：修复轮、重试、下一个队列项默认开新子代理，带原始 brief + 全部后续指令 + 前任报告和分支；只有工作确实依赖旧代理内部状态（checkout、未提交改动、还在跑的进程）才复用。</li>
+  <li><b>自治边界清楚</b>：可逆工作直接做、不阻塞等人（Never Block on the Human）；不可逆写操作（force-push 共享分支、部署、删数据、给客户发消息）必须停下确认。</li>
+  <li><b>反谄媚条款</b>："No is an acceptable answer"——被问要不要做某事时给真实判断，该拒绝就拒绝，同意不是默认值。</li>
+</ul>
+
+<p>社区移植版：<a href="https://github.com/mariusflorescu/pstack-t3">pstack-t3</a>（T3 Code，任意模型主导 + 其他模型评审）、<a href="https://github.com/marcelormendes/poteto-pi">poteto-pi</a>（Pi harness）、<a href="https://github.com/unicodef1wn/lauren-poteto-rules">lauren-poteto-rules</a>（演讲观点提炼的轻量规则版）。</p>
+
+<div class="infer">pstack 的"单入口路由 + playbook + 原则 leaf skill"与本仓库 ThriveOpGen 的"orchestrator + 阶段 producer + 知识种子"是同构设计：入口只做判断和路由，重活在隔离上下文里干，经验沉淀成可复用结构而非 prompt 文字。两者可以互相借鉴——pstack 的原则粒度加载值得学，ThriveOpGen 的逐阶段 golden 验证门更硬。</div>
+
+<h2 id="sec6">6. 九种写法模式：从这些仓库提炼的设计模式</h2>
+
+<table>
+  <tr><th>#</th><th>模式</th><th>做法</th><th>代表</th></tr>
+  <tr><td>1</td><td><b>触发器即生命</b></td><td>description 写"做什么 + 何时用"，带用户会说的关键词；写不好 = 永远不触发</td><td>anthropics/skills 全部</td></tr>
+  <tr><td>2</td><td><b>渐进披露</b></td><td>正文 &lt; 500 行，细节下沉 references/，能执行的沉 scripts/</td><td>anthropics 文档四件套</td></tr>
+  <tr><td>3</td><td><b>原则粒度拆分</b></td><td>每条原则独立 leaf skill，摘要常驻、全文按需读</td><td>pstack 原则库</td></tr>
+  <tr><td>4</td><td><b>单入口路由</b></td><td>一个 mode skill 做总控，任务路由到场景 playbook，避免几十个 skill 互相抢触发</td><td>pstack、impeccable 子命令</td></tr>
+  <tr><td>5</td><td><b>确定性检查下沉</b></td><td>质量标准写成脚本/lint 硬检查，不靠 LLM 口头承诺；可挂 CI</td><td>impeccable 62 条规则</td></tr>
+  <tr><td>6</td><td><b>先追问再动手</b></td><td>一次一个问题把模糊需求问透，问完才写代码</td><td>grill-me、interview-me</td></tr>
+  <tr><td>7</td><td><b>判断写成阶梯/军规</b></td><td>把资深工程师的取舍顺序写成可执行的决策阶梯或红线</td><td>ponytail 七级、karpathy 四条</td></tr>
+  <tr><td>8</td><td><b>预置反驳与自我对抗</b></td><td>提前枚举 agent 的偷懒借口并写好反驳；高风险决策强制自我怀疑一轮</td><td>addyosmani 借口反驳表、doubt-driven-development</td></tr>
+  <tr><td>9</td><td><b>教训固化为结构</b></td><td>同一条指令写第二遍时，固化成 lint/脚本/检查，不再堆文字</td><td>pstack Encode Lessons in Structure</td></tr>
+</table>
+
+<p>模式 5 和 9 是一对：<b>skill 的文字部分负责判断与流程，确定性部分负责兜底</b>。本仓库的 <code>svg-figure</code> skill 就是这个路数——画图规则写在 SKILL.md，但文字遮挡/裁剪靠 <code>check_svg.py</code> 静态检查器机器验证，"检查通过才算完成"是硬门，不靠模型自觉。</p>
+
+<p>反面模式（这些仓库用不同方式共同反对的）：</p>
+<ul>
+  <li>description 含糊（"helps with documents"）——装等于没装；</li>
+  <li>正文写成百科全书——每次触发都吃掉几千 token，还稀释关键指令；</li>
+  <li>用文字描述本该用脚本保证的事——"确保格式正确"不如"跑 format_check.py"；</li>
+  <li>一次性装几十个自动触发 skill——触发词互相重叠，agent 选择困难；用单入口路由或手动命令型收敛。</li>
+</ul>
+
+<h2 id="sec7">7. 动手：生成一个 skill 骨架</h2>
+
+<h3>7.1 骨架生成器</h3>
+<p>选类型、填名字和描述，生成一份符合规范的 SKILL.md 骨架。三种类型对应第 6 节的三种典型形态：</p>
+
+<div class="gen">
+  <label for="g-name">name（小写字母 + 连字符）</label>
+  <input type="text" id="g-name" placeholder="例如 paper-walkthrough" value="paper-walkthrough">
+  <label for="g-desc">description（做什么 + 何时用，带上触发关键词）</label>
+  <textarea id="g-desc" placeholder="例如：Read an LLM paper and produce a Chinese HTML explainer. Use when the user asks to 读论文 / 讲解某篇 paper / 生成解读报告.">Read an LLM paper and produce a Chinese HTML explainer report. Use when the user asks to 读论文、讲解某篇 paper、或生成解读报告.</textarea>
+  <label>类型</label>
+  <div class="radios">
+    <label><input type="radio" name="g-type" value="auto" checked> 自动触发（知识/流程型，agent 自己判断调用）</label>
+    <label><input type="radio" name="g-type" value="manual"> 手动命令（重流程，disable-model-invocation）</label>
+    <label><input type="radio" name="g-type" value="rules"> 行为约束（红线型，建议同时放规则文件）</label>
+  </div>
+  <div class="checks">
+    <label><input type="checkbox" id="g-refs" checked> 带 references/（深度参考）</label>
+    <label><input type="checkbox" id="g-scripts"> 带 scripts/（确定性检查脚本）</label>
+  </div>
+  <button id="g-btn" type="button">生成 SKILL.md</button>
+  <button id="g-copy" class="ghost" type="button">复制</button>
+  <pre><code id="g-out" class="language-markdown">点击「生成 SKILL.md」查看骨架…</code></pre>
+  <p class="hint" id="g-hint">生成后按第 6 节的模式自查：description 有没有触发词？正文是否只留流程、细节下沉？每一步有没有验证收尾？</p>
+</div>
+
+<h3>7.2 安装方式</h3>
+<table>
+  <tr><th>方式</th><th>命令 / 操作</th><th>说明</th></tr>
+  <tr><td>skills CLI（跨 agent 通用）</td><td><code>npx skills add &lt;owner&gt;/&lt;repo&gt;</code></td><td>可加 <code>--skill &lt;name&gt;</code> 只装单个、<code>-g</code> 全局安装、<code>--list</code> 先看清单</td></tr>
+  <tr><td>Claude Code 插件</td><td><code>/plugin marketplace add &lt;owner&gt;/&lt;repo&gt;</code> 然后 <code>/plugin install …</code></td><td>装完自动更新；同一 agent 里插件和 CLI 二选一，都装会拿到双份</td></tr>
+  <tr><td>直接拷文件夹</td><td>把 skill 文件夹放进对应 skills 目录</td><td>最朴素也最可控，拷完可以自己改</td></tr>
+  <tr><td>规则文件形态</td><td>curl 一份 CLAUDE.md / AGENTS.md 放项目根目录</td><td>适合 karpathy / ponytail 这类行为约束，零依赖常驻生效</td></tr>
+</table>
+
+<p>常见 skills 目录约定（各家略有差异，以各自文档为准）：</p>
+<table>
+  <tr><th>Agent</th><th>项目级</th><th>用户级（全局）</th></tr>
+  <tr><td>Claude Code</td><td><code>.claude/skills/&lt;name&gt;/</code></td><td><code>~/.claude/skills/</code></td></tr>
+  <tr><td>Cursor</td><td><code>.cursor/skills/</code></td><td><code>~/.cursor/skills/</code></td></tr>
+  <tr><td>Qoder</td><td><code>.qoder/skills/</code>（本仓库 svg-figure 就在这）</td><td><code>~/.qoder/skills/</code></td></tr>
+  <tr><td>Codex</td><td><code>.codex/skills/</code></td><td><code>~/.codex/skills/</code></td></tr>
+</table>
+
+<h3>7.3 给本仓库的一个具体建议</h3>
+<p>llm_study 的论文研读流程（paper-research agent + _template.html + reports.js 登记 + svg-figure 自检）其实已经是一个"未打包的 skill"。把它整理成 <code>paper-walkthrough</code> skill 的收益：触发词固化（"读论文/讲解/生成报告"）、流程步骤显式化（读 paper → 对照源码 → 写 HTML → check_svg 0 错误 → 登记 reports.js → open 终审）、验证门写死。上面生成器的默认值就是按这个场景填的。</p>
+
+<h2 id="refs">参考</h2>
+<ol class="refs">
+  <li><a href="https://github.com/anthropics/skills">anthropics/skills</a> — 官方 Agent Skills 仓库（文档四件套、skill-creator、mcp-builder）</li>
+  <li><a href="https://github.com/openai/skills">openai/skills</a> — OpenAI 官方 skills 仓库</li>
+  <li><a href="https://github.com/obra/superpowers">obra/superpowers</a> — Jesse Vincent 的可组合开发方法论框架</li>
+  <li><a href="https://github.com/mattpocock/skills">mattpocock/skills</a> — grill 追问、TDD、handoff 等个人工作流</li>
+  <li><a href="https://github.com/addyosmani/agent-skills">addyosmani/agent-skills</a> — 25 skill 全生命周期工程实践</li>
+  <li><a href="https://github.com/multica-ai/andrej-karpathy-skills">multica-ai/andrej-karpathy-skills</a> — Karpathy 推文衍生的四条军规（社区整理）</li>
+  <li><a href="https://github.com/DietrichGebert/ponytail">DietrichGebert/ponytail</a> — 七级阶梯反过度设计</li>
+  <li><a href="https://github.com/pbakaus/impeccable">pbakaus/impeccable</a> — 前端设计语言 + 62 条确定性规则</li>
+  <li><a href="https://github.com/Leonxlnx/taste-skill">Leonxlnx/taste-skill</a> — 设计品味六步流程</li>
+  <li><a href="https://github.com/kepano/obsidian-skills">kepano/obsidian-skills</a> — Obsidian 官方格式 skills</li>
+  <li><a href="https://github.com/Egonex-AI/Understand-Anything">Egonex-AI/Understand-Anything</a> — 代码库知识图谱</li>
+  <li><a href="https://github.com/cursor/plugins/blob/main/pstack/skills/poteto-mode/SKILL.md">cursor/plugins · pstack/poteto-mode SKILL.md</a> — 本文第 5 节的一手来源（2026-12-17 读取）</li>
+  <li><a href="https://github.com/mariusflorescu/pstack-t3">pstack-t3</a> / <a href="https://github.com/marcelormendes/poteto-pi">poteto-pi</a> / <a href="https://github.com/unicodef1wn/lauren-poteto-rules">lauren-poteto-rules</a> — pstack 社区移植与提炼</li>
+  <li><a href="https://github.com/VoltAgent/awesome-agent-skills">VoltAgent/awesome-agent-skills</a> / <a href="https://github.com/ComposioHQ/awesome-claude-skills">ComposioHQ/awesome-claude-skills</a> / <a href="https://github.com/heilcheng/awesome-agent-skills">heilcheng/awesome-agent-skills</a> — 精选合集</li>
+  <li><a href="https://developer.aliyun.com/article/1778189">GitHub 上最值得装的 8 个 Agent Skill 仓库（阿里云开发者社区，2026-11）</a> — 第 4 节部分细节的二手来源，规模数字未逐一复核</li>
+</ol>
+
+<footer>生成于 2026-12-17 · llm_study 专题报告 · 代码高亮由 highlight.js 11.9.0 提供 · 仓库结构性信息以各 GitHub 仓库 README 与 SKILL.md 源码为准，二手来源已标注</footer>
+
+</main>
+<script>hljs.highlightAll();</script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  function buildSkill() {
+    var name = ($('g-name').value.trim() || 'my-skill').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    var desc = $('g-desc').value.trim().replace(/\s+/g, ' ') || 'TODO: 写清楚做什么 + 何时用，带上触发关键词。';
+    var type = document.querySelector('input[name="g-type"]:checked').value;
+    var refs = $('g-refs').checked, scripts = $('g-scripts').checked;
+
+    var fm = '---\nname: ' + name + '\ndescription: ' + desc + '\n';
+    if (type === 'manual') fm += 'disable-model-invocation: true\n';
+    fm += '---\n';
+
+    var body = '\n# ' + name + '\n\n';
+    if (type === 'rules') {
+      body += '## 红线（任何时候都适用）\n' +
+              '1. 先说明假设，有歧义主动问，不脑补直接写。\n' +
+              '2. 只做需求明确要求的，拒绝过度抽象。\n' +
+              '3. 只改需要改的代码，不顺手重构无关部分。\n' +
+              '4. TODO: 换成你自己团队的红线。\n\n' +
+              '## 安装建议\n' +
+              '本 skill 是常驻行为约束：建议同时把红线部分放进项目 CLAUDE.md / AGENTS.md，保证每个会话生效。\n';
+    } else {
+      body += '## 何时用\n' + (type === 'manual' ? '用户显式调用 `/' + name + '` 时。\n' : '任务命中 description 中的场景时自动触发。\n') + '\n' +
+              '## 步骤\n' +
+              '1. TODO: 第一步（先勘察/先追问，再动手）\n' +
+              (refs ? '2. 深入细节前先读 `references/details.md`，不要凭记忆。\n' : '2. TODO: 第二步\n') +
+              (scripts ? '3. 确定性检查跑 `scripts/check.py`，不靠口头保证。\n' : '3. TODO: 第三步\n') +
+              '\n## 验证（不通过不算完成）\n' +
+              (scripts ? '- `scripts/check.py` 退出码为 0。\n' : '- TODO: 写一条可执行的检查，例如重新打开产物核对。\n') +
+              '- 对真实产物验证，不是"看起来没问题"。\n';
+    }
+
+    var tree = '\n<!-- 目录结构 -->\n<!--\n' + name + '/\n├── SKILL.md\n';
+    if (refs) tree += '├── references/\n│   └── details.md\n';
+    if (scripts) tree += '├── scripts/\n│   └── check.py\n';
+    tree += '-->\n';
+
+    var out = fm + body + tree;
+    var el = $('g-out');
+    el.textContent = out;
+    el.removeAttribute('data-highlighted');
+    hljs.highlightElement(el);
+
+    var tips = {
+      auto: '自动触发型：description 是唯一触发依据，务必带用户会说的关键词；正文保持 500 行以内。',
+      manual: '手动命令型：已加 disable-model-invocation，适合重流程（如 pstack 的 poteto-mode），避免误触发。',
+      rules: '行为约束型：规则要少而硬（参考 karpathy 四条）；常驻生效建议走 CLAUDE.md / AGENTS.md 形态。'
+    };
+    $('g-hint').textContent = tips[type];
+  }
+
+  $('g-btn').addEventListener('click', buildSkill);
+  $('g-copy').addEventListener('click', function () {
+    var text = $('g-out').textContent;
+    function done(ok) { $('g-copy').textContent = ok ? '已复制 ✓' : '复制失败，请手动选择'; setTimeout(function () { $('g-copy').textContent = '复制'; }, 2000); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    } else { done(false); }
+  });
+})();
+</script>
+</body>
+</html>

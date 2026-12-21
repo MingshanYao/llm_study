@@ -699,6 +699,14 @@ var REPORTS = [
     "paper": "DeepGEMM 源码 (本地 ../DeepGEMM)",
     "repo": "https://github.com/deepseek-ai/DeepGEMM",
     "group": "deepgemm"
+  },
+  {
+    "slug": "misc/agent-skills-ecosystem",
+    "title": "Agent Skills 生态与写法指南：SKILL.md 规范、知名仓库盘点与九种设计模式（附骨架生成器）",
+    "date": "2026-12-17",
+    "paper": "GitHub 官方仓库与 SKILL.md 源码直读（anthropics/skills · cursor/plugins pstack · mattpocock/skills 等）",
+    "repo": "https://github.com/anthropics/skills",
+    "group": "misc"
   }
 ];
 
