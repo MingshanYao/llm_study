@@ -1,0 +1,239 @@
+<div class="memcalc" id="memcalc">
+  <div class="memcalc-controls">
+    <div class="memcalc-grid">
+      <div class="mc-item"><label for="mc-a">注意力头数（a）</label><div class="mc-slider"><input type="range" id="mc-a" min="1" max="128" value="8"><input type="number" id="mc-a_input" min="1" max="128" value="8"></div></div>
+      <div class="mc-item"><label for="mc-mixed">混合精度</label><input type="checkbox" id="mc-mixed" checked></div>
+      <div class="mc-item"><label for="mc-b">微批次大小（b）</label><div class="mc-slider"><input type="range" id="mc-b" min="1" max="53248" value="32"><input type="number" id="mc-b_input" min="1" max="53248" value="32"></div></div>
+      <div class="mc-item"><label for="mc-seq_parallel">序列并行（SP）</label><input type="checkbox" id="mc-seq_parallel"></div>
+      <div class="mc-item"><label for="mc-h">隐藏维度（h）</label><div class="mc-slider"><input type="range" id="mc-h" min="1" max="16384" value="512"><input type="number" id="mc-h_input" min="1" max="16384" value="512"></div></div>
+      <div class="mc-item"><label for="mc-recomputation">重计算</label><select id="mc-recomputation"><option value="none">无</option><option value="selective">选择性</option><option value="full">完整</option></select></div>
+      <div class="mc-item"><label for="mc-h_ff">前馈维度（h_ff）</label><div class="mc-slider"><input type="range" id="mc-h_ff" min="1" max="65536" value="2048"><input type="number" id="mc-h_ff_input" min="1" max="65536" value="2048"></div></div>
+      <div class="mc-item"><label for="mc-zero">ZeRO</label><select id="mc-zero"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
+      <div class="mc-item"><label for="mc-L">层数（L）</label><div class="mc-slider"><input type="range" id="mc-L" min="1" max="126" value="12"><input type="number" id="mc-L_input" min="1" max="126" value="12"></div></div>
+      <div class="mc-item"><label for="mc-ff_activation">FF 激活函数</label><select id="mc-ff_activation"><option value="relu">ReLU</option><option value="gelu">GELU</option><option value="swiglu">SwiGLU</option></select></div>
+      <div class="mc-item"><label for="mc-s">序列长度（s）</label><div class="mc-slider"><input type="range" id="mc-s" min="1" max="128000" value="128"><input type="number" id="mc-s_input" min="1" max="128000" value="128"></div></div>
+      <div class="mc-item"><label for="mc-v">词表大小（v）</label><div class="mc-slider"><input type="range" id="mc-v" min="1000" max="100000" value="30522"><input type="number" id="mc-v_input" min="1000" max="100000" value="30522"></div></div>
+      <div class="mc-item"><label for="mc-tp">张量并行（t）</label><div class="mc-slider"><input type="range" id="mc-tp" min="1" max="16" value="8"><input type="number" id="mc-tp_input" min="1" max="16" value="8"></div></div>
+      <div class="mc-item"><label for="mc-k">优化器参数（k）</label><div class="mc-slider"><input type="range" id="mc-k" min="1" max="16" value="8"><input type="number" id="mc-k_input" min="1" max="16" value="8"></div></div>
+      <div class="mc-item"><label for="mc-dp">数据并行（d）</label><div class="mc-slider"><input type="range" id="mc-dp" min="1" max="256" value="1"><input type="number" id="mc-dp_input" min="1" max="256" value="1"></div></div>
+      <div class="mc-item"><label for="mc-presets">预设</label><select id="mc-presets"><option value="custom">自定义</option><option value="Llama 3 Tiny">Llama 3 Tiny</option><option value="Llama 3 8B">Llama 3 8B</option><option value="Llama 3 70B">Llama 3 70B</option><option value="Llama 3 405B">Llama 3 405B</option></select></div>
+    </div>
+  </div>
+  <div class="memcalc-graph" id="mc-graph"></div>
+</div>
+<script>
+(function () {
+  function activationMemory(a, b, h, h_ff, L, s, v, tp, mixed, recomputation, ff_activation, seq_parallel) {
+    const bytesPerValue = mixed ? 2 : 4;
+    let oneLayerAttention;
+    if (recomputation === 'none' || recomputation === 'full') {
+      if (seq_parallel) {
+        oneLayerAttention = s * b * h / tp * (bytesPerValue * 5 + 1) + ((2 * bytesPerValue + 1) * a * s * s * b);
+      } else {
+        oneLayerAttention = s * b * h * (bytesPerValue * 4 / tp + bytesPerValue + 1) + ((2 * bytesPerValue + 1) * a * s * s * b / tp);
+      }
+    } else {
+      if (seq_parallel) {
+        oneLayerAttention = s * b * h / tp * (bytesPerValue * 5 + 1);
+      } else {
+        oneLayerAttention = s * b * h * (bytesPerValue * 4 / tp + bytesPerValue + 1);
+      }
+    }
+    let oneLayerFeedforward;
+    if (ff_activation === 'relu') {
+      if (seq_parallel) {
+        oneLayerFeedforward = s * b * h * bytesPerValue / tp + s * b * h_ff * bytesPerValue / tp + s * b * h / tp;
+      } else {
+        oneLayerFeedforward = s * b * h * bytesPerValue + s * b * h_ff * bytesPerValue / tp + s * b * h;
+      }
+    } else if (ff_activation === 'gelu') {
+      if (seq_parallel) {
+        oneLayerFeedforward = s * b * h * bytesPerValue / tp + s * b * h_ff * bytesPerValue / tp + s * b * h_ff * bytesPerValue / tp + s * b * h / tp;
+      } else {
+        oneLayerFeedforward = s * b * h * bytesPerValue + s * b * h_ff * bytesPerValue / tp + s * b * h_ff * bytesPerValue / tp + s * b * h;
+      }
+    } else {
+      if (seq_parallel) {
+        oneLayerFeedforward = s * b * h * bytesPerValue / tp + s * b * h_ff * bytesPerValue / tp + s * b * h_ff * bytesPerValue * 3 / tp + s * b * h / tp;
+      } else {
+        oneLayerFeedforward = s * b * h * bytesPerValue + s * b * h_ff * bytesPerValue / tp + s * b * h_ff * bytesPerValue * 3 / tp + s * b * h;
+      }
+    }
+    const layerNorm = seq_parallel ? s * b * h * bytesPerValue / tp : s * b * h * bytesPerValue;
+    const inputDropout = seq_parallel ? s * b * h / tp : s * b * h;
+    const outputLayerNorm = seq_parallel ? s * b * h * bytesPerValue / tp : s * b * h * bytesPerValue;
+    const outputLayerProjection = seq_parallel ? s * b * h * bytesPerValue / tp : s * b * h * bytesPerValue;
+    const outputCrossEntropy = seq_parallel ? s * b * v * 4 / tp : s * b * v * 4;
+    if (recomputation === 'none' || recomputation === 'selective') {
+      return {
+        name: 'Activation Memory',
+        children: [
+          ...Array.from({ length: L }, (_, index) => ({
+            name: `Layer ${index + 1}`,
+            children: [
+              { name: 'Attention', value: oneLayerAttention },
+              { name: 'Feedforward', value: oneLayerFeedforward },
+              { name: 'LayerNorm', value: 2 * layerNorm }
+            ]
+          })),
+          { name: 'Dropout', value: inputDropout },
+          { name: 'LayerNorm', value: outputLayerNorm },
+          { name: 'Projection', value: outputLayerProjection },
+          { name: 'Cross Entropy', value: outputCrossEntropy }
+        ]
+      };
+    }
+    return {
+      name: 'Activation Memory',
+      children: [
+        { name: 'LayerInput', value: s * b * h * bytesPerValue * L },
+        { name: 'Dropout', value: inputDropout },
+        { name: 'LayerNorm', value: outputLayerNorm },
+        { name: 'Projection', value: outputLayerProjection },
+        { name: 'Cross Entropy', value: outputCrossEntropy }
+      ]
+    };
+  }
+
+  function paramGradsOpt(h, L, s, v, k, dp, zero, mixed) {
+    const emb = h * (v + s);
+    const oneLayer = 12 * h ** 2 + 13 * h;
+    const other = 2 * h;
+    const n = emb + L * oneLayer + other;
+    if (mixed) k += 4;
+    const bytesPerParameter = mixed ? 2 : 4;
+    return {
+      name: 'Parameters / Gradients / Optimizer States',
+      children: [
+        { name: 'Parameters', value: zero >= 3 ? bytesPerParameter * n / dp : bytesPerParameter * n },
+        { name: 'Gradients', value: zero >= 2 ? bytesPerParameter * n / dp : bytesPerParameter * n },
+        { name: 'OptimizerAverages', value: zero >= 1 ? k * n / dp : k * n }
+      ]
+    };
+  }
+
+  function formatBytes(bytes) {
+    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    if (bytes === 0) return '0 Bytes';
+    const i = parseInt(Math.floor(Math.log(bytes) / Math.log(1024)), 10);
+    return `${(bytes / (1024 ** i)).toFixed(2)} ${sizes[i]}`;
+  }
+
+  const COLOR = {
+    'root': 'rgb(225,225,225)', 'Total': 'rgb(225,225,225)',
+    'Activation Memory': 'rgb(61,198,159)',
+    'Parameters / Gradients / Optimizer States': 'rgba(232,137,170,0.85)',
+    'Parameters': 'rgb(206,192,250)', 'Gradients': 'rgb(227,138,66)', 'OptimizerAverages': 'rgb(78,165,183)',
+    'Attention': 'rgb(206,192,250)', 'Feedforward': 'rgb(171,232,241)', 'LayerNorm': 'rgb(232,137,171)',
+    'Dropout': 'rgb(67,145,108)', 'Projection': 'rgb(174,214,251)', 'Cross Entropy': 'rgb(232,137,171)'
+  };
+  const color = d => COLOR[d.data.name] || 'rgb(227,138,66)';
+
+  const $ = id => document.getElementById(id);
+  const val = id => +$(id).value;
+
+  function updateGraph() {
+    const a = val('mc-a'), b = val('mc-b'), h = val('mc-h'), h_ff = val('mc-h_ff'),
+      L = val('mc-L'), s = val('mc-s'), v = val('mc-v'), k = val('mc-k'),
+      tp = val('mc-tp'), dp = val('mc-dp'), zero = +$('mc-zero').value;
+    const mixed = $('mc-mixed').checked;
+    const recomputation = $('mc-recomputation').value;
+    const ff_activation = $('mc-ff_activation').value;
+    const seq_parallel = $('mc-seq_parallel').checked;
+    const data = {
+      name: 'root',
+      children: [{
+        name: 'Total', value: 0,
+        children: [
+          activationMemory(a, b, h, h_ff, L, s, v, tp, mixed, recomputation, ff_activation, seq_parallel),
+          paramGradsOpt(h, L, s, v, k, dp, zero, mixed)
+        ]
+      }]
+    };
+    const width = 600, height = 600, legendHeight = 50;
+    const svg = d3.select('#mc-graph').select('svg');
+    svg.selectAll('*').remove();
+    svg.attr('viewBox', [0, 0, width, height + legendHeight]);
+    const treemap = d3.treemap().size([width, height]).paddingOuter(3).paddingTop(19).paddingInner(3).round(true);
+    const root = d3.hierarchy(data).sum(d => d.value);
+    treemap(root);
+    let tooltip = d3.select('#mc-tooltip');
+    if (tooltip.empty()) {
+      tooltip = d3.select('body').append('div').attr('id', 'mc-tooltip')
+        .style('opacity', 0).style('position', 'absolute').style('background-color', 'white')
+        .style('padding', '4px').style('font-size', '12px').style('border-radius', '5px')
+        .style('box-shadow', '0px 0px 5px 0px rgba(0,0,0,0.3)').style('pointer-events', 'none').style('z-index', 99);
+    }
+    const cell = svg.selectAll('g')
+      .data(root.descendants().filter(d => d.depth !== 0))
+      .join('g')
+      .attr('transform', d => `translate(${d.x0},${d.y0})`)
+      .on('mouseover', (event, d) => {
+        tooltip.transition().duration(200).text(`${d.data.name}: ${formatBytes(d.value)}`);
+      })
+      .on('mouseout', () => tooltip.style('opacity', 0))
+      .on('mousemove', event => {
+        tooltip.style('left', (event.pageX + 10) + 'px').style('top', (event.pageY + 10) + 'px').style('opacity', 1);
+      });
+    cell.append('rect')
+      .attr('width', d => d.x1 - d.x0).attr('height', d => d.y1 - d.y0)
+      .attr('fill', d => color(d))
+      .attr('stroke', d => d.depth === 1 ? color(d) : 'white').attr('stroke-width', 1);
+    const fontSize = 10, padding = 2;
+    cell.append('text')
+      .attr('font-size', `${fontSize}px`).attr('font-family', 'sans-serif')
+      .each(function (d) {
+        const node = d3.select(this);
+        const name = d.data.name;
+        const value = formatBytes(d.value);
+        if (d.depth === 1 || d.depth === 2) {
+          node.attr('transform', `translate(${padding},${fontSize + padding})`)
+            .attr('font-weight', 'bold').attr('font-size', 12).text(`${name}: ${value}`);
+        } else {
+          node.attr('transform', `translate(${padding},${fontSize + padding})`)
+            .text(name[0]).attr('font-weight', 'bold')
+            .append('title').text(`${name}: ${value}`);
+        }
+      });
+  }
+
+  const presets = {
+    'Llama 3 Tiny': { a: 16, b: 3, h: 1024, h_ff: 4096, L: 1, s: 7, v: 30522, k: 8, tp: 1, zero: '1', dp: 1, mixed: true, recomputation: 'none', ff_activation: 'gelu', seq_parallel: false },
+    'Llama 3 8B': { a: 32, b: 32, h: 4096, h_ff: 16384, L: 32, s: 256, v: 30522, k: 8, tp: 1, zero: '1', dp: 1, mixed: true, recomputation: 'none', ff_activation: 'swiglu', seq_parallel: false },
+    'Llama 3 70B': { a: 64, b: 32, h: 8192, h_ff: 32768, L: 80, s: 256, v: 30522, k: 8, tp: 8, zero: '1', dp: 8, mixed: true, recomputation: 'none', ff_activation: 'swiglu', seq_parallel: false },
+    'Llama 3 405B': { a: 128, b: 32, h: 16384, h_ff: 65536, L: 126, s: 256, v: 30522, k: 8, tp: 8, zero: '1', dp: 8, mixed: true, recomputation: 'none', ff_activation: 'swiglu', seq_parallel: false }
+  };
+
+  function setPreset(name) {
+    const values = presets[name];
+    if (!values) return;
+    Object.keys(values).forEach(key => {
+      const el = $('mc-' + key), input = $('mc-' + key + '_input');
+      if (el) { if (el.type === 'checkbox') el.checked = values[key]; else el.value = values[key]; }
+      if (input) input.value = values[key];
+    });
+    updateGraph();
+  }
+
+  function init() {
+    if (!window.d3) { setTimeout(init, 200); return; }
+    ['a', 'b', 'h', 'h_ff', 'L', 's', 'v', 'k', 'tp', 'dp'].forEach(id => {
+      const slider = $('mc-' + id), input = $('mc-' + id + '_input');
+      slider.addEventListener('input', () => { input.value = slider.value; updateGraph(); });
+      input.addEventListener('input', () => {
+        let value = parseInt(input.value);
+        if (isNaN(value)) value = parseInt(slider.min);
+        value = Math.max(parseInt(slider.min), Math.min(parseInt(slider.max), value));
+        slider.value = value; input.value = value; updateGraph();
+      });
+    });
+    ['recomputation', 'ff_activation', 'zero'].forEach(id => $('mc-' + id).addEventListener('change', updateGraph));
+    ['mixed', 'seq_parallel'].forEach(id => $('mc-' + id).addEventListener('change', updateGraph));
+    $('mc-presets').addEventListener('change', e => setPreset(e.target.value));
+    d3.select('#mc-graph').append('svg');
+    updateGraph();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>

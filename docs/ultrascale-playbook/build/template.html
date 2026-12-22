@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>超大规模训练手册（The Ultra-Scale Playbook）：在 GPU 集群上训练大语言模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous" charset="utf-8"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Design system replicated from the original site (Distill base CSS + style.css overrides) */
+:root {
+  --ink: rgba(0, 0, 0, 0.8);
+  --ink-strong: rgba(0, 0, 0, 0.9);
+  --ink-soft: rgba(0, 0, 0, 0.6);
+  --line: rgba(0, 0, 0, 0.1);
+  --line-soft: rgba(0, 0, 0, 0.05);
+  --link: #004276;
+  --gray: rgb(107, 114, 128);
+  --gray-light: rgb(185, 185, 185);
+  --gray-lighter: rgb(228, 228, 228);
+  --gray-lightest: rgb(245, 245, 245);
+  --blue: #3b82f6;
+  --teal: #6DB4C4;
+  --pink: #D4A5B8;
+  /* Distill grid tiers: text / middle / page */
+  --body-w: 100%;
+  --outset-w: 100%;
+  --page-w: 100%;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body {
+  margin: 0; background: #fff; color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+  font-size: 16px; line-height: 1.7;
+}
+/* ---------- title block (d-title) ---------- */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 4rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.title-inner h1 {
+  font-size: 34px; font-weight: 700; line-height: 1.15em; margin: 0 0 0.5rem;
+  text-align: center; color: var(--ink-strong); border: none; letter-spacing: 0.01em;
+}
+@media (min-width: 768px) { .title-inner h1 { font-size: 50px; line-height: 1.1em; } }
+.title-inner p {
+  font-weight: 300; font-size: 1.2rem; line-height: 1.55em; text-align: center;
+  margin: 0; color: rgba(0, 0, 0, 0.72);
+}
+.banner-frame { max-width: 1200px; margin: 21px auto 0; overflow-x: auto; }
+.banner-frame .plotly-graph-div { margin: 0 auto; }
+/* original style.css forces plots to fill their container */
+.js-plotly-plot, .plotly-graph-div { width: 100% !important; }
+.banner-caption {
+  font-style: italic; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.5em;
+  text-align: center; max-width: 900px; margin: 10px auto 0; padding: 0 16px;
+}
+/* ---------- order buttons ---------- */
+.order-button-container { display: flex; justify-content: center; flex-wrap: wrap; gap: 16px; margin: 28px 16px 40px; }
+.order-button {
+  background: linear-gradient(135deg, var(--teal), var(--pink)); color: #fff;
+  font-size: 16px; font-weight: 600; padding: 14px 28px; border: none; border-radius: 12px;
+  cursor: pointer; letter-spacing: 1px; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+  transition: all 0.3s ease; position: relative; overflow: hidden; text-decoration: none;
+}
+.order-button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); color: #fff; }
+.order-button:active { transform: translateY(0); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2); }
+.order-button::before {
+  content: ''; position: absolute; top: 0; left: -100%; width: 100%; height: 100%;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0));
+  transition: left 0.5s ease;
+}
+.order-button:hover::before { left: 100%; }
+/* ---------- byline ---------- */
+.byline { border-top: 1px solid var(--line); padding: 1.5rem 0; font-size: 0.9rem; line-height: 1.8em; }
+.byline-grid { max-width: var(--body-w); margin: 0 auto; padding: 0 16px; display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 768px) { .byline-grid { grid-template-columns: 5fr 1fr 1fr; gap: 32px; } }
+.byline h3 { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(0, 0, 0, 0.5); margin: 0 0 0.4em; font-weight: 600; }
+.byline p { margin: 0; }
+.byline-grid > div:nth-child(n+2) p { white-space: nowrap; }
+.byline a { color: var(--link); border-bottom: none; text-decoration: none; }
+.byline a:hover { text-decoration: underline; }
+.article-rule { border-top: 1px solid var(--line); }
+/* ---------- article layout (d-article) ---------- */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 80px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame {
+  width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%);
+}
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: 0.6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-scroll { overflow-x: auto; }
+.widget-scroll .plotly-graph-div { margin: 0 auto; }
+.calc-frame { width: min(var(--page-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); margin: 2em auto; }
+img { max-width: 100%; height: auto; }
+/* ---------- typography ---------- */
+main h2 {
+  font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong);
+  margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line);
+}
+@media (min-width: 1024px) { main h2 { font-size: 36px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.4em; color: var(--ink-strong); margin: 1.5em 0 0.75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0, 0, 0, 0.4); }
+main a:hover { border-bottom-color: rgba(0, 0, 0, 0.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: 0.25em; }
+main li:last-child { margin-bottom: 0; }
+blockquote { border-left: 2px solid rgba(0, 0, 0, 0.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 0.85em; background: #f6f8fa; padding: 0.15em 0.4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0, 0, 0, 0.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0, 0, 0, 0.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0, 0, 0, 0.05); }
+th { border-bottom: 1px solid rgba(0, 0, 0, 0.2); font-weight: 600; padding-bottom: 0.5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* ---------- note boxes ---------- */
+.note-box { background-color: #f6f8fa; border-left: 4px solid #444444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: 0.5rem; color: #24292f; font-size: 0.9em; line-height: 1.5em; }
+.note-box-content p:last-child, .note-box-content ul:last-child, .note-box-content ol:last-child { margin-bottom: 0; }
+.note-box-content a { border-bottom-color: rgba(0, 0, 0, 0.25); }
+/* ---------- sidenotes (original gutter asides) ---------- */
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+.sidenote a { color: var(--ink-soft); border-bottom-color: rgba(0, 0, 0, 0.25); }
+/* ---------- attribution & footer ---------- */
+.attribution {
+  width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem;
+  background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px;
+  font-size: 0.88rem; line-height: 1.7; color: rgba(0, 0, 0, 0.72);
+}
+.attribution strong { color: rgba(0, 0, 0, 0.85); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: 0.85rem; color: var(--gray); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0, 0, 0, 0.25); }
+footer a:hover { border-bottom-color: rgba(0, 0, 0, 0.6); }
+/* ---------- toc (d-contents) ---------- */
+#toc {
+  position: fixed; top: 0; left: 0; width: 300px; height: 100vh; overflow-y: auto;
+  background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50;
+  transition: transform 0.25s ease; scrollbar-width: none;
+}
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0, 0, 0, 0.45); border-radius: 6px; width: 26px; height: 26px; line-height: 1; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0, 0, 0, 0.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: 0.25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0, 0, 0, 0.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0, 0, 0, 0.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0, 0, 0, 0.55); }
+#toc a:hover { text-decoration: underline solid rgba(0, 0, 0, 0.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0, 0, 0, 0.9); }
+#toc-toggle { display: none; position: fixed; top: 12px; left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: 0.85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); color: var(--ink); }
+#toc-toggle:hover { background: var(--gray-lightest); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left 0.25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); transition: transform 0.25s ease; box-shadow: 4px 0 16px rgba(0, 0, 0, 0.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  .title-block { padding-top: 3.5rem; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame, .calc-frame { width: calc(100vw - 24px); }
+  .order-button { font-size: 14px; padding: 12px 20px; }
+  .title-inner h1 { font-size: 30px; }
+}
+/* ---------- scrollbars ---------- */
+html { scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+.widget-scroll::-webkit-scrollbar { height: 8px; }
+.widget-scroll::-webkit-scrollbar-thumb { background: var(--gray-light); border: 2px solid #fff; }
+/* ---------- picotron embeds ---------- */
+details.picotron-embed { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; margin: 1em 0; }
+details.picotron-embed summary { padding: 12px; cursor: pointer; user-select: none; background: #f3f4f6; border-bottom: 1px solid #d0d7de; border-radius: 6px; font-size: 0.92rem; }
+details.picotron-embed[open] summary { border-radius: 6px 6px 0 0; }
+details.picotron-embed > div { padding: 8px; }
+.picotron-code { font-size: 12px; }
+.picotron-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #57606a; padding: 2px 4px 8px; }
+.picotron-meta a { color: #0969da; text-decoration: none; }
+.picotron-meta a:hover { text-decoration: underline; }
+.picotron-body { display: flex; align-items: flex-start; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; overflow: hidden; }
+.picotron-gutter { flex: 0 0 auto; margin: 0; padding: 14px 8px 14px 12px; background: #f6f8fa; border: none; border-right: 1px solid #d0d7de; border-radius: 0; color: #8c959f; text-align: right; user-select: none; overflow: hidden; line-height: 1.5; }
+.picotron-body > pre:last-child { flex: 1 1 auto; margin: 0; border: none; border-radius: 0; background: #fff; min-width: 0; }
+/* ---------- memory calculator ---------- */
+.memcalc { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; justify-content: center; }
+.memcalc-controls { flex: 1 1 380px; min-width: 320px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); padding: 1rem; }
+.memcalc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 22px; }
+.mc-item { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+.mc-item > label { font-weight: 500; font-size: 0.8rem; color: #374151; }
+.mc-slider { display: flex; align-items: center; gap: 8px; }
+.mc-slider input[type="range"] { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 2px; background: var(--gray-light); border-radius: 5px; outline: none; }
+.mc-slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--blue); cursor: pointer; }
+.mc-slider input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--blue); cursor: pointer; border: none; }
+.mc-slider input[type="number"] { width: 74px; padding: 3px 6px; font-size: 0.8rem; border: 1px solid #d1d5db; border-radius: 6px; transition: all 0.15s ease; }
+.mc-item select { padding: 3px 6px; font-size: 0.82rem; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; transition: all 0.15s ease; width: 100%; min-width: 0; }
+.mc-item input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--blue); }
+.mc-item input:hover, .mc-item select:hover { border-color: var(--blue); }
+.mc-item input:focus, .mc-item select:focus { border-color: #2563eb; outline: none; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1); }
+#mc-presets { background-color: #f3f4f6; font-weight: 500; }
+.memcalc-graph { flex: 0 1 620px; min-width: 300px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); padding: 0.5rem; }
+.memcalc-graph svg { width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  {{TOC}}
+</nav>
+
+{{CONTENT}}
+
+<div class="attribution">
+  <strong>关于本书：</strong>本页是 HuggingFace《<a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">The Ultra-Scale Playbook: Training LLMs on GPU Clusters</a>》（Tazi et al., 2025）的中文翻译版，原文采用 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a> 许可。译文逐段对应原文，章节结构、公式、图片与交互图表均与原版一致；图片与交互图表内部的文字（标题、坐标轴、图例、悬停提示）保留原版英文。原版交互组件（Plotly 图表与显存计算器）已在本页重建。翻译与复刻仅供学习使用，一切版权归原著作者所有。
+</div>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>引用（原著）：</strong>Tazi et al., "The Ultra-Scale Playbook: Training LLMs on GPU Clusters", 2025.</p>
+    <p>原著：<a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">huggingface.co/spaces/nanotron/ultrascale-playbook</a> · 代码：<a href="https://github.com/huggingface/picotron">picotron</a> / <a href="https://github.com/huggingface/nanotron">nanotron</a> · 许可：Apache-2.0</p>
+    <p>中文复刻版 · 公式渲染 MathJax · 图表 Plotly · 显存计算器 D3</p>
+  </div>
+</footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  // toc toggle: overlay on narrow screens, collapsible sidebar on wide screens
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-label', shown ? '收起目录' : '打开目录');
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) {
+      const collapsed = document.body.classList.toggle('toc-collapsed');
+      store.set(collapsed ? '1' : '0');
+    } else {
+      toc.classList.toggle('open');
+    }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => {
+    document.body.classList.add('toc-collapsed'); store.set('1');
+    syncTocBtn(); afterTocMove();
+  });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  // scrollspy
+  const links = Array.from(toc.querySelectorAll('a'));
+  const map = new Map();
+  links.forEach(a => { const id = decodeURIComponent(a.getAttribute('href').slice(1)); const el = document.getElementById(id); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (en.isIntersecting) {
+        if (current) current.classList.remove('active');
+        current = map.get(en.target);
+        if (current) { current.classList.add('active'); }
+      }
+    });
+  }, { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+  // plotly responsive resize: fragments pin layout.width/height, which makes
+  // Plotly.Plots.resize a no-op, so relayout to the container width explicitly
+  let rt;
+  function resizePlots() {
+    if (!window.Plotly) return;
+    document.querySelectorAll('.plotly-graph-div').forEach(d => {
+      try {
+        const w = d.parentElement.clientWidth;
+        if (w > 0 && Math.abs((d.layout.width || 0) - w) > 2) Plotly.relayout(d, { width: w });
+      } catch (e) {}
+    });
+  }
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resizePlots, 250); });
+  window.addEventListener('load', () => setTimeout(resizePlots, 300));
+  setTimeout(resizePlots, 1200);
+});
+</script>
+</body>
+</html>

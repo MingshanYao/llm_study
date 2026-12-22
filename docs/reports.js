@@ -379,6 +379,14 @@ var REPORTS = [
     "group": "misc"
   },
   {
+    "slug": "ultrascale-playbook/ultrascale-playbook-zh",
+    "title": "Ultra-Scale Playbook 中文全书复刻：GPU 集群上的 LLM 训练（DP/ZeRO/TP/SP/CP/PP/EP + 显存计算器等交互组件重建）",
+    "date": "2026-12-21",
+    "paper": "HuggingFace nanotron/ultrascale-playbook（Tazi et al., 2025；Apache-2.0 授权翻译）",
+    "repo": "https://huggingface.co/spaces/nanotron/ultrascale-playbook",
+    "group": "ultrascale"
+  },
+  {
     "slug": "misc/mla-training-inference",
     "title": "MLA 训练与推理全解：低秩压缩、解耦 RoPE、weight absorption 与 FlashMLA kernel",
     "date": "2026-10-19",
@@ -784,7 +792,8 @@ var TOPICS = [
     "desc": "后训练与 RL 工程化的零基础主线",
     "hub": "hub/training.html",
     "collections": [
-      { "name": "RL 训练工程师零基础七讲（含番外）", "group": "rl" }
+      { "name": "RL 训练工程师零基础七讲（含番外）", "group": "rl" },
+      { "name": "Ultra-Scale Playbook 中文全书（分布式训练百科 + 交互组件）", "slugs": ["ultrascale-playbook/ultrascale-playbook-zh"] }
     ]
   },
   {
