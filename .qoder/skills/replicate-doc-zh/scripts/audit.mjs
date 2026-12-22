@@ -15,12 +15,13 @@ const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i
 const port = opt('port', '9222');
 const shotsDir = opt('shots', '');
 const expectMath = opt('expect-math', '');
+const expectDisplay = opt('expect-display', '');
 const url = 'file://' + path.resolve(fileArg);
 
 let tabs;
 try { tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); }
 catch { console.error(`PROBLEM: no Chrome on port ${port}. Launch headless Chrome with --remote-debugging-port=${port} first.`); process.exit(2); }
-const page = tabs.find(t => t.type === 'page');
+const page = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise(r => ws.onopen = r);
 let id = 0; const pending = new Map(); const consoleErrs = [];
@@ -79,6 +80,11 @@ const report = await evaljs(`(() => {
   out.figures = document.querySelectorAll('figure').length;
   out.figcaptions = document.querySelectorAll('figcaption').length;
   out.tables = document.querySelectorAll('table').length;
+  out.svgs = Array.from(document.querySelectorAll('.svg-container[id^="svg-"]')).map(c => {
+    const s = c.querySelector('svg');
+    return { id: c.id, svg: !!s, tagged: s ? s.querySelectorAll('path[data-element-id]').length : 0, w: s ? Math.round(s.getBoundingClientRect().width) : 0 };
+  });
+  out.audio = Array.from(document.querySelectorAll('audio')).map(a => ({ controls: a.controls, src: !!a.querySelector('source') }));
   const calc = document.querySelector('.calc-frame');
   out.calc = null;
   if (calc) {
@@ -113,8 +119,11 @@ const problems = [];
 if (report.mathErrors.length) problems.push('math errors: ' + JSON.stringify(report.mathErrors));
 if (report.literalDollar.length) problems.push('un-typeset math ($ left in prose): ' + report.literalDollar.length);
 if (expectMath && report.mathContainers !== +expectMath) problems.push(`mathContainers ${report.mathContainers} != expected ${expectMath}`);
+if (expectDisplay && report.mathDisplay !== +expectDisplay) problems.push(`mathDisplay ${report.mathDisplay} != expected ${expectDisplay} (inline/display composition wrong)`);
 if (report.imgBad.length) problems.push('broken images: ' + report.imgBad.join(','));
 if (report.plotBad.length) problems.push('bad plots: ' + JSON.stringify(report.plotBad));
+if (report.svgs.some(s => !s.svg || !s.tagged || s.w < 50)) problems.push('bad interactive svgs: ' + JSON.stringify(report.svgs));
+if (report.audio.some(a => !a.controls || !a.src)) problems.push('bad audio elements: ' + JSON.stringify(report.audio));
 if (Object.keys(report.artifacts).length) problems.push('prose artifacts: ' + JSON.stringify(report.artifacts));
 if (report.overflow > 0) problems.push('desktop horizontal overflow ' + report.overflow);
 if (report.calc && !report.calc.changed) problems.push('calculator slider did not change output');
@@ -130,3 +139,4 @@ console.log(JSON.stringify({ ...report, tocToggle: toc, mobile: mob, consoleErro
 if (problems.length) { console.log('PROBLEMS:'); problems.forEach(p => console.log(' -', p)); process.exit(1); }
 console.log('runtime audit: clean');
 ws.close();
+await fetch(`http://127.0.0.1:${port}/json/close/${page.id}`);

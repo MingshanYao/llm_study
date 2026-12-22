@@ -42,13 +42,15 @@ ANCHORS = [
     ('我们会详细比较这两种技术', 'pp_memoryusage'),
     ('的则是交错配置', 'pp_bubblesize'),
     ('下面是一个 FP8 训练中典型的发散损失曲线的例子：', 'fp8_training_loss_curves'),
+    ('它大致看起来是这样的：', 'first_steps_simple_training', 0),
+    ('它大致看起来是这样的：', 'activation_recomputation', 1),
 ]
 lines = text.split('\n')
-for anchor, name in ANCHORS:
+for anchor, name, *occ in ANCHORS:
     idx = [i for i, l in enumerate(lines) if anchor in l]
     if not idx:
         raise SystemExit(f'anchor not found for {name}: {anchor}')
-    i = idx[0]
+    i = idx[occ[0] if occ else 0]
     while i + 1 < len(lines) and lines[i + 1].strip() != '':
         i += 1
     lines[i + 1:i + 1] = ['', f'<!--WIDGET:{name}-->']
@@ -202,10 +204,20 @@ def widget_html(name):
         return f'<div class="banner-frame">{frag}</div>'
     return f'<div class="widget-frame l-body-outset"><div class="widget-scroll">{frag}</div></div>'
 
+# interactive hover-SVGs: inline the original SVG (its fetch() fails on file://)
+SVG_WIDGETS = ['first_steps_simple_training', 'activation_recomputation']
+hover_js = (BUILD / 'svgjs' / 'hover.js').read_text()
+for name in SVG_WIDGETS:
+    svg = (BUILD / 'svgjs' / f'{name}.svg').read_text()
+    (BUILD / 'fragments' / f'{name}.html').write_text(
+        f'<div class="svg-container" id="svg-{name}">{svg}</div>'
+        f'<div class="info" id="svg-{name}-info">Hover over the network elements to see their details</div>'
+        f'<script>{hover_js.replace("__NAME__", name)}</script>')
+
 for name in ['banner', 'calculator', 'benchmarks_interactive', 'memory-profile', 'memusage_activations',
              'memory-recomputation', 'dp_scaling', 'dp_ourjourney_memoryusage', 'zero3_memoryusage',
              'tp_scaling', 'tp_memoryusage', 'tp_sp_memoryusage', 'tp_sp_scaling', 'cp_8Bmemoryusage',
-             'pp_comm_bandwidth', 'pp_memoryusage', 'pp_bubblesize', 'fp8_training_loss_curves']:
+             'pp_comm_bandwidth', 'pp_memoryusage', 'pp_bubblesize', 'fp8_training_loss_curves'] + SVG_WIDGETS:
     token = f'<!--WIDGET:{name}-->'
     if token not in body:
         raise SystemExit(f'widget token missing in html: {name}')
@@ -354,14 +366,19 @@ md_lines = ['> 📊 交互横幅（各并行配置的吞吐/显存散点云）�
 a = next(i for i, l in enumerate(md_lines) if l.strip() == '显存占用明细')
 b = next(i for i, l in enumerate(md_lines) if l.startswith('预设：'))
 md_lines[a:b + 1] = ['> 📊 **交互组件：Transformer 显存计算器**（可调注意力头数、批大小、隐藏维度、层数、序列长度、TP/DP/ZeRO、重计算、序列并行等，实时 treemap 分解）。请打开同目录的 `ultrascale-playbook-zh.html` 操作。']
-for anchor, name in ANCHORS:
+for anchor, name, *occ in ANCHORS:
     idx = [i for i, l in enumerate(md_lines) if anchor in l]
     if not idx:
         raise SystemExit(f'md anchor not found for {name}')
-    i = idx[0]
+    i = idx[occ[0] if occ else 0]
     while i + 1 < len(md_lines) and md_lines[i + 1].strip() != '':
         i += 1
-    md_lines[i + 1:i + 1] = ['', f'> 📊 交互图表（{name}）：请打开同目录的 `ultrascale-playbook-zh.html` 查看与操作。']
+    if name in SVG_WIDGETS:
+        note = [f'![{name}](assets/images/{name}.svg)', '',
+                f'> 📊 交互示意图（{name}）：悬停查看元素细节请打开同目录的 `ultrascale-playbook-zh.html`。']
+    else:
+        note = [f'> 📊 交互图表（{name}）：请打开同目录的 `ultrascale-playbook-zh.html` 查看与操作。']
+    md_lines[i + 1:i + 1] = [''] + note
 md_out = '\n'.join(md_lines).replace('(/assets/images/', '(assets/images/')
 def md_embed_repl(m):
     target = urllib.parse.unquote(m.group(1))

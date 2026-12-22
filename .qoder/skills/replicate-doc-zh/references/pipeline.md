@@ -29,7 +29,12 @@ Rebuild with one command; never hand-edit the deliverables.
    (`slugify_unicode` for CJK headings). Then `mathwrap.restore(html, store)`.
 5. **Widgets**: substitute each token with the fragment wrapped in
    `<div class="widget-frame l-body-outset"><div class="widget-scroll">…</div></div>`;
-   fail loudly if a token is missing.
+   fail loudly if a token is missing. Interactive hover-SVGs and `<audio>` are widgets too:
+   inline the SVG + a ported no-fetch hover IIFE (`build/svgjs/hover.js`, `__NAME__` per
+   widget; starting point in `assets/hover-svg.js` — adapt the color→element-type mappings to
+   the source diagram's palette), and emit real `<audio controls preload="none">` with remote
+   resolve src + Chinese legend (see pitfalls.md Assets & embeds). Scope their CSS/selectors to
+   `.svg-container[id^="svg-"]` so Plotly's internal `.svg-container` is untouched.
 6. **Static code embeds**: replace remote embed `<script src=…embed-v2.js?target=…>` with
    cached source slices (snippet below).
 7. **Postprocess**: standalone image `<p>` → `<figure class="l-body-outset">`; italic
@@ -42,11 +47,35 @@ Rebuild with one command; never hand-edit the deliverables.
 - Body prose, headings, UI chrome, captions → Simplified Chinese, paragraph-by-paragraph 1:1.
 - Figure-internal text (plot titles/axes/legends/hover, text baked into images) stays English.
 - Prose identifiers that the original sets as `<d-math>` → explicit inline math `$…$`;
-  code identifiers → backtick spans. Do not leave bare `num\_layers` in prose.
+  code identifiers → backtick spans. Identifiers the original leaves as PLAIN text stay
+  plain — match the original's typeset set, don't "improve" bare TeX into math.
 - Keep original section order, numbering, note-boxes, sidenotes, and reference list.
 - Attribution block + footer: original title/authors/year/license, link to source, statement
   that this is a translation and figure-internal text remains English. Only translate when the
   source license permits (e.g. Apache-2.0); always credit.
+- **Fluency is a required pass, not optional polish.** Follow `references/translation.md`:
+  build a glossary first, hunt calques (大批大小→较大的批大小), keep terminology consistent
+  across all sections, and do a native-reader read of every paragraph. A faithful-but-broken
+  translation is a defect the user will flag.
+- **Reconcile assets against the original** with `scripts/reconcile_assets.py` (per-section
+  img/interactive-svg/audio counts, comments + widget-fallbacks + theme icons excluded). A
+  rendering audit cannot detect a MISSING figure; reconciliation can.
+
+## Math fidelity acceptance (ground truth)
+
+- Sources that already delimit all math (Jekyll books with `$`/`$$`): wrap with
+  `wrap_math(..., seed=False)` — bare TeX in prose/code stays plain exactly as the
+  original renders it. Apply `demote_inline_display` (paragraph-context display rule)
+  and `protect_escaped_dollars` before wrapping.
+- Probe BOTH the deployed original and your build with `scripts/rendered_math.mjs`
+  (extracts `MathJax.startup.document.math` as `{t, d}` = TeX + RAW display flag) and diff
+  the multisets; drop orig items with `d === null` (untypeset artifacts, e.g. escaped
+  currency). Acceptance: missing = 0, display/inline kind mismatches = 0; extras
+  allowed only for a declared intentional-improvement set (e.g. author single-`$`
+  inline math the original leaves literal because its MathJax only knows `\( \)`).
+  Watch for raw-HTML islands (footnotes): orig keeps `$$` display there even mid-sentence.
+- `audit.mjs --expect-math/--expect-display` count reconciliation stays as the fast
+  gate; it cannot see over/under-typesetting or wrong kinds — the ground-truth diff can.
 
 ## Table colgroup injector (proven)
 

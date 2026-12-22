@@ -101,8 +101,58 @@ def protect_code(line):
     return [(p.startswith('`') and p.endswith('`') and len(p) > 1, p) for p in parts]
 
 
-def wrap_math(text, widget=WIDGET):
-    """Return (wrapped_text, math_store). Stash placeholders survive markdown."""
+def demote_inline_display(text):
+    """For sources that ship explicit $$...$$ (Jekyll books): display only when
+    the block is its own paragraph AND occupies whole lines; glued into a
+    paragraph (even multi-line) or embedded in prose it is inline. Demoted
+    multi-line blocks collapse to one line so line-safe stash regexes work."""
+    fence_spans, in_fence, off = [], False, 0
+    for l in text.split('\n'):
+        if re.fullmatch(r'`{3,}[^`]*', l.strip()):
+            if not in_fence:
+                fence_start = off
+            else:
+                fence_spans.append((fence_start, off + len(l)))
+            in_fence = not in_fence
+        off += len(l) + 1
+    def in_code(a, b):
+        return any(s <= a and b <= e for s, e in fence_spans)
+    out, pos = [], 0
+    for m in re.finditer(r'\$\$.*?\$\$', text, re.S):
+        a, b = m.start(), m.end()
+        if in_code(a, b):
+            continue
+        ls = text.rfind('\n', 0, a) + 1
+        le = text.find('\n', b)
+        prv, nxt = text[:ls], (text[le + 1:] if le >= 0 else '')
+        la = text[ls:text.find('\n', a)].strip()
+        lb = text[text.rfind('\n', 0, b) + 1:le if le >= 0 else len(text)].strip()
+        whole = la == m.group(0) if '\n' not in m.group(0) else la.startswith('$$')
+        own = (prv == '' or prv.endswith('\n\n')) and (nxt == '' or nxt.startswith('\n'))
+        if own and whole and lb.endswith('$$'):
+            continue
+        out.append(text[pos:a]); out.append('$' + m.group(0)[2:-2].replace('\n', ' ') + '$')
+        pos = b
+    out.append(text[pos:])
+    return ''.join(out)
+
+
+def protect_escaped_dollars(text):
+    """Escaped currency \\$ must not pair into math spans; entity survives markdown."""
+    out, in_fence = [], False
+    for l in text.split('\n'):
+        if re.fullmatch(r'`{3,}[^`]*', l.strip()):
+            in_fence = not in_fence
+        elif not in_fence:
+            l = l.replace('\\$', '&#36;')
+        out.append(l)
+    return '\n'.join(out)
+
+
+def wrap_math(text, widget=WIDGET, seed=True):
+    """Return (wrapped_text, math_store). Stash placeholders survive markdown.
+    seed=False for sources that already delimit all math: bare TeX in prose or
+    code must stay plain text exactly as the original renders it."""
     # rejoin formulas hard-wrapped mid-expression by the source export
     while '\\cdot\n' in text:
         text = text.replace('\\cdot\n', '\\cdot ')
@@ -119,21 +169,21 @@ def wrap_math(text, widget=WIDGET):
             out_lines.append(joined); para = []; return
         is_table = any(l.lstrip().startswith('|') for l in para)
         is_list = any(re.match(r'^\s*([*+-]|\d+\.)\s', l) for l in para)
-        display = (has_math(joined) and not CJK.search(joined) and not is_table
+        display = (seed and has_math(joined) and not CJK.search(joined) and not is_table
                    and not is_list and not joined.lstrip().startswith('#')
                    and not RAW_HTML.search(joined))
         if display:
             out_lines.append('$$' + joined.replace('\\\\_', '\\_') + '$$')
         else:
             for l in para:
-                if has_math(l) and not l.lstrip().startswith('#'):
+                if seed and has_math(l) and not l.lstrip().startswith('#'):
                     l = ''.join(c if is_code else wrap_inline(c)
                                 for is_code, c in protect_code(l))
                 out_lines.append(l)
         para = []
 
     for l in text.split('\n'):
-        if l.strip().startswith('```'):
+        if re.fullmatch(r'`{3,}[^`]*', l.strip()):
             flush(); in_fence = not in_fence; out_lines.append(l); continue
         if in_fence:
             out_lines.append(l); continue

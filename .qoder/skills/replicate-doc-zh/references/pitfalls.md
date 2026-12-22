@@ -35,6 +35,44 @@ Read the section matching the symptom before "fixing" blindly. Every guard in
   `mjx-container` count. Diff the actual TeX via
   `Array.from(MathJax.startup.document.math).map(m=>m.math)` against the stash to find
   exactly which spans failed; a raw count alone hides which ones.
+- **Single-line triple-backtick code spans poison fence state.** Source prose like
+  ```` ```%fusion.1 = …``` ```` (one line, opens AND closes) is an inline code span, not a
+  fence. A naive `line.startswith('```')` toggle flips `in_fence` forever after, silently
+  skipping math wrapping / link rewriting / heading ids for the rest of the chapter —
+  counts still reconcile because both sides skip the same region. Toggle only on
+  `re.fullmatch(r'`{3,}[^`]*', line.strip())` (info string or bare close, no trailing backticks).
+- **`$$` does not mean display.** Jekyll books convert `$$…$$` to display `\[...\]` ONLY
+  when the block is its own paragraph and occupies whole lines; glued into a paragraph
+  (even multi-line) or embedded in prose it becomes INLINE. Rendering every `$$` as
+  display shatters sentences into centered equation islands. Use
+  `mathwrap.demote_inline_display` (paragraph-context + whole-line test); demoted
+  multi-line blocks collapse to one line so line-safe stash regexes keep working.
+- **The original may not typeset single `$` at all.** Some books configure MathJax with
+  only `\( \)` / `\[ \]`; author-written `$x$` then stays LITERAL on the deployed site.
+  Decide the policy explicitly (typesetting it is an intentional improvement over the
+  original's defect) and encode it in the fidelity acceptance, don't discover it by eye.
+- **Escaped currency `\$` pairs into fake math spans.** `\$10/hour … \$4/hour` makes the
+  stash regex swallow the prose between as one "equation". Run
+  `mathwrap.protect_escaped_dollars` (`\$` → `&#36;`, fence-aware) before wrapping.
+- **Count reconciliation is necessary but NOT sufficient.** stash==rendered still passes
+  while you over-typeset bare TeX/code, under-typeset missed spans, or get display/inline
+  kinds wrong. Ground truth = the deployed page's RENDERED TeX list
+  (`scripts/rendered_math.mjs`, `MathJax.startup.document.math` → {math, display});
+  diff multisets + display flags against your build. Raw delimiter counts on deployed
+  HTML are polluted (jQuery `$` in attributes, `$` inside HTML comments, mispaired
+  multi-line spans) — never accept against them.
+- **Raw-HTML islands bypass the Jekyll conversion.** Inside `<d-footnote>` / raw HTML
+  blocks the `$$…$$` → `\[...\]` rewrite never runs, so raw `$$` reaches MathJax whose
+  DEFAULT displayMath includes `$$` — the equation is DISPLAY even mid-sentence. The
+  demote rule therefore has exceptions: check the orig's rendered kind per span and keep
+  such equations display (own-paragraph `$$` inside the footnote definition).
+- **Untypeset orig artifacts pollute the ground truth.** MathJax can record math items
+  with `display === null` (never typeset; e.g. escaped currency `\$` leaves a lone `$`
+  span on the orig). They are not rendered equations: the probe must emit the RAW display
+  flag and the diff must drop `null` items, else you chase phantom MISS entries.
+- **Translation-introduced math.** A paraphrase that adds a `$…$` span the original never
+  typesets (writing `$1/Y$` where the orig says "reduced by $Y$") shows up as unexplained
+  EXTRA in the ground-truth diff. Match the original's typeset SET, not just its meaning.
 
 ## Tables
 
@@ -69,6 +107,28 @@ Read the section matching the symptom before "fixing" blindly. Every guard in
   empty collapsible blocks. Replace with self-contained static highlighted code fetched at
   the pinned commit + line range, with a line-number gutter and a source link; use fenced
   code in the Markdown deliverable.
+- **Dropped interactive hover-SVG.** Originals render some diagrams as an inline SVG plus a
+  JS "hover-enhance" script that `fetch()`es the `.svg` at runtime. On `file://` that fetch
+  fails (CORS) so the diagram never appears — and a naive translation drops the whole block,
+  losing a figure the user WILL notice ("First Steps 少了一张图"). Fix: download the `.svg`,
+  inline it in a `<div class="svg-container" id="svg-NAME">`, and port the enhance script as
+  a self-contained IIFE (no fetch): insert the hover `<style>`, tag `path`s by their
+  fill/stroke color, set `width/height=100%` + `preserveAspectRatio`, and wire
+  `mouseover/mouseout` to an `#svg-NAME-info` caption. Keep figure-internal text English.
+- **Audio shipped as prose fallback.** Originals embed `<audio>` podcasts with a text
+  fallback; translating only the fallback loses the player. Emit a real
+  `<audio controls preload="none"><source src="…resolve/main/assets/audio/<%20-encoded>.wav"
+  type="audio/wav"></audio>` (remote HF resolve URL; `preload=none` so the file isn't fetched
+  until play) + a Chinese legend + an 音频源 link. Don't commit heavy wavs; don't require ffmpeg.
+- **Plotly also uses `class="svg-container"` internally.** Any custom CSS or audit selector
+  keyed on bare `.svg-container` will hit Plotly's own wrappers (false "bad svg" reports and
+  broken plot sizing). Scope to `.svg-container[id^="svg-"]` in BOTH the template CSS and the
+  runtime audit.
+- **Asset reconciliation false-positives.** Counting `<img>` naively against the original
+  over-reports "missing" figures: originals comment out draft/placeholder figures, ship a
+  static fallback `<img>` for every interactive widget (the replica renders the live widget
+  instead), and include theme icons (sun/moon). Strip `<!--.*?-->` first, then exclude
+  widget-fallback basenames + theme icons before comparing. See `scripts/reconcile_assets.py`.
 
 ## Verification probes (headless Chrome CDP)
 
@@ -81,3 +141,23 @@ Read the section matching the symptom before "fixing" blindly. Every guard in
 - **Calculator false-negative:** capturing the "after" snapshot AFTER restoring the slider
   makes `changed` always false. Snapshot BEFORE restoring (mid), then restore and compare
   restored==before separately.
+
+## Translation fluency (calques & terminology)
+
+- **Word-for-word calques read as broken Chinese.** "a large batch size" → "大批大小" is
+  unidiomatic. The fix is usually to KEEP the professional term in English and wrap Chinese
+  grammar around it: "较大的 batch size" / "batch size 越小" (a Chinese ML reader says
+  "batch size", not "批大小"). Same class: "小批大小" → "较小的 batch size". For terms that
+  DO have a settled Chinese rendering, use a degree phrase (较大的/较小的) — never a bare
+  adjective+noun coinage. See `references/translation.md` for which terms stay English vs Chinese.
+- **Terminology must be consistent across the whole book.** Pick ONE rendering per term and
+  apply it everywhere: batch size → **batch size** (English; not 批大小/批次大小/批量大小
+  mixed), gradient → 梯度, activation → 激活值, checkpoint → 检查点, throughput → 吞吐量,
+  memory → 显存 (GPU) vs 内存 (host/CPU hierarchy — legitimately different, don't "unify").
+  Build a glossary up front (`references/translation.md`) and grep the finished md for each variant.
+- **Do a native-reader fluency pass, not just a fidelity pass.** After the 1:1 translation,
+  re-read every paragraph as Chinese prose: fix calques, awkward 的-chains, mistranslated
+  colors/quantities (e.g. pink 粉色 rendered as 红色). Keep professional terms English per the
+  policy; what must NOT remain is leftover English *sentences/clauses* in body prose.
+  Figure-internal English and individual English terms stay. This pass is separate from the
+  rendering audit — a page can render perfectly and still read badly.
