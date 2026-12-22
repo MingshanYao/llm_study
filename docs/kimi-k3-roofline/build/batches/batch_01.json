@@ -1,0 +1,452 @@
+[
+ {
+  "id": 150,
+  "kind": "HTML",
+  "en": "<strong>How EP shards.</strong> EP does not need GPUs of its own. It is carved out of the same 512 GPUs that FSDP shards over. Let's take EP 64 as an example. Each layer's 896 experts are divided into 64 groups of 14, and each group is then FSDP-sharded over the remaining 512 / 64 = 8 GPUs. The dense layers do not take part in EP. They stay FSDP-sharded over all 512 GPUs."
+ },
+ {
+  "id": 151,
+  "kind": "HTML",
+  "en": "So for the persistent state, nothing changes compared to FSDP (ZeRO-3): each GPU still holds a 1/512 shard. What changes is what each GPU <strong>gathers</strong> for a layer, its working set. Instead of all 896 experts, each GPU now gathers only its group's 14. The working set shrinks 27x, from 302 GB to just 11.0 GB, bringing the total down to 95.3 GB per GPU, well under one GPU."
+ },
+ {
+  "id": 152,
+  "kind": "HTML",
+  "en": "<b>FSDP + EP 64</b><span class=\"sub\" style=\"color:#2a78d6;font-weight:600\">new: expert parallelism</span>"
+ },
+ {
+  "id": 156,
+  "kind": "HTML",
+  "en": "EP's cost is its all-to-alls, which sit on the critical path. They can be so expensive that serious training runs use custom kernels like DistMoE (introduced later) to overlap them with the routed experts' own compute. On NCCL they would cost memory too. NCCL keeps buffers for every peer of an all-to-all, and we measured about 26 GB per GPU at EP 64. DistMoE writes straight into its peers' symmetric memory and avoids them (<a href=\"#sec-methodology-3\">Appendix A.3</a> has the measurements)."
+ },
+ {
+  "id": 157,
+  "kind": "HTML",
+  "en": "So with FSDP and EP together, each GPU's share of the weights finally fits."
+ },
+ {
+  "id": 158,
+  "kind": "HTML",
+  "en": "<strong>Wait, why pair EP with FSDP and not with TP?</strong> My colleague Tianyu asked me this question, and I did not have a good answer. To answer it, let's look at how EP changes the makeup of the working set. Without EP, the routed experts are 98% of it. With EP, each GPU gathers only 1/64 of them, while the dense layers stay the same, so their share grows to 58%:"
+ },
+ {
+  "id": 159,
+  "kind": "HTML",
+  "en": "<em>EP shrinks the experts' part of the working set 64x, from 296 GB to 4.6 GB, while the dense layers stay at 6.4 GB, so the dense layers become the larger part. Percentages are each part's share of that config's working set.</em>"
+ },
+ {
+  "id": 160,
+  "kind": "HTML",
+  "en": "This flip is what Tianyu was pointing at. TP shards the dense layers. Before EP they were 2% of the working set, so TP had little to gain. After EP they are the larger part, and TP can go after them. So, let's take a step back from FSDP and explore TP."
+ },
+ {
+  "id": 161,
+  "kind": "HTML",
+  "en": "2.2.3 Shrinking the Dense Weights with TP"
+ },
+ {
+  "id": 162,
+  "kind": "HTML",
+  "en": "<strong>How does TP sharding work?</strong> EP was carved out of the FSDP axis. TP instead gets an axis of its own, because it splits the model in a different way. Conceptually, though, its weight sharding is similar to EP's: TP first splits the dense weights, and each TP shard is then FSDP-sharded over the FSDP axis. With TP 2, the mesh is 256 (FSDP) x 2 (TP), and a TP-sharded parameter is still split 2 x 256 = 512 ways, so the persistent state per GPU does not move."
+ },
+ {
+  "id": 163,
+  "kind": "HTML",
+  "en": "The interesting question is how TP works inside the MoE layers. TorchTitan has no expert TP. Instead, the TP ranks become EP ranks. EP is carved out of the FSDP and TP axes together. With EP 64 and TP 2, each group of 14 experts is still FSDP-sharded over 8 GPUs. So TP changes nothing for the experts. It only shrinks the dense part."
+ },
+ {
+  "id": 164,
+  "kind": "HTML",
+  "en": "<strong>What TP buys.</strong> For memory under FSDP + EP, not much. The dense part of the working set is already small. TP has more to go after under ZeRO-1, which we discarded earlier. So let's bring ZeRO-1 back and pair it with EP instead of FSDP. With EP 64, the experts' gradients drop to 170 GB while the dense ones stay at 227 GB, so the dense part is now the larger one, and TP's to shrink. But is TP really feasible here?"
+ },
+ {
+  "id": 168,
+  "kind": "HTML",
+  "en": "no TP"
+ },
+ {
+  "id": 170,
+  "kind": "HTML",
+  "en": "397 GB<span class=\"sub\">dense 227 GB (whole)<br><span class=\"tpfix\" data-g=\"ep64\">experts 170 GB (1/64)</span></span>"
+ },
+ {
+  "id": 171,
+  "kind": "HTML",
+  "en": "102 GB<span class=\"sub\">dense 59.8 GB (whole)<br><span class=\"tpfix\" data-g=\"ep64\">experts 42.6 GB (1/64)</span></span>"
+ },
+ {
+  "id": 175,
+  "kind": "HTML",
+  "en": "<span class=\"tpfix-sum\" data-g=\"ep64\">TP cannot shrink: <b>272 GB</b>, leaving 24.7 GB: too little room: even TP 8 needs 61.3 GB</span>"
+ },
+ {
+  "id": 178,
+  "kind": "HTML",
+  "en": "312 GB<span class=\"sub\">dense 227 GB (whole)<br><span class=\"tpfix\" data-g=\"ep128\">experts 85.1 GB (1/128)</span></span>"
+ },
+ {
+  "id": 179,
+  "kind": "HTML",
+  "en": "81.1 GB<span class=\"sub\">dense 59.8 GB (whole)<br><span class=\"tpfix\" data-g=\"ep128\">experts 21.3 GB (1/128)</span></span>"
+ },
+ {
+  "id": 183,
+  "kind": "HTML",
+  "en": "<span class=\"tpfix-sum\" data-g=\"ep128\">TP cannot shrink: <b>166 GB</b>, leaving 131 GB: room for TP, but EP 128 spans two NVL domains: too slow</span>"
+ },
+ {
+  "id": 184,
+  "kind": "HTML",
+  "en": "<strong>EP 64: too little room.</strong> The boxed parts are what TP cannot touch. They add up to 272 GB, leaving only 25 GB for the dense part and the activations. Even at TP 8, the dense part alone needs 61 GB."
+ },
+ {
+  "id": 185,
+  "kind": "HTML",
+  "en": "<strong>EP 128: too slow.</strong> Here, the part TP cannot touch drops to 166 GB, which leaves plenty of room. But an EP group of 128 spans two NVL domains, so half of DistMoE's traffic would cross InfiniBand (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>)."
+ },
+ {
+  "id": 186,
+  "kind": "HTML",
+  "en": "So we drop these ZeRO-1 + EP + TP configs from here on. This subsection is just a thought exercise to show where TP can shrink the weights: the dense part, once EP has shrunk the experts."
+ },
+ {
+  "id": 187,
+  "kind": "HTML",
+  "en": "Does that make TP useless? No. In this model, TP does not pay off for the weights, but it also splits each sequence, which shrinks the activation footprint. Once FSDP has made the weights small, that is where TP earns its place, as we will see in <a href=\"#sec-activations-2-2\">Section 3.2.2</a>."
+ },
+ {
+  "id": 188,
+  "kind": "HTML",
+  "en": "2.2.4 Shrinking the Weights with PP"
+ },
+ {
+  "id": 189,
+  "kind": "HTML",
+  "en": "Before we turn to activations, let's look at pipeline parallelism (PP). PP is known to be complex, because the training system is no longer SPMD. We have to send data between pipeline stages, balance the stages, pick a pipeline schedule, and more. So why take on all that complexity when an FSDP config already fits in memory? The reason is FSDP's communication. FSDP gathers and reduce-scatters every layer for every microbatch. If there is not enough compute to hide it, that communication is exposed. And even when it is hidden, it slows down the compute it overlaps with (as we will measure later). If that is the case in your pretraining run, PP becomes an attractive option."
+ },
+ {
+  "id": 190,
+  "kind": "HTML",
+  "en": "<strong>How PP shards.</strong> PP splits the layers into stages, and each stage owns a group of GPUs, within which it is SPMD. With PP 8, for example, each stage holds 12 of the 93 layers on 64 GPUs. Everything we have seen so far then happens <em>inside</em> a stage: ZeRO-1 shards the stage's master weights and optimizer state over its GPUs, EP spreads the stage's experts over them, and the same goes for TP and CP."
+ },
+ {
+  "id": 191,
+  "kind": "HTML",
+  "en": "The interesting part is that PP makes ZeRO-1 affordable. Let's see how, by comparing ZeRO-1 + EP 64 from <a href=\"#sec-weights-2-3\">Section 2.2.3</a> with ZeRO-1 + PP on the rank that holds the most weights. ZeRO-1 + EP 64 keeps 102 GB of compute weights and 397 GB of unsharded gradients alive for the whole step, for a total of 559 GB per GPU. Now look at the PP rows:"
+ },
+ {
+  "id": 192,
+  "kind": "HTML",
+  "en": "The master weights and optimizer state stay roughly the same, 1/512 of the model each."
+ },
+ {
+  "id": 193,
+  "kind": "HTML",
+  "en": "But a GPU now keeps compute weights and gradients only for its stage's layers. At PP 8, that is 12 of the 93 layers: 13 GB of compute weights and 50 GB of gradients, about 8x less."
+ },
+ {
+  "id": 195,
+  "kind": "HTML",
+  "en": "<span class=\"ppa\" data-g=\"grads\" data-role=\"from\">397 GB</span><span class=\"sub\">dense 227 GB<br>experts 170 GB (1/64)</span>"
+ },
+ {
+  "id": 196,
+  "kind": "HTML",
+  "en": "<span class=\"ppa\" data-g=\"weights\" data-role=\"from\">102 GB</span><span class=\"sub\">dense 59.8 GB<br>experts 42.6 GB (1/64)</span>"
+ },
+ {
+  "id": 198,
+  "kind": "HTML",
+  "en": "ZeRO-1 + PP, EP = the stage's GPUs, the rank with the most weights"
+ },
+ {
+  "id": 199,
+  "kind": "HTML",
+  "en": "PP 4<span class=\"sub\">rank 0: 23 layers on 128 GPUs</span>"
+ },
+ {
+  "id": 205,
+  "kind": "HTML",
+  "en": "PP 8<span class=\"sub\">rank 1: 12 layers on 64 GPUs</span>"
+ },
+ {
+  "id": 207,
+  "kind": "HTML",
+  "en": "<span class=\"ppa\" data-g=\"grads\" data-role=\"to\" data-label=\"7.9x smaller\">50.1 GB</span><span class=\"sub\">dense 27.9 GB<br>experts 22.2 GB (1/64)</span>"
+ },
+ {
+  "id": 208,
+  "kind": "HTML",
+  "en": "<span class=\"ppa\" data-g=\"weights\" data-role=\"to\" data-label=\"8.1x smaller\">12.6 GB</span><span class=\"sub\">dense 7.04 GB<br>experts 5.55 GB (1/64)</span>"
+ },
+ {
+  "id": 211,
+  "kind": "HTML",
+  "en": "PP 16<span class=\"sub\">rank 1: 6 layers on 32 GPUs</span>"
+ },
+ {
+  "id": 217,
+  "kind": "HTML",
+  "en": "Time for a nugget:"
+ },
+ {
+  "id": 218,
+  "kind": "HTML",
+  "en": "PP makes ZeRO-1 affordable. The persistent shards stay at 1/512, but everything ZeRO-1 keeps unsharded for the whole step, the compute weights and the gradients, shrinks to one stage's worth. That is how PP avoids FSDP's per-microbatch communication, and why TorchTitan's FSDP defaults to ZeRO-1 under PP."
+ },
+ {
+  "id": 219,
+  "kind": "HTML",
+  "en": "The table above shows the rank with the most weights, but not every rank holds the same. Which layers land on which rank depends on the pipeline schedule. We look at two schedules; here is a short description, and <a href=\"#sec-latency-3-1\">Section 4.3.1</a> shows them in more detail:"
+ },
+ {
+  "id": 220,
+  "kind": "HTML",
+  "en": "<strong>1F1B.</strong> Each rank holds one contiguous chunk of the layers. Ranks sit idle while the pipeline fills at the start of a step and drains at the end; this idle time is the pipeline bubble."
+ },
+ {
+  "id": 221,
+  "kind": "HTML",
+  "en": "<strong>Interleaved 1F1B.</strong> To shrink the bubble, the model is cut into <code>v</code> times more, smaller chunks, assigned to the ranks round robin. With PP 8 and <code>v = 2</code>, rank 0 runs the embedding and layers 0-4, then layers 47-52; rank 1 runs layers 5-10 and 53-58, and so on. The bubble shrinks by about <code>v</code>."
+ },
+ {
+  "id": 222,
+  "kind": "HTML",
+  "en": "Here is where each layer lands with TorchTitan's default split (the embedding takes one layer's slot on the first chunk, and the norm and LM head take two on the last), and what each rank keeps. Hover over a rank for its numbers, and switch the PP degree and the schedule:"
+ },
+ {
+  "id": 342,
+  "kind": "HTML",
+  "en": "Interleaving moves layers around but barely changes the weights: each rank still holds about 1/P of the layers, just in <code>v</code> pieces, and at PP 8 no rank moves by more than about 3 GB. What it does change is the activations, as we will see in <a href=\"#sec-activations-2-3\">Section 3.2.3</a>. And the ranks do not have the same room for activations: at PP 8, the last rank has about 12 GB more than the others, and at PP 16, about 24 GB."
+ },
+ {
+  "id": 343,
+  "kind": "HTML",
+  "en": "That wraps up the weights. We have a few candidates that fit in memory. Next, <a href=\"#sec-activations\">Section 3</a> fits the activations in the budget each one leaves."
+ },
+ {
+  "id": 344,
+  "kind": "HTML",
+  "en": "3. Fitting the Activations"
+ },
+ {
+  "id": 346,
+  "kind": "HTML",
+  "en": "This section covers step 2 of the playbook, and completes the memory half of the performance model. Each config from <a href=\"#sec-weights\">Section 2</a> leaves a budget for activations; we size the activations, spend that budget on the fastest remat and offload setting that fits, and end with every config that fits."
+ },
+ {
+  "id": 347,
+  "kind": "HTML",
+  "en": "3.1 How Big Are the Activations?"
+ },
+ {
+  "id": 348,
+  "kind": "HTML",
+  "en": "Let's set up the problem for activations. First, a reminder of what they are: the tensors the forward pass stashes for the backward pass to use later. With a microbatch of one sequence, PyTorch stashes <strong>746 GB at 8K</strong> (and 6.0 TB at 64K), far more than a GPU's 297 GB. Where does it go, at 8K?"
+ },
+ {
+  "id": 353,
+  "kind": "HTML",
+  "en": "Attention (KDA and MLA)"
+ },
+ {
+  "id": 363,
+  "kind": "HTML",
+  "en": "More than half of it is the routed experts. Each token goes to 16 experts, so each of its expert intermediates is stashed 16 times over."
+ },
+ {
+  "id": 364,
+  "kind": "HTML",
+  "en": "But this assumes no special kernels for the MoE layers. In practice, MoE layers run on custom kernels, in our case <a href=\"https://github.com/meta-pytorch/dist_moe\">DistMoE</a>. DistMoE stashes the MoE intermediates in one activation buffer shared by the whole model, whose size we set at model init. At runtime, each MoE layer checks how much room is left in the buffer. If there is enough, it stashes its inputs and its intermediates. If not, it stashes only its inputs and recomputes the rest in backward. So with the smallest buffer every MoE layer recomputes, and with a big enough one every layer stashes. In between, the buffer size is a dial: the bigger the buffer, the more MoE layers stash. Conceptually this is rematerialization, built into the kernel and decided at runtime, depending on how unevenly the tokens are routed."
+ },
+ {
+  "id": 365,
+  "kind": "HTML",
+  "en": "Besides the intermediates, DistMoE keeps four more things:"
+ },
+ {
+  "id": 366,
+  "kind": "HTML",
+  "en": "<strong>Its inputs</strong>, because that is what DistMoE recomputes from. These are ordinary saved tensors (DistMoE stashes them with <code>save_for_backward</code>), so they can be offloaded like any other activation. The activation buffer and the scratch below are preallocated, so they cannot be offloaded."
+ },
+ {
+  "id": 367,
+  "kind": "HTML",
+  "en": "<strong>Its output.</strong> DistMoE manages its own recompute, so when the rest of a layer is rematerialized in backward (full remat, next section), DistMoE is not run again. The ops after it need its output to carry on the recompute, so the output stays stashed."
+ },
+ {
+  "id": 368,
+  "kind": "HTML",
+  "en": "<strong>Its scratch</strong>, a workspace for temporary tensors, reused by every layer. With uneven routing these temporaries can get big, so the scratch is sized for an imbalance of 4."
+ },
+ {
+  "id": 369,
+  "kind": "HTML",
+  "en": "<strong>Its communication buffers.</strong> These are symmetric buffers: every GPU in the EP group allocates the same buffers, and peers write directly into them over NVLink during dispatch and combine. They are sized for the largest microbatch, once for dispatch and once for combine: tokens x top-k (16) x latent width (3,584) x 2 bytes. That is 1.9 GB at 8K and 15 GB at 64K."
+ },
+ {
+  "id": 370,
+  "kind": "HTML",
+  "en": "Let's look at the total activations at the two ends of the dial:"
+ },
+ {
+  "id": 371,
+  "kind": "HTML",
+  "en": "<strong>All stash</strong> (a buffer big enough for balanced routing): every MoE layer stashes, nothing is recomputed. 683 GB."
+ },
+ {
+  "id": 372,
+  "kind": "HTML",
+  "en": "<strong>All recompute</strong> (the smallest buffer, today's default): every MoE layer recomputes, our counterpart to full remat for the routed experts, at the cost of a longer backward. 368 GB."
+ },
+ {
+  "id": 373,
+  "kind": "HTML",
+  "en": "Even stashing everything, DistMoE stashes less than PyTorch's 746 GB, scratch included; recomputing everything, the intermediates are gone entirely. The buffer size in between is a knob one can tune. We keep every MoE layer recomputing, though, and <a href=\"#sec-activations-2-1\">Section 3.2.1</a> explains why."
+ },
+ {
+  "id": 375,
+  "kind": "HTML",
+  "en": "The meta point here is that a performance model must account for the implementation details of the components that dominate it. DistMoE changes both the memory footprint and the latency of the MoE layers, the most expensive and most dynamic part of the model. Leave it out early on, and your roofline can be way off."
+ },
+ {
+  "id": 376,
+  "kind": "HTML",
+  "en": "That is our problem statement: at 8K, fit 368 GB of activations (2.9 TB at 64K) into whatever budget each parallelism config leaves."
+ },
+ {
+  "id": 377,
+  "kind": "HTML",
+  "en": "3.2 Use the Leftover Memory for Activations Effectively"
+ },
+ {
+  "id": 378,
+  "kind": "HTML",
+  "en": "Here is the general recipe I followed:"
+ },
+ {
+  "id": 379,
+  "kind": "HTML",
+  "en": "<strong>Start simple:</strong> no remat, no offload, one sequence per microbatch."
+ },
+ {
+  "id": 380,
+  "kind": "HTML",
+  "en": "<strong>If it fits</strong> (rare at this size), grow the microbatch while it still fits: under FSDP, fewer, larger microbatches mean fewer rounds of gathers and reduce-scatters."
+ },
+ {
+  "id": 381,
+  "kind": "HTML",
+  "en": "<strong>If it does not fit</strong> (our case: one 8K sequence is already more than a GPU), use two levers: rematerialization and offloading, applied greedily (<a href=\"#sec-activations-2-1\">Section 3.2.1</a>), and context or tensor parallelism, which split each sequence (<a href=\"#sec-activations-2-2\">Section 3.2.2</a>). For each CP or TP degree, find its best remat and offload setting, and let the ranking pick."
+ },
+ {
+  "id": 382,
+  "kind": "HTML",
+  "en": "Let's look at each lever in more detail."
+ },
+ {
+  "id": 383,
+  "kind": "HTML",
+  "en": "3.2.1 Rematerialization and Offloading"
+ },
+ {
+  "id": 384,
+  "kind": "HTML",
+  "en": "There are two ways to stash less, and both trade something for memory:"
+ },
+ {
+  "id": 385,
+  "kind": "HTML",
+  "en": "<strong>Rematerialization</strong> (with <a href=\"https://github.com/meta-pytorch/remat\">torch_remat</a>) does not stash a region's tensors; it recomputes them in backward, at the cost of the recompute time. We keep DistMoE's buffer at its smallest, so every MoE layer recomputes its intermediates (<a href=\"#sec-activations-1\">Section 3.1</a>). It is one buffer for the whole model, not a per-layer choice. We make this choice because, per byte, recomputing those intermediates costs less than recomputing the projections and feed-forward linears, the regions our search chooses from (below). So when memory is tight, it is better spent on keeping those."
+ },
+ {
+  "id": 386,
+  "kind": "HTML",
+  "en": "<strong>Offloading</strong> stashes them in CPU memory instead: forward copies them out, backward copies them back, over the link between the GPU and its CPU (on a GB300, the C2C link to the Grace CPU). It costs bandwidth, and it is free as long as the copies hide behind compute."
+ },
+ {
+  "id": 387,
+  "kind": "HTML",
+  "en": "<em>To go deeper on remat itself, I recommend the <a href=\"https://docs.pytorch.org/devlogs/distributed/2026-11-19-torch-remat-in-torchtitan/\">torch_remat in TorchTitan devlog</a>.</em>"
+ },
+ {
+  "id": 388,
+  "kind": "HTML",
+  "en": "This is a large search space: every layer has its own choices, and with PP every rank has its own budget. We search it greedily, one layer and one region at a time. Each layer's stash splits into four regions a policy can move:"
+ },
+ {
+  "id": 389,
+  "kind": "HTML",
+  "en": "Core attention: the attention kernel's saved state (with Ulysses CP, its all-to-all buffers too, which it stashes for backward)."
+ },
+ {
+  "id": 390,
+  "kind": "HTML",
+  "en": "The attention projections."
+ },
+ {
+  "id": 391,
+  "kind": "HTML",
+  "en": "The feed-forward linears: shared experts, router, and DistMoE's projections."
+ },
+ {
+  "id": 392,
+  "kind": "HTML",
+  "en": "DistMoE's saved inputs, which can only be offloaded, since DistMoE recomputes from them."
+ },
+ {
+  "id": 393,
+  "kind": "HTML",
+  "en": "Each region can stay on the GPU, go to CPU memory, or be recomputed. A layer's input always stays on the GPU, since every recompute starts from it. It could be offloaded too, but at long context CPU memory fills up quickly, so we leave it out to keep the search small. The greedy algorithm takes the move that adds the least time per byte it frees, and repeats until the config fits. It works within two budgets: offload can use the 172 GB of CPU memory per GPU from <a href=\"#sec-setup-2\">Section 1.2</a>, and we keep 10.7 GB of every GPU free as a margin."
+ },
+ {
+  "id": 394,
+  "kind": "HTML",
+  "en": "<em>I did not spend much time tuning this greedy algorithm, so there is likely room to improve it.</em>"
+ },
+ {
+  "id": 395,
+  "kind": "HTML",
+  "en": "The greedy's moves are coarse. Each one is a whole region of one layer, so the last move can overshoot and free far more memory than needed. When that happens, the greedy undoes earlier moves, starting with the ones whose undo saves the most time per byte, layer by layer, until the next one would no longer fit. Here is what that looks like on the third rank of PP 16 with <code>v = 2</code> at 8K, with remat only to keep the picture simple:"
+ },
+ {
+  "id": 402,
+  "kind": "HTML",
+  "en": "Activations after<span class=\"sub\">vs the 163 GB budget</span>"
+ },
+ {
+  "id": 473,
+  "kind": "HTML",
+  "en": "Up to move 11, each move takes the region that frees the most memory per second of recompute. The rank starts at 512 GB of activations, and after 11 moves it is down to 136 GB: under the 163 GB this config leaves for activations, but overshooting it by 27 GB. So buy-back undoes two earlier moves, the feed-forward linears of layers 5 and 6, and the rank ends at 161 GB, 2 GB under the budget, with 0.24 s less recompute."
+ },
+ {
+  "id": 474,
+  "kind": "HTML",
+  "en": "The figure uses remat only to keep the picture simple. Allowing offload changes it a lot, and this was the insight that was new to me: the same rank then fits in 10 moves, adds 1.37 s per update instead of 2.05 s, and puts 99 GB in CPU memory. If you are not using the C2C link for anything else, offloading removes a good part of the memory footprint for free."
+ },
+ {
+  "id": 475,
+  "kind": "HTML",
+  "en": "Offloading is free as long as it hides behind compute and fits in CPU memory, and that free budget is best spent on the bytes most expensive to recompute."
+ },
+ {
+  "id": 476,
+  "kind": "HTML",
+  "en": "So far, everything has been at 8K, where FSDP + EP 64 fits once the greedy recomputes and offloads. What happens to the same layout when each sequence gets 8x longer? Here is its GPU memory at both contexts after the greedy:"
+ },
+ {
+  "id": 488,
+  "kind": "HTML",
+  "en": "At 64K, nothing fits. After the weights and everything else, this config leaves just 39 GB for activations, and the activations start at about 3 TB. The greedy recomputes and offloads all it can, until CPU memory is full, and gets them down to 143 GB, still almost four times the space. Most of what remains, 141 GB, is the layer inputs that every recompute starts from, and with CPU memory already full, they cannot be offloaded either. Is there another lever? Yes: context and tensor parallelism."
+ },
+ {
+  "id": 489,
+  "kind": "HTML",
+  "en": "3.2.2 Shrinking Activations with Context and Tensor Parallelism"
+ },
+ {
+  "id": 490,
+  "kind": "HTML",
+  "en": "We saw earlier how TP shards the dense weights. Let's now look at what it does to the activations. In pretraining, TP usually comes with <em>sequence parallelism</em> (SP): the TP ranks share one microbatch, each keeps a shard of it for the ops outside the TP GEMMs (norms, residual adds), and an all-gather or reduce-scatter sits around each TP GEMM. So TP also cuts the activation memory, roughly by the same degree."
+ }
+]

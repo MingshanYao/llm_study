@@ -1,0 +1,452 @@
+[
+ {
+  "id": 1196,
+  "kind": "HTML",
+  "en": "We model communication in two parts: how long each collective takes on its own, and how much a collective and the compute it overlaps slow each other down. For both, small benchmarks on a cluster measure what NVLink and InfiniBand actually deliver, and those numbers feed the rankings."
+ },
+ {
+  "id": 1197,
+  "kind": "HTML",
+  "en": "4.2.1 Estimating a Collective's Time"
+ },
+ {
+  "id": 1198,
+  "kind": "HTML",
+  "en": "Let's look at our cluster from the network's point of view."
+ },
+ {
+  "id": 1199,
+  "kind": "HTML",
+  "en": "Its 512 GPUs form 8 NVL domains of 64. Inside a domain, every GPU reaches every other over NVLink. Between domains, traffic leaves through NICs into an InfiniBand (IB) fabric. Each GPU has two NICs of 50 GB/s per direction. To keep things simple, we combine them into one 100 GB/s NIC per GPU. An NVL domain has 64 of these links, sending 6.4 TB/s into the IB fabric when they all run together."
+ },
+ {
+  "id": 1200,
+  "kind": "HTML",
+  "en": "To see how to estimate a collective's time, let's take an all-gather. For our workload NCCL runs it as a ring: the ranks form a loop, and at every step each rank passes one share to the next, all at once. After <i>n</i> − 1 steps every rank holds every share:"
+ },
+ {
+  "id": 1201,
+  "kind": "HTML",
+  "en": "↻ Replay"
+ },
+ {
+  "id": 1202,
+  "kind": "HTML",
+  "en": "However, this view is simplified. Two details matter for timing it correctly."
+ },
+ {
+  "id": 1203,
+  "kind": "HTML",
+  "en": "<strong>Detail 1: many rings at once.</strong> One ring cannot fill NVLink or InfiniBand, so NCCL runs many rings at once, called channels. It splits each rank's data into chunks, one per channel, and each channel is its own ring through every GPU of the group."
+ },
+ {
+  "id": 1204,
+  "kind": "HTML",
+  "en": "The catch: each channel is driven by one thread block pinned to one SM. NCCL typically runs 32 channels, so an all-gather occupies 32 of the GPU's 152 SMs. This is what slows down the compute it overlaps (<a href=\"#sec-latency-2-2\">Section 4.2.2</a>)."
+ },
+ {
+  "id": 1205,
+  "kind": "HTML",
+  "en": "<strong>Detail 2: who is the bottleneck, NVLink or InfiniBand?</strong> Before this study I assumed InfiniBand, since one NIC is slower than NVLink. But what matters is the total NIC bandwidth a group can use, not one NIC's."
+ },
+ {
+  "id": 1206,
+  "kind": "HTML",
+  "en": "Our FSDP 512 + EP 64 config shows both cases. Its dense weights are sharded over all 512 GPUs, so their FSDP group has 64 GPUs in every NVL domain, and all 64 of the domain's NICs carry data to the other domains: 6,400 GB/s of InfiniBand against NVLink's few hundred GB/s (up to about 640 GB/s for large messages). The slowest link sets the pace, so here NVLink is the bottleneck."
+ },
+ {
+  "id": 1207,
+  "kind": "HTML",
+  "en": "The experts are different. After EP each GPU holds 14 experts, and FSDP shards them over 8 GPUs, one in each NVL domain. That ring has no NVLink hop at all and leaves each domain through a single NIC: 100 GB/s on paper, about 82 GB/s measured, well below NVLink. Here InfiniBand is the bottleneck."
+ },
+ {
+  "id": 1208,
+  "kind": "HTML",
+  "en": "So although EP makes the expert shard smaller, it takes longer to gather. Per layer and microbatch at FSDP 512 and 8K, with the bandwidths we measured on GB300 (<a href=\"#sec-methodology-1\">Appendix A.1</a>):"
+ },
+ {
+  "id": 1209,
+  "kind": "HTML",
+  "en": "Per layer and microbatch"
+ },
+ {
+  "id": 1210,
+  "kind": "HTML",
+  "en": "Received per GPU"
+ },
+ {
+  "id": 1211,
+  "kind": "HTML",
+  "en": "NICs per NVL domain"
+ },
+ {
+  "id": 1212,
+  "kind": "HTML",
+  "en": "All-gather"
+ },
+ {
+  "id": 1215,
+  "kind": "HTML",
+  "en": "64: NVLink speed"
+ },
+ {
+  "id": 1217,
+  "kind": "HTML",
+  "en": "Expert shard"
+ },
+ {
+  "id": 1219,
+  "kind": "HTML",
+  "en": "1: about 82 GB/s"
+ },
+ {
+  "id": 1221,
+  "kind": "HTML",
+  "en": "So a ring's bandwidth across NVL domains is the smaller of NVLink's and the NICs it can use. With <i>k</i> GPUs of the group in each NVL domain, it gets <i>k</i> NICs there:"
+ },
+ {
+  "id": 1222,
+  "kind": "HTML",
+  "en": "Bandwidth"
+ },
+ {
+  "id": 1223,
+  "kind": "HTML",
+  "en": "min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × one NIC)"
+ },
+ {
+  "id": 1224,
+  "kind": "HTML",
+  "en": "<i>k</i>: number of GPUs of the FSDP group in each NVL domain"
+ },
+ {
+  "id": 1225,
+  "kind": "HTML",
+  "en": "Across NVL domains, bandwidth is set by how many NICs carry the traffic. With EP, the FSDP-sharded experts have very few NICs for their FSDP collectives, so InfiniBand bounds them. The dense weights are sharded across all NVL domains, with many NICs for their collectives, so NVLink is the slower link."
+ },
+ {
+  "id": 1226,
+  "kind": "HTML",
+  "en": "So the model times an all-gather, and a reduce-scatter, which runs the same ring, as:"
+ },
+ {
+  "id": 1228,
+  "kind": "HTML",
+  "en": "number of GPUs in the group"
+ },
+ {
+  "id": 1229,
+  "kind": "HTML",
+  "en": "FSDP 512: 512 / TP for dense weights, 8 for an expert shard"
+ },
+ {
+  "id": 1231,
+  "kind": "HTML",
+  "en": "number of GPUs of the group in each NVL domain"
+ },
+ {
+  "id": 1232,
+  "kind": "HTML",
+  "en": "so the NICs it has there: 64 / TP for dense weights, 1 for an expert shard; a group inside one NVL domain (TP, CP, FSDP within a PP stage) has no NIC term: NVLink alone"
+ },
+ {
+  "id": 1233,
+  "kind": "HTML",
+  "en": "<i>eff</i>"
+ },
+ {
+  "id": 1234,
+  "kind": "HTML",
+  "en": "0.92 for <i>k</i> &gt; 1, 0.82 for <i>k</i> = 1"
+ },
+ {
+  "id": 1235,
+  "kind": "HTML",
+  "en": "InfiniBand only: the fraction of a NIC's line rate the ring reaches, as measured"
+ },
+ {
+  "id": 1236,
+  "kind": "HTML",
+  "en": "<i>NVLink</i><sub>observed</sub>"
+ },
+ {
+  "id": 1237,
+  "kind": "HTML",
+  "en": "NCCL's measured all-gather bandwidth at the message size"
+ },
+ {
+  "id": 1238,
+  "kind": "HTML",
+  "en": "from about 400 GB/s at 64 MB to about 640 GB/s at 2 GB; observed, so NCCL's efficiency is already in it (no <i>eff</i>)"
+ },
+ {
+  "id": 1239,
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>moved</sub>"
+ },
+ {
+  "id": 1240,
+  "kind": "HTML",
+  "en": "bytes × (<i>n</i> − 1) / <i>n</i>"
+ },
+ {
+  "id": 1241,
+  "kind": "HTML",
+  "en": "what each GPU receives (all-gather) or sends (reduce-scatter): the whole tensor but its own share"
+ },
+ {
+  "id": 1242,
+  "kind": "HTML",
+  "en": "<i>t</i><sub>comm</sub>"
+ },
+ {
+  "id": 1243,
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>moved</sub> / min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × 100 GB/s × <i>eff</i>)"
+ },
+ {
+  "id": 1244,
+  "kind": "HTML",
+  "en": "the moved bytes over the slower of NVLink and the group's NICs"
+ },
+ {
+  "id": 1245,
+  "kind": "HTML",
+  "en": "A reduce-scatter also does the reduction, which can make it somewhat slower than an all-gather; we skip that for simplicity."
+ },
+ {
+  "id": 1246,
+  "kind": "HTML",
+  "en": "Here is how each parallelism's communication maps onto it."
+ },
+ {
+  "id": 1247,
+  "kind": "HTML",
+  "en": "<strong>FSDP</strong> is the case above."
+ },
+ {
+  "id": 1248,
+  "kind": "HTML",
+  "en": "<strong>TP</strong>'s collectives are all-gathers and reduce-scatters too, so the same formula covers them. Its group stays inside an NVL domain, so only NVLink counts. As for FSDP, NCCL's NVLink bandwidth depends on the message size, so we measured it over a range of sizes and read it at each collective's size."
+ },
+ {
+  "id": 1249,
+  "kind": "HTML",
+  "en": "<strong>CP</strong>'s collectives also stay inside an NVL domain: MLA's all-to-alls and KDA's recurrent state passed between ranks. We take the bytes each moves over the measured NVLink bandwidth at that size."
+ },
+ {
+  "id": 1250,
+  "kind": "HTML",
+  "en": "<strong>PP</strong> sends each hop from one GPU to one GPU, through one NIC, and we measured it at 90% of the NIC's line rate. <a href=\"#sec-latency-3\">Section 4.3</a> covers what a hop carries."
+ },
+ {
+  "id": 1251,
+  "kind": "HTML",
+  "en": "<strong>EP</strong> needs a little more work, because of how DistMoE works. DistMoE overlaps compute and communication at a fine grain inside a persistent kernel: it moves tokens with loads and stores into the other GPUs' memory, not with an NCCL collective. Our compute model runs DistMoE with the fake PG, where those peer loads and stores become reads and writes to local HBM. So we time EP's dispatch and combine in three steps:"
+ },
+ {
+  "id": 1252,
+  "kind": "HTML",
+  "en": "Compute the bytes that dispatch and combine move under balanced routing."
+ },
+ {
+  "id": 1253,
+  "kind": "HTML",
+  "en": "From DistMoE's activation budget, find how many layers recompute, and so how many dispatches and combines run again."
+ },
+ {
+  "id": 1254,
+  "kind": "HTML",
+  "en": "Divide the bytes by NVLink's bandwidth, about 900 GB/s per direction. (Not NCCL's measured bandwidth: these are DistMoE's own loads and stores.) The fake runs already moved the same bytes through local HBM, so we subtract that time to remove the bias."
+ },
+ {
+  "id": 1255,
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>out</sub>"
+ },
+ {
+  "id": 1257,
+  "kind": "HTML",
+  "en": "each token goes to 16 experts, sent in the 3,584-wide latent in bf16; with balanced routing, (EP − 1) / EP of the rows go to other GPUs"
+ },
+ {
+  "id": 1258,
+  "kind": "HTML",
+  "en": "<i>t</i><sub>dir</sub>"
+ },
+ {
+  "id": 1259,
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>out</sub> / <i>NVLink</i><sub>peak</sub> − <i>bytes</i><sub>out</sub> / HBM"
+ },
+ {
+  "id": 1260,
+  "kind": "HTML",
+  "en": "one direction (dispatch or combine). <i>NVLink</i><sub>peak</sub>: 900 GB/s per direction, since DistMoE moves tokens with its own loads and stores, not NCCL; HBM: 8 TB/s, where the fake PG runs already moved them"
+ },
+ {
+  "id": 1261,
+  "kind": "HTML",
+  "en": "<i>passes</i>"
+ },
+ {
+  "id": 1262,
+  "kind": "HTML",
+  "en": "2 + the share of MoE layers that recompute"
+ },
+ {
+  "id": 1263,
+  "kind": "HTML",
+  "en": "forward and backward, plus DistMoE's recompute in the layers whose intermediates are not kept"
+ },
+ {
+  "id": 1265,
+  "kind": "HTML",
+  "en": "2 × <i>passes</i> × <i>t</i><sub>dir</sub>"
+ },
+ {
+  "id": 1266,
+  "kind": "HTML",
+  "en": "dispatch and combine, per MoE layer and microbatch"
+ },
+ {
+  "id": 1267,
+  "kind": "HTML",
+  "en": "At 8K with FSDP 512 + EP 64:"
+ },
+ {
+  "id": 1268,
+  "kind": "HTML",
+  "en": "<strong>Bytes:</strong> 8,192 x 16 x 3,584 x 2 B = 0.94 GB per MoE layer and microbatch, of which 0.92 GB leave the GPU."
+ },
+ {
+  "id": 1269,
+  "kind": "HTML",
+  "en": "<strong>Time:</strong> 0.92 GB takes 1.03 ms over NVLink and 0.12 ms in HBM: 0.91 ms more, per direction."
+ },
+ {
+  "id": 1270,
+  "kind": "HTML",
+  "en": "<strong>Passes:</strong> dispatch and combine, in the forward, the backward, and DistMoE's recompute: 6 x 0.91 = 5.5 ms per MoE layer and microbatch."
+ },
+ {
+  "id": 1271,
+  "kind": "HTML",
+  "en": "<strong>Per step:</strong> 92 MoE layers x 8 microbatches x 5.5 ms = <strong>4.0 s</strong>. Our runs quantize the tokens to MXFP8 before dispatching them, which halves the dispatch's bytes (the combine stays bf16): about 3.4 s."
+ },
+ {
+  "id": 1272,
+  "kind": "HTML",
+  "en": "An EP group larger than an NVL domain sends part of its dispatch and combine over InfiniBand, where it gets slow. So at PP 4, whose stages have 128 GPUs, we keep EP at 64."
+ },
+ {
+  "id": 1273,
+  "kind": "HTML",
+  "en": "That covers how we estimate each collective's time on its own."
+ },
+ {
+  "id": 1274,
+  "kind": "HTML",
+  "en": "4.2.2 Overlap Is Not Free"
+ },
+ {
+  "id": 1275,
+  "kind": "HTML",
+  "en": "Training frameworks try hard to hide communication behind compute. But hidden does not mean free. As the all-gather example showed, a collective occupies SMs, which slows down the compute it overlaps, and the collective slows down too. We measured both on 16 GPUs connected by NVLink (<a href=\"#sec-methodology-1\">Appendix A.1</a>), overlapping each collective with a GEMM or a memory-bound kernel:"
+ },
+ {
+  "id": 1276,
+  "kind": "HTML",
+  "en": "1 GB collective"
+ },
+ {
+  "id": 1277,
+  "kind": "HTML",
+  "en": "Bus bandwidth alone"
+ },
+ {
+  "id": 1279,
+  "kind": "HTML",
+  "en": "GEMM slowdown"
+ },
+ {
+  "id": 1280,
+  "kind": "HTML",
+  "en": "Memory-bound slowdown"
+ },
+ {
+  "id": 1281,
+  "kind": "HTML",
+  "en": "Collective slowdown"
+ },
+ {
+  "id": 1286,
+  "kind": "HTML",
+  "en": "Reduce-scatter"
+ },
+ {
+  "id": 1290,
+  "kind": "HTML",
+  "en": "All-to-all"
+ },
+ {
+  "id": 1294,
+  "kind": "HTML",
+  "en": "<strong>The slowdown follows the collective's share of the SMs.</strong> NCCL runs 32 channels (21% of the GPU's 152 SMs), and both the GEMM and the memory-bound kernel run about 1.3x slower while a collective is active. This is close to the 1 / (1 - 0.21) = 1.27 that losing those SMs alone predicts."
+ },
+ {
+  "id": 1295,
+  "kind": "HTML",
+  "en": "<strong>The collective slows down as well</strong>, 1.4-2.2x when it shares the GPU with compute. A collective that looks hidden by its solo time may not be."
+ },
+ {
+  "id": 1296,
+  "kind": "HTML",
+  "en": "So an overlapped collective costs two penalties. We model them as follows. With <i>t</i><sub>comm</sub> the collective's time alone, <i>t</i><sub>compute</sub> the time alone of the compute it hides behind, and the measured slowdowns (compute 1.3x; collective 1.6x, the middle of the all-gather's and reduce-scatter's, the collectives FSDP runs):"
+ },
+ {
+  "id": 1297,
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub>"
+ },
+ {
+  "id": 1298,
+  "kind": "HTML",
+  "en": "min(1.6 × <i>t</i><sub>comm</sub>, 1.3 × <i>t</i><sub>compute</sub>)"
+ },
+ {
+  "id": 1299,
+  "kind": "HTML",
+  "en": "wall time the two run together, both slowed down"
+ },
+ {
+  "id": 1300,
+  "kind": "HTML",
+  "en": "Compute penalty"
+ },
+ {
+  "id": 1301,
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.3"
+ },
+ {
+  "id": 1302,
+  "kind": "HTML",
+  "en": "the extra time the overlapped compute took"
+ },
+ {
+  "id": 1303,
+  "kind": "HTML",
+  "en": "Collective penalty"
+ },
+ {
+  "id": 1304,
+  "kind": "HTML",
+  "en": "max(0, <i>t</i><sub>comm</sub> − <i>T</i><sub>overlap</sub> / 1.6) − max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>)"
+ },
+ {
+  "id": 1305,
+  "kind": "HTML",
+  "en": "what is left of the collective after the compute ends, beyond what would be exposed anyway"
+ }
+]

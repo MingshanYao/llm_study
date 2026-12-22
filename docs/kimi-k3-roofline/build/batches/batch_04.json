@@ -1,0 +1,452 @@
+[
+ {
+  "id": 1306,
+  "kind": "HTML",
+  "en": "<strong>Compute penalty</strong>: the compute runs 1.3x slower while the collective runs alongside it."
+ },
+ {
+  "id": 1307,
+  "kind": "HTML",
+  "en": "<strong>Collective penalty</strong>: the collective runs 1.6x slower while it overlaps. That is free as long as it still finishes within the compute (itself stretched 1.3x). Otherwise its remainder runs afterwards, alone and at full speed. The last term, max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>), would be exposed even without any slowdown, so the model counts it as plain exposed time."
+ },
+ {
+  "id": 1308,
+  "kind": "HTML",
+  "en": "Two examples:"
+ },
+ {
+  "id": 1309,
+  "kind": "HTML",
+  "en": "<i>t</i><sub>compute</sub>"
+ },
+ {
+  "id": 1320,
+  "kind": "HTML",
+  "en": "In the first, the collective finishes at 1.6 ms, when the compute has done 1.23 ms of its work (0.37 ms of penalty). In the second, the compute finishes first, at 13 ms; the collective has done 8.13 ms of its work by then, and its last 1.88 ms run alone."
+ },
+ {
+  "id": 1321,
+  "kind": "HTML",
+  "en": "<strong>Across NVL domains</strong>, we ran the same experiment with FSDP's collectives and saw similar slowdowns (about 1.3x on the compute, 1.7x on the collective), so the same formulas hold."
+ },
+ {
+  "id": 1322,
+  "kind": "HTML",
+  "en": "FSDP's expert shard is the exception. Its group has one GPU per NVL domain, so it runs on one NIC, and NCCL uses only 1 (all-gather) to 8 (reduce-scatter) SMs for it. Measured with one GPU per host, the compute slows down about 1.1x and the collective about 1.2x. The model weights the two sets of slowdowns by each part's share of FSDP's communication time; at FSDP 512, the expert shard is 84% of it."
+ },
+ {
+  "id": 1323,
+  "kind": "HTML",
+  "en": "<strong>PP's hops</strong> cost less. The NIC moves the data itself, so NCCL takes one SM per side, and GEMMs on both the sending and the receiving GPU slow down about 1.1x (memory-bound work barely at all; we charge 1.1x on all of it):"
+ },
+ {
+  "id": 1325,
+  "kind": "HTML",
+  "en": "bytes / (0.9 × 100 GB/s) = bytes / 90 GB/s"
+ },
+ {
+  "id": 1326,
+  "kind": "HTML",
+  "en": "a hop's time: one GB200 NIC at 90% of its line rate, as measured"
+ },
+ {
+  "id": 1327,
+  "kind": "HTML",
+  "en": "min(<i>t</i><sub>hop</sub>, 1.1 × <i>t</i><sub>compute</sub>)"
+ },
+ {
+  "id": 1328,
+  "kind": "HTML",
+  "en": "the hop's time, whenever the GPU has compute to run"
+ },
+ {
+  "id": 1329,
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.1"
+ },
+ {
+  "id": 1330,
+  "kind": "HTML",
+  "en": "on the sending and the receiving GPU alike"
+ },
+ {
+  "id": 1331,
+  "kind": "HTML",
+  "en": "TP and CP are charged the way TorchTitan runs them: TP with its eager async TP linears (<code>AsyncTensorParallelTransform</code>), which overlap three of TP's four collectives per layer with their GEMMs, and CP exposed, since Ulysses' all-to-alls run in sequence with attention."
+ },
+ {
+  "id": 1332,
+  "kind": "HTML",
+  "en": "Hiding a collective is not free. While it overlaps compute, both run slower: the compute by up to 1.3x, the collective by 1.4-2.2x in our measurements."
+ },
+ {
+  "id": 1333,
+  "kind": "HTML",
+  "en": "4.3 Pipelines: Hops and Schedules"
+ },
+ {
+  "id": 1334,
+  "kind": "HTML",
+  "en": "So far we know how to model compute and collectives, but there is one more piece to the puzzle: pipeline parallelism. PP brings its own overheads, and they depend on the schedule, so we model them per schedule."
+ },
+ {
+  "id": 1336,
+  "kind": "HTML",
+  "en": "We look at the two schedules TorchTitan has: <strong>plain 1F1B</strong>, which alternates one forward and one backward per stage, and <strong>interleaved 1F1B</strong>, which splits each stage into <code>v</code> chunks so more work is in flight."
+ },
+ {
+  "id": 1337,
+  "kind": "HTML",
+  "en": "Let's formalize it. We have <code>P</code> equal stages and <code>M</code> microbatches in total; <code>t</code> is one stage's forward and backward for one microbatch, and <code>h</code> is one hop. Equal stages are just for simplicity: the model itself simulates each config's real schedule, with uneven stages and each hop's own bytes."
+ },
+ {
+  "id": 1338,
+  "kind": "HTML",
+  "en": "Broadly, a PP step has three phases:"
+ },
+ {
+  "id": 1339,
+  "kind": "HTML",
+  "en": "<strong>Warmup:</strong> fill the pipeline. Later ranks sit idle while they wait for the first microbatch to arrive."
+ },
+ {
+  "id": 1340,
+  "kind": "HTML",
+  "en": "<strong>Steady state:</strong> every stage has work lined up. The schedule decides how many microbatches are in flight, and runs forwards and backwards to keep the pipeline busy."
+ },
+ {
+  "id": 1341,
+  "kind": "HTML",
+  "en": "<strong>Cooldown:</strong> drain the pipeline once all <code>M</code> microbatches are scheduled."
+ },
+ {
+  "id": 1342,
+  "kind": "HTML",
+  "en": "Warmup and cooldown have natural bubbles, because some ranks are waiting. In the steady state, the schedule and how uneven the stages are decide how big the bubbles get."
+ },
+ {
+  "id": 1343,
+  "kind": "HTML",
+  "en": "The hops matter too. With plain 1F1B a hop can be fully exposed: a stage waits for its input to arrive (the hatched gaps in the first figure). Interleaved 1F1B has enough work in flight to hide the hops:"
+ },
+ {
+  "id": 1357,
+  "kind": "HTML",
+  "en": "<strong>Adding it up</strong>, the step has four parts (they match the schedule simulation exactly for equal stages; <a href=\"#sec-methodology-2\">Appendix A.2</a> shows why the hops behave this way):"
+ },
+ {
+  "id": 1358,
+  "kind": "HTML",
+  "en": "Part of the step"
+ },
+ {
+  "id": 1359,
+  "kind": "HTML",
+  "en": "Plain 1F1B"
+ },
+ {
+  "id": 1360,
+  "kind": "HTML",
+  "en": "Time"
+ },
+ {
+  "id": 1362,
+  "kind": "HTML",
+  "en": "<b>Work</b><br><span class=\"sub\">every microbatch's forward and backward</span>"
+ },
+ {
+  "id": 1365,
+  "kind": "HTML",
+  "en": "<b>Warmup and cooldown</b><br><span class=\"sub\">stages idle while the pipeline fills and drains</span>"
+ },
+ {
+  "id": 1369,
+  "kind": "HTML",
+  "en": "<b>Hops, steady state</b><br><span class=\"sub\">stages waiting for hops between warmup and cooldown</span>"
+ },
+ {
+  "id": 1371,
+  "kind": "HTML",
+  "en": "<b>Hops, fill and drain</b><br><span class=\"sub\">hops while the pipeline fills and drains</span>"
+ },
+ {
+  "id": 1375,
+  "kind": "HTML",
+  "en": "the sum"
+ },
+ {
+  "id": 1378,
+  "kind": "HTML",
+  "en": "Time for the timelines above: <i>P</i> = 4, <i>M</i> = 8, <i>t</i> = 3, <i>h</i> = 0.5, <i>v</i> = 2"
+ },
+ {
+  "id": 1379,
+  "kind": "HTML",
+  "en": "Interleaving shrinks the warmup and cooldown by <code>v</code>, and turns the hops from a cost every microbatch pays into one paid once."
+ },
+ {
+  "id": 1380,
+  "kind": "HTML",
+  "en": "4.3.2 What a Hop Carries: Attention Residuals"
+ },
+ {
+  "id": 1381,
+  "kind": "HTML",
+  "en": "In general, a hop carries the hidden state. Kimi K3 also has attention residuals (<a href=\"#sec-setup\">Section 1</a>), and they interact with PP in an interesting way: a stage needs the blocks of every stage before it, so later stages need much more input data than earlier ones. TorchTitan handles this differently for the two schedules:"
+ },
+ {
+  "id": 1382,
+  "kind": "HTML",
+  "en": "<strong>chain</strong> (plain 1F1B): the naive way. Every hop carries the hidden state and the whole block stack so far, so hops grow along the pipeline. At PP 8, the hop into the last stage carries nearly three times the bytes of the hop into the second."
+ },
+ {
+  "id": 1383,
+  "kind": "HTML",
+  "en": "<strong>cache</strong> (interleaved 1F1B): conceptually, each rank stores the attention-residual blocks it has seen so far. A rank comes back for later chunks of the same microbatch, so it keeps the blocks it already received, and a hop carries only the hidden state and the blocks the receiver has not seen."
+ },
+ {
+  "id": 1384,
+  "kind": "HTML",
+  "en": "Above each forward hop: what it carries; <b>h</b> is the hidden state, colored squares are attention-residual blocks (E: the embedding). The backward mirrors each, with gradients."
+ },
+ {
+  "id": 1385,
+  "kind": "HTML",
+  "en": "Since stages send less, cache lowers the hop overhead, as we will see in <a href=\"#sec-ranking-3\">Section 5.3</a>."
+ },
+ {
+  "id": 1386,
+  "kind": "HTML",
+  "en": "4.4 Assembling the Step Time"
+ },
+ {
+  "id": 1387,
+  "kind": "HTML",
+  "en": "We have the foundation: compute latency, communication latency and the pipeline overhead. Now let's glue these pieces together to estimate the step time."
+ },
+ {
+  "id": 1388,
+  "kind": "HTML",
+  "en": "The main piece is overlapping compute and communication wherever possible, and each parallelism has a different window to hide in:"
+ },
+ {
+  "id": 1389,
+  "kind": "HTML",
+  "en": "Parallelism"
+ },
+ {
+  "id": 1391,
+  "kind": "HTML",
+  "en": "Link"
+ },
+ {
+  "id": 1392,
+  "kind": "HTML",
+  "en": "Hides behind"
+ },
+ {
+  "id": 1394,
+  "kind": "HTML",
+  "en": "all-gather of each layer's weights (forward, backward), reduce-scatter of its gradients (backward)"
+ },
+ {
+  "id": 1395,
+  "kind": "HTML",
+  "en": "NVLink within a PP stage; NVLink and InfiniBand without PP"
+ },
+ {
+  "id": 1396,
+  "kind": "HTML",
+  "en": "the adjacent layer's compute (one layer ahead)"
+ },
+ {
+  "id": 1398,
+  "kind": "HTML",
+  "en": "token dispatch and combine, per MoE layer"
+ },
+ {
+  "id": 1399,
+  "kind": "HTML",
+  "en": "NVLink (EP 64 fits in one NVL domain)"
+ },
+ {
+  "id": 1400,
+  "kind": "HTML",
+  "en": "the routed experts, inside DistMoE's kernels (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>)"
+ },
+ {
+  "id": 1402,
+  "kind": "HTML",
+  "en": "all-gather before the sharded linears, reduce-scatter after"
+ },
+ {
+  "id": 1404,
+  "kind": "HTML",
+  "en": "their GEMMs (async TP), except the gather before the attention projections"
+ },
+ {
+  "id": 1406,
+  "kind": "HTML",
+  "en": "MLA: Ulysses all-to-alls; KDA: recurrent state"
+ },
+ {
+  "id": 1407,
+  "kind": "HTML",
+  "en": "nothing: attention waits for them"
+ },
+ {
+  "id": 1409,
+  "kind": "HTML",
+  "en": "hidden state and AttnRes blocks between stages"
+ },
+ {
+  "id": 1411,
+  "kind": "HTML",
+  "en": "other chunks' work when interleaved; exposed under 1F1B (<a href=\"#sec-latency-3\">Section 4.3</a>)"
+ },
+ {
+  "id": 1412,
+  "kind": "HTML",
+  "en": "Our step model uses this table to work out how much of each collective is exposed, and charges the overlap penalties of <a href=\"#sec-latency-2-2\">Section 4.2.2</a> on the rest. Then:"
+ },
+ {
+  "id": 1413,
+  "kind": "HTML",
+  "en": "<strong>Without PP</strong> (FSDP 512 + EP 64), the step is one microbatch's time through all 93 layers, times the number of microbatches."
+ },
+ {
+  "id": 1414,
+  "kind": "HTML",
+  "en": "<strong>With PP</strong>, the schedule simulation of <a href=\"#sec-latency-3\">Section 4.3</a> builds the step from each chunk's time and each hop. ZeRO-1 adds the stage's all-gather and reduce-scatter once per step."
+ },
+ {
+  "id": 1415,
+  "kind": "HTML",
+  "en": "Every config then runs the optimizer step (<a href=\"#sec-latency-1-3\">Section 4.1.3</a>)."
+ },
+ {
+  "id": 1416,
+  "kind": "HTML",
+  "en": "Each config also runs the remat and offload settings it picked in <a href=\"#sec-activations-3\">Section 3.3</a>, so the compute model charges what those recompute and offload cost."
+ },
+ {
+  "id": 1417,
+  "kind": "HTML",
+  "en": "5. Ranking"
+ },
+ {
+  "id": 1419,
+  "kind": "HTML",
+  "en": "And finally, without further ado: these are the configs of <a href=\"#sec-activations-3\">Section 3.3</a> that fit in memory, ranked by the step time the performance model predicts (<a href=\"#sec-latency\">Section 4</a>), at 32M tokens per update. For PP, each bar shows the rank that sets the pace. Hover a row for its numbers, or click it to pin them (Unpin or Esc releases). The toggle at the top right switches to 64K."
+ },
+ {
+  "id": 1421,
+  "kind": "HTML",
+  "en": "All"
+ },
+ {
+  "id": 1428,
+  "kind": "HTML",
+  "en": "Exposed FSDP"
+ },
+ {
+  "id": 1429,
+  "kind": "HTML",
+  "en": "Exposed TP + CP"
+ },
+ {
+  "id": 1430,
+  "kind": "HTML",
+  "en": "Bubble"
+ },
+ {
+  "id": 1457,
+  "kind": "TXT",
+  "en": "Memory of the budget"
+ },
+ {
+  "id": 1494,
+  "kind": "HTML",
+  "en": "All configs as a table"
+ },
+ {
+  "id": 1876,
+  "kind": "HTML",
+  "en": "First, the winners:"
+ },
+ {
+  "id": 1877,
+  "kind": "HTML",
+  "en": "<strong>At 8K, interleaved PP 8 leads</strong>: <code>v = 4</code> at 33.2 s (1,972 tokens per second per GPU), with <code>v = 2</code> 0.3 s behind. PP 4 follows closely behind. FSDP 512 with two sequences per microbatch is 3.0 s behind (36.2 s), but with one sequence it falls to 46.6 s, and a TP or CP split makes FSDP far slower still."
+ },
+ {
+  "id": 1878,
+  "kind": "HTML",
+  "en": "<strong>At 64K, FSDP 256 with TP 2 wins</strong> (43.8 s, 1,495 tokens per second per GPU): 3.1 s ahead of the best PP config and 3.6 s ahead of FSDP 256 with CP 2."
+ },
+ {
+  "id": 1879,
+  "kind": "HTML",
+  "en": "Let's look deeper into these rankings, and see whether what we learned explains them."
+ },
+ {
+  "id": 1880,
+  "kind": "HTML",
+  "en": "5.1 The FSDP Conundrum: Behind at 8K, Ahead at 64K"
+ },
+ {
+  "id": 1881,
+  "kind": "HTML",
+  "en": "At 8K, FSDP 512 with one sequence per microbatch takes 46.6 s, 13.4 s behind the leader, and even with two sequences per microbatch it is 3.0 s behind (click the FSDP + EP 64 family to see only the FSDP configs). Why?"
+ },
+ {
+  "id": 1882,
+  "kind": "HTML",
+  "en": "<strong>Overlap is not free.</strong> FSDP's collectives take about as long as each layer's compute, so they almost hide behind it, but they slow it down nearly the whole time: 7.4 s of slowdown and 4.3 s exposed. Weight prep adds 3.8 s: FSDP repeats it every microbatch, while ZeRO-1 does it once per step."
+ },
+ {
+  "id": 1883,
+  "kind": "HTML",
+  "en": "<strong>Two sequences per microbatch</strong> cut all of that by half or more (2.5 s of slowdown, nothing exposed, 1.9 s of weight prep), and FSDP 512 comes within 3.0 s of the leader."
+ },
+ {
+  "id": 1884,
+  "kind": "HTML",
+  "en": "<strong>CP and TP make it much worse.</strong> They multiply the microbatches: each one has less compute but the same FSDP communication and weight prep, so 30 to 90 s of FSDP's communication is exposed."
+ },
+ {
+  "id": 1885,
+  "kind": "HTML",
+  "en": "At 64K, FSDP wins because <strong>the step is just two microbatches</strong> (it has TP=2). FSDP gathers each layer twice per step, and the long sequence gives it plenty of compute to hide behind. What is left is 0.7 s of weight prep and 1.1 s of overlap slowdown. PP, on the other hand, now needs CP to fit (<a href=\"#sec-activations-3\">Section 3.3</a>), and the best PP configs use CP 8 or 16, which costs more than FSDP's overheads. Additionally, PP has to pay its bubble overhead."
+ },
+ {
+  "id": 1886,
+  "kind": "HTML",
+  "en": "5.2 Why PP 8 Wins"
+ },
+ {
+  "id": 1887,
+  "kind": "HTML",
+  "en": "<strong>PP 8 vs PP 16.</strong> At the same split and schedule, PP 16 is slower every time: 34.4 s against 33.5 s at 8K (<code>v = 2</code>), 50.0 s against 49.1 s at 64K (<code>v = 2</code>, CP 8). Two reasons:"
+ },
+ {
+  "id": 1888,
+  "kind": "HTML",
+  "en": "<strong>Stage imbalance.</strong> With PP 16, each stage has only 6 layers. The first layer, Kimi K3's only dense one, costs about a quarter more than an MoE layer, and with stages this small it is hard to balance out. The slowest stage sets the pace and the others wait, which adds to the bubble."
+ },
+ {
+  "id": 1889,
+  "kind": "HTML",
+  "en": "<strong>Twice the hops.</strong> A microbatch crosses twice as many stage boundaries: at 8K with <code>v = 2</code>, PP 16's hops cost 0.7 s against PP 8's 0.3 s."
+ },
+ {
+  "id": 1890,
+  "kind": "HTML",
+  "en": "PP 16's one advantage, half the layers per stage, frees too little memory to matter: twice the microbatches in flight cancel most of it."
+ },
+ {
+  "id": 1891,
+  "kind": "HTML",
+  "en": "<strong>And PP 4?</strong> It is close behind at 8K (34.0 s at <code>v = 4</code>). It holds twice the layers per stage, so it has to recompute more (5.1 s against PP 8's 4.6 s), and ZeRO-1's once-per-step gather and reduce-scatter cost more over 128 GPUs. It keeps EP at 64: an EP group over the whole 128-GPU stage would span two NVL domains and send half of DistMoE's traffic over InfiniBand (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>)."
+ }
+]

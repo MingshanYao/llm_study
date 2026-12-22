@@ -1,0 +1,452 @@
+[
+ {
+  "id": 1,
+  "kind": "HTML",
+  "en": "What Is the Fastest Way to Train Kimi K3 on 512 GB300s?"
+ },
+ {
+  "id": 2,
+  "kind": "HTML",
+  "en": "<time datetime=\"2026-11-03\">November 3, 2026</time> · Updated <time datetime=\"2026-12-09\">December 9, 2026</time>"
+ },
+ {
+  "id": 6,
+  "kind": "HTML",
+  "en": "This is a question that we, the TorchTitan team, had to answer recently. GPU clusters (even 512 GB300s) are exorbitantly expensive, so before a hero run, how do you gain confidence that the parallelism config (how you shard your model) you picked is performant? And how do you know what you left on the table? The answer: a performance model, built from first principles, and a playbook for using it."
+ },
+ {
+  "id": 7,
+  "kind": "HTML",
+  "en": "Why I Wrote This"
+ },
+ {
+  "id": 8,
+  "kind": "HTML",
+  "en": "I am writing this with two goals in mind:"
+ },
+ {
+  "id": 9,
+  "kind": "HTML",
+  "en": "<strong>To encourage you to build a performance model like this yourself.</strong> Understanding the parallelisms from first principles is very satisfying!"
+ },
+ {
+  "id": 10,
+  "kind": "HTML",
+  "en": "<strong>To share a playbook for finding performant parallelism configs.</strong> It builds a performance model of a training step end to end, from memory to step time, and uses it to rank the parallelism configs. I have come across bits and pieces of such a playbook in my literature reading, but never the whole thing, so I think it is worth sharing."
+ },
+ {
+  "id": 11,
+  "kind": "HTML",
+  "en": "<em>A disclaimer: I am new to distributed training, and this is my first attempt at performance modeling, so you may find inefficiencies. Your feedback is very welcome: please <a href=\"https://github.com/anijain2305/anijain2305.github.io/issues\">open an issue</a>.</em>"
+ },
+ {
+  "id": 12,
+  "kind": "HTML",
+  "en": "Everyone knows the prerequisite reads for distributed training, the two classics: the <a href=\"https://huggingface.co/spaces/nanotron/ultrascale-playbook\">Ultra-Scale Playbook</a> and <a href=\"https://jax-ml.github.io/scaling-book/\">How to Scale Your Model</a>. They taught me the parallelisms. Yet I found myself grasping at straws in our team meetings. Being new to distributed training, I struggled to follow the conversations: when to reach for pipeline parallelism instead of FSDP, or the nuances of context versus tensor parallelism. My colleagues had internalized rules of thumb that I could not pick up from the two books alone. This post was born out of curiosity (or FOMO, if you prefer). I wanted to work out those rules of thumb from first principles."
+ },
+ {
+  "id": 13,
+  "kind": "HTML",
+  "en": "And I am glad I did this exploration, because I was finally able to internalize those rules of thumb. For me, these <strong>nuggets</strong> (a word I borrowed from the very talented Driss Guessous's <a href=\"https://drisspg.github.io/nuggets/\">blog</a>) are the real wins. They accelerated my learning, so that I can now reason about parallelism with more confidence. For example, working from first principles, it became evident that FSDP alone cannot fit Kimi K3 even with infinitely many GPUs, and that led me straight to expert parallelism."
+ },
+ {
+  "id": 14,
+  "kind": "HTML",
+  "en": "I also want to give a loud shout-out to <a href=\"https://x.com/shuhuayu_\">Shuhua Yu</a>, who did the hard job of actually benchmarking Kimi K3 training throughput on 512 GB300s, babysitting many different parallelism configs. Along the way, he found and fixed many subtle issues that this post and its performance model silently benefit from. I also used the results of his runs to validate and refine parts of the performance model. A huge thanks for his work."
+ },
+ {
+  "id": 15,
+  "kind": "HTML",
+  "en": "Another shout-out goes to <a href=\"https://x.com/ezyang\">Edward Yang</a>'s excellent <a href=\"https://deepseek-v3.ezyang.com/index.html\">walkthrough of DeepSeek-V3</a> and its roofline. It was a large part of what inspired this study. Go read it if you have not already!"
+ },
+ {
+  "id": 16,
+  "kind": "HTML",
+  "en": "<em>An AI disclaimer: the figures and interactive visuals were generated with Claude Opus 5.5. All of the text was written by me first, and then polished with Claude.</em>"
+ },
+ {
+  "id": 17,
+  "kind": "HTML",
+  "en": "The Playbook in Four Steps"
+ },
+ {
+  "id": 18,
+  "kind": "HTML",
+  "en": "The post turned out to be long, so here is the playbook in short. Steps 1 and 2 find all the parallelism configs that fit in memory, and step 3 estimates their step times; together, they make up the performance model. Step 4 ranks the configs."
+ },
+ {
+  "id": 19,
+  "kind": "HTML",
+  "en": "<strong>Find every parallelism config whose weight footprint fits</strong> (<a href=\"#sec-weights\">Section 2</a>). The weight footprint is the persistent state (master weights, gradients, optimizer state) plus the working set (the unsharded weights and gradients of the layers in flight). As you will see later, parallelism configs trade the weight footprint against activation memory. So for each parallelism config, the weight footprint decides what is left for activations."
+ },
+ {
+  "id": 20,
+  "kind": "HTML",
+  "en": "<strong>Spend the leftover memory well</strong> (<a href=\"#sec-activations\">Section 3</a>). For each parallelism config, pick the activation checkpointing (<a href=\"https://github.com/meta-pytorch/remat\">torch_remat</a>) and <a href=\"https://github.com/pytorch/torchtitan/blob/main/torchtitan/distributed/ACTIVATION_OFFLOAD.md\">activation offloading</a> setting that is fastest while still fitting that budget. All of this can be measured on a single GPU with <a href=\"https://github.com/pytorch/torchtitan/blob/main/docs/debugging.md#fake-backend-debugging\">fake process group (fake PG) runs</a>, which run one rank of the full cluster."
+ },
+ {
+  "id": 21,
+  "kind": "HTML",
+  "en": "<strong>Build a latency model for compute and communication</strong> (<a href=\"#sec-latency\">Section 4</a>). For compute, measure the kernels at each config's real shapes (fake PG runs again), and keep the ideal roofline as a sanity check that those kernels are reasonable. For communication, measure your cluster's bandwidths, and measure the overlap penalty too: <em>hiding communication behind compute is not free</em>."
+ },
+ {
+  "id": 22,
+  "kind": "HTML",
+  "en": "<strong>Rank the configs</strong> by their predicted step time (<a href=\"#sec-ranking\">Section 5</a>)."
+ },
+ {
+  "id": 23,
+  "kind": "HTML",
+  "en": "Then run the top few on the cluster, as precisely as you need (<a href=\"#sec-ranking-5\">Section 5.5</a>). This started as a paper study. Since then, Shuhua has run 30 configs of Kimi K3 on 512 GB300s, from 4K to 1M context, and we use those runs throughout to check the model: its memory fit, its step times, and its rankings (<a href=\"#sec-ranking-5\">Section 5.5</a>)."
+ },
+ {
+  "id": 24,
+  "kind": "HTML",
+  "en": "This post is the result of many people's help; see the <a href=\"#sec-thanks\">thank-yous at the end</a>."
+ },
+ {
+  "id": 26,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-setup\">1. Setup: Kimi K3, the Cluster and the Training Run</a> <span class=\"toc-min\">4 min</span>"
+ },
+ {
+  "id": 27,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-weights\">2. Fitting the Weights</a> <span class=\"toc-min\">11 min</span>"
+ },
+ {
+  "id": 28,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-activations\">3. Fitting the Activations</a> <span class=\"toc-min\">13 min</span>"
+ },
+ {
+  "id": 29,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-latency\">4. The Latency Model</a> <span class=\"toc-min\">18 min</span>"
+ },
+ {
+  "id": 30,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-ranking\">5. Ranking</a> <span class=\"toc-min\">6 min</span>"
+ },
+ {
+  "id": 31,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-closing\">6. Closing Thoughts</a>"
+ },
+ {
+  "id": 32,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-methodology\">Appendix A: Methodology</a> <span class=\"toc-min\">6 min</span>"
+ },
+ {
+  "id": 33,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-thanks\">Thank You</a>"
+ },
+ {
+  "id": 34,
+  "kind": "HTML",
+  "en": "1. Setup: Kimi K3, the Cluster and the Training Run"
+ },
+ {
+  "id": 37,
+  "kind": "HTML",
+  "en": "Let's set up the problem: train <a href=\"https://arxiv.org/abs/2607.24653\">Kimi K3</a> on 512 GB300s. To make the problem precise, let's look at the model architecture, the cluster, and the training run (batch size and dtypes)."
+ },
+ {
+  "id": 38,
+  "kind": "HTML",
+  "en": "1.1 Kimi K3 at a Glance"
+ },
+ {
+  "id": 39,
+  "kind": "HTML",
+  "en": "This is a brief tour of the architecture: just enough to build a performance model. I encourage you to read the paper for the details."
+ },
+ {
+  "id": 40,
+  "kind": "HTML",
+  "en": "Kimi K3 is a 93-layer decoder with two types of attention:"
+ },
+ {
+  "id": 41,
+  "kind": "HTML",
+  "en": "<strong>KDA</strong> (Kimi Delta Attention), a linear-attention layer whose cost grows linearly with sequence length. 69 of the 93 layers use it."
+ },
+ {
+  "id": 42,
+  "kind": "HTML",
+  "en": "<strong>MLA</strong> (Multi-head Latent Attention), DeepSeek's full attention (<a href=\"https://arxiv.org/abs/2405.04434\">DeepSeek-V2</a>) with compressed keys and values, whose cost grows quadratically. Every fourth layer is MLA, and so is the last one: 24 in all."
+ },
+ {
+  "id": 43,
+  "kind": "HTML",
+  "en": "Every layer except the first is a mixture-of-experts (MoE) layer. Each has 896 routed experts, of which each token picks 16 (top-k of 16), plus one shared expert that every token uses."
+ },
+ {
+  "id": 44,
+  "kind": "HTML",
+  "en": "<strong>Attention residuals</strong> are new in Kimi K3. Usually, each transformer layer adds its output to a residual stream coming from the previous layer. In Kimi K3, each layer's input is instead a learned, softmax-weighted mix of many earlier layers' outputs. To keep the cost low, the layers are grouped into blocks of 12 (the outlined rows above). Inside a block, the layer outputs add up into a running sum, called the partial. When the block ends, the partial becomes one entry on a stack. Each layer's input then mixes the stack entries (the embedding and every finished block) with the current partial. With 93 layers, that is at most 9 sources instead of 93, which keeps memory down. As we will see later, it also keeps the data passed between pipeline stages manageable."
+ },
+ {
+  "id": 45,
+  "kind": "HTML",
+  "en": "In total, the model has 2.78T parameters. And almost all of it is experts:"
+ },
+ {
+  "id": 63,
+  "kind": "HTML",
+  "en": "Routed experts are 98% of the model: 92 layers x 896 experts of 33M parameters each. Yet each token only visits 16 of the 896, so a token touches about 105B parameters, under 4% of the model."
+ },
+ {
+  "id": 64,
+  "kind": "HTML",
+  "en": "1.2 The Cluster"
+ },
+ {
+  "id": 65,
+  "kind": "HTML",
+  "en": "The cluster has 512 GB300 GPUs, each with 297 GB of memory a program can use (NVIDIA sells it as 288 GB). But wait, why 297 GB? The \"288 GB\" is really 288 GiB (1 GB = 10^9 bytes, 1 GiB = 2^30 bytes). Of those 288 GiB, the driver keeps about 11 GiB for itself, which no one can use, leaving us 276.6 GiB, or 297 GB."
+ },
+ {
+  "id": 66,
+  "kind": "HTML",
+  "en": "The GPUs sit in 8 <strong>NVL domains</strong> of 64 (64 of each NVL72 rack's 72 GPUs). An NVL domain is a group of GPUs connected to each other by NVLink."
+ },
+ {
+  "id": 67,
+  "kind": "HTML",
+  "en": "Inside an NVL domain, each GPU can push up to 900 GB/s per direction into NVLink, to any other GPU in the domain. That is the peak, though: NCCL's collectives get less, and how much depends on the message size, so we measure it (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>). Between NVL domains, traffic goes over InfiniBand: each GPU has two NICs of 50 GB/s per direction, 100 GB/s in total, about 9x less than NVLink's peak."
+ },
+ {
+  "id": 68,
+  "kind": "HTML",
+  "en": "<strong>Host memory.</strong> Every two GPUs share a Grace CPU, connected to each over a C2C link, and we use its memory to offload activations (<a href=\"#sec-activations-2-1\">Section 3.2.1</a>). A 4-GPU host, with two Grace CPUs, has 825 GB of CPU memory. We reserve 137 GB of it for the OS and our own processes, which leaves 172 GB per GPU for the training footprint."
+ },
+ {
+  "id": 69,
+  "kind": "HTML",
+  "en": "1.3 The Training Run"
+ },
+ {
+  "id": 70,
+  "kind": "HTML",
+  "en": "<strong>Batch.</strong> We set the global batch to 32M tokens per step, and study two sequence lengths, 8K and 64K. That gives 4,096 sequences per step at 8K and 512 at 64K. When the data-parallel axis shards the batch, these numbers set the local batch per GPU: with a <code>dp_shard</code> of 512, each GPU gets 8 sequences at 8K, but only 1 at 64K."
+ },
+ {
+  "id": 71,
+  "kind": "TXT",
+  "en": "Precision."
+ },
+ {
+  "id": 72,
+  "kind": "TXT",
+  "en": "The precision decides the numerics. We use mixed precision:"
+ },
+ {
+  "id": 73,
+  "kind": "HTML",
+  "en": "Master weights, gradients and optimizer state (Muon) stay in fp32."
+ },
+ {
+  "id": 74,
+  "kind": "HTML",
+  "en": "The routed experts run their matmuls in MXFP8 (8-bit operands with a shared scale per 32 elements)."
+ },
+ {
+  "id": 75,
+  "kind": "HTML",
+  "en": "The dense linears (attention projections, shared experts) run in MXFP8 too. The router stays in bf16."
+ },
+ {
+  "id": 76,
+  "kind": "TXT",
+  "en": "TorchTitan config."
+ },
+ {
+  "id": 77,
+  "kind": "TXT",
+  "en": "We train with TorchTitan, so the relevant settings are:"
+ },
+ {
+  "id": 78,
+  "kind": "HTML",
+  "en": "<code>training.dtype = \"float32\"</code>: parameters and optimizer state are fp32."
+ },
+ {
+  "id": 79,
+  "kind": "HTML",
+  "en": "<code>training.mixed_precision_param = \"bfloat16\"</code>: FSDP all-gathers parameters in bf16."
+ },
+ {
+  "id": 80,
+  "kind": "HTML",
+  "en": "<code>training.mixed_precision_reduce = \"float32\"</code>: gradients are reduced in fp32."
+ },
+ {
+  "id": 81,
+  "kind": "HTML",
+  "en": "DistMoE's <code>expert_precision=\"mxfp8\"</code>: quantizes the gathered routed expert weights to MXFP8 for the matmuls."
+ },
+ {
+  "id": 82,
+  "kind": "HTML",
+  "en": "<strong>MoE.</strong> The routed experts run on <a href=\"https://github.com/meta-pytorch/dist_moe\">DistMoE</a>, which fuses token dispatch, the grouped expert GEMMs and the combine into a few kernels."
+ },
+ {
+  "id": 83,
+  "kind": "HTML",
+  "en": "2. Fitting the Weights"
+ },
+ {
+  "id": 85,
+  "kind": "HTML",
+  "en": "With the setup done, let's try to fit the model's weights on our cluster. This section covers step 1 of the playbook, and starts the memory half of the performance model. We find the parallelism configs whose weight footprint fits. Whatever is left of the GPU's memory is that config's budget for activations, which <a href=\"#sec-activations\">Section 3</a> then spends."
+ },
+ {
+  "id": 86,
+  "kind": "HTML",
+  "en": "2.1 What Is the Memory Footprint We Are Dealing With?"
+ },
+ {
+  "id": 87,
+  "kind": "HTML",
+  "en": "First, let's grasp the magnitude of the problem. The total memory footprint divides broadly into two parts: persistent state and activations."
+ },
+ {
+  "id": 88,
+  "kind": "HTML",
+  "en": "<strong>Persistent state.</strong> Let's start with some napkin math. Kimi K3 has 2.78T parameters. Stored in fp32, the weights alone are 11.1 TB, about 37 times one GPU's 297 GB. But that is only a fraction of what a training run has to store."
+ },
+ {
+  "id": 89,
+  "kind": "HTML",
+  "en": "<em>A note on terminology: \"weights\" means all of the parameters; Kimi K3's few biases and norm scales are a negligible share.</em>"
+ },
+ {
+  "id": 90,
+  "kind": "HTML",
+  "en": "For the whole run, training keeps three things per parameter: the fp32 master weight, its fp32 gradient, and the optimizer state (Muon keeps one fp32 momentum buffer). That is 12 bytes per parameter:"
+ },
+ {
+  "id": 100,
+  "kind": "HTML",
+  "en": "That totals 33.4 TB, about 112 times one GPU's 297 GB. That is already a huge footprint, and we have not even counted the activations yet."
+ },
+ {
+  "id": 101,
+  "kind": "HTML",
+  "en": "<strong>Stashed activations.</strong> These are the tensors the forward pass keeps for the backward pass (through <code>save_for_backward</code> in an <code>autograd.Function</code>, and the same mechanism inside PyTorch's own ops). We look at them in detail later. Without any rematerialization, offloading or DistMoE, one sequence stashes 746 GB at 8K and 6.0 TB at 64K. We measure them with a simple pair of <a href=\"https://docs.pytorch.org/tutorials/intermediate/autograd_saved_tensors_hooks_tutorial.html\">saved-tensor hooks</a>."
+ },
+ {
+  "id": 102,
+  "kind": "HTML",
+  "en": "All of this is deliberately simple: no parallelism, no remat, no offloading yet."
+ },
+ {
+  "id": 103,
+  "kind": "HTML",
+  "en": "<em>Log2 axis: each gridline is a factor of 2, so halving something (say, sharding it over 2 GPUs) shortens its bar by exactly one gridline. The labels mark powers of 10. The dashed line is one GPU.</em>"
+ },
+ {
+  "id": 104,
+  "kind": "HTML",
+  "en": "The key takeaway is the magnitude. The whole cluster has 512 x 297 GB = 152 TB, and the persistent state alone fills more than a fifth of it. The stashed activations of a single 8K sequence, 746 GB, are 2.5 times one GPU. It is an understatement to call this model memory hungry!"
+ },
+ {
+  "id": 105,
+  "kind": "HTML",
+  "en": "2.2 Shrinking the Weight Footprint: ZeRO/FSDP, EP, TP and PP"
+ },
+ {
+  "id": 106,
+  "kind": "HTML",
+  "en": "Alright, time to roll up our sleeves! Let's shard the persistent state and fit it on our cluster."
+ },
+ {
+  "id": 107,
+  "kind": "HTML",
+  "en": "We start with plain data parallelism over all 512 GPUs. On its own, data parallelism only multiplies the problem: every GPU holds the whole model. What shards the persistent state across those 512 copies is <a href=\"https://arxiv.org/abs/1910.02054\">ZeRO</a>."
+ },
+ {
+  "id": 108,
+  "kind": "HTML",
+  "en": "2.2.1 Sharding the Weights with ZeRO / FSDP"
+ },
+ {
+  "id": 109,
+  "kind": "HTML",
+  "en": "ZeRO comes in three stages, each sharding one more thing:"
+ },
+ {
+  "id": 110,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-1</strong> shards the master weights and the optimizer state."
+ },
+ {
+  "id": 111,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-2</strong> also shards the gradients."
+ },
+ {
+  "id": 112,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-3</strong> also shards the <em>compute weights</em>, the unsharded weights the matmuls run on, and part of the <em>working set</em> (more on that below). This is what PyTorch's <a href=\"https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html\">FSDP</a> does by default, as long as you are not using pipeline parallelism (under PP it uses ZeRO-1, as we will see later). So I use \"ZeRO-3\" and \"FSDP\" interchangeably."
+ },
+ {
+  "id": 113,
+  "kind": "HTML",
+  "en": "Let's apply them one at a time and watch what happens to the memory per GPU (green: less than the row above, red: more)."
+ },
+ {
+  "id": 140,
+  "kind": "HTML",
+  "en": "<strong>No sharding.</strong> Our problem statement. Every GPU holds all 33.4 TB of persistent state."
+ },
+ {
+  "id": 141,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-1.</strong> Sharding the master weights and the optimizer state divides both by 512: the two green cells under persistent state. A big improvement! But what is going on with the working set? This is where working from first principles pays off. Once the master weights are sharded, how does a GPU run the model? Specifically, where does it get the weights from? Each GPU all-gathers the full compute weights from the shards, once per step, and keeps them for the whole step: <em>that copy is the working set</em>. We compute in MXFP8, so most compute weights take 1 byte per parameter, which is why it is close to 2.79 TB, about one byte per parameter. Keep an eye on the working set; it matters a lot in a performance model. Overall, ZeRO-1 takes us from 33.4 TB per GPU to 14.0 TB."
+ },
+ {
+  "id": 142,
+  "kind": "HTML",
+  "en": "Note that communication costs memory of its own. Each NCCL communicator allocates buffers for its ring and tree algorithms. On our cluster we measured 1.07 GB per communicator. A config uses several (FSDP, EP, CP, PP, the optimizer's groups), 8 in our experiments. With CUDA's own context, we round this overhead up to 10 GB per GPU (the table's CUDA + NCCL column), to stay a little on the conservative side. It is worth remembering that communicators are not free: NCCL's all-to-all for EP 64 costs far more (more on that in EP below), a problem DistMoE sidesteps."
+ },
+ {
+  "id": 143,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-2.</strong> Now the gradients are sharded too, so the persistent gradients divide by 512. All good! But again the working set takes a hit. Backward produces each layer's full gradient before reduce-scattering it to the shards, and to hide that communication, the reduce-scatter of the previous layer runs while the current layer computes. So at the peak a GPU holds two layers' full gradients, in fp32: 242 GB. Still, we keep going down, to 3.11 TB per GPU."
+ },
+ {
+  "id": 144,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-3.</strong> Finally, our very own PyTorch FSDP shards the compute weights as well. The trick mirrors the reduce-scatter: FSDP all-gathers the next layer's weights while the current layer computes, so it holds two layers' worth of weights. In MXFP8 that is 60.5 GB, about a quarter of the fp32 gradients. We get very close, 387 GB, but that is still over the 297 GB of one GPU."
+ },
+ {
+  "id": 145,
+  "kind": "HTML",
+  "en": "Now for something interesting. Suppose we had 1,024 GPUs instead of 512. What would the ZeRO-3 row look like? The persistent state halves. But what about the working set? Does it change? No. Each GPU still holds two whole layers in flight, however many GPUs share the shards. This brings us to our first nugget:"
+ },
+ {
+  "id": 146,
+  "kind": "HTML",
+  "en": "Nugget"
+ },
+ {
+  "id": 147,
+  "kind": "HTML",
+  "en": "FSDP's working set sets a floor that more GPUs cannot lower. With infinitely many GPUs the persistent state per GPU goes to zero, but Kimi K3 would still need 302 GB per GPU for the two layers in flight (242 GB of gradients plus 60.5 GB of compute weights), more than one GPU holds."
+ },
+ {
+  "id": 148,
+  "kind": "HTML",
+  "en": "So FSDP is not enough. We need to shrink the working set itself. Almost all of it is experts, and I like to think the people who first scaled MoE models hit this same wall. Their answer was expert parallelism."
+ },
+ {
+  "id": 149,
+  "kind": "HTML",
+  "en": "2.2.2 Shrinking the Expert Weights with EP"
+ }
+]

@@ -1,0 +1,452 @@
+[
+ {
+  "id": 491,
+  "kind": "HTML",
+  "en": "<em>Context parallelism</em> (CP), on the other hand, targets long sequences. It shards each sequence across the CP ranks, and adds a mechanism so that attention still sees the whole sequence, such as an all-to-all (Ulysses) or a ring of all-gathers for dense attention. We use Ulysses for MLA, and for KDA we pass only its small recurrent state between ranks. So CP also cuts the activation memory by its degree, inputs included, but it leaves the weights untouched."
+ },
+ {
+  "id": 492,
+  "kind": "HTML",
+  "en": "I admit this is a very short explanation of CP and TP. Here, the one takeaway is that both cut the activations by about their degree. For the details, read the <a href=\"https://huggingface.co/spaces/nanotron/ultrascale-playbook\">Ultra-Scale Playbook</a> and the background on linear attention."
+ },
+ {
+  "id": 493,
+  "kind": "HTML",
+  "en": "At this point, it is also worth building a mental model of which one should be faster. The answer: it depends."
+ },
+ {
+  "id": 494,
+  "kind": "HTML",
+  "en": "<strong>What favors TP.</strong> If FSDP's communication holds your config back, and EP has made the dense weights a big part of what FSDP moves (the flip we saw in <a href=\"#sec-weights-2-2\">Section 2.2.2</a>), TP shrinks every all-gather and reduce-scatter to its shard. It also gives memory back, and as we saw with the greedy, more room for activations means less remat and a faster step."
+ },
+ {
+  "id": 495,
+  "kind": "HTML",
+  "en": "<strong>What it costs.</strong> TP splits every GEMM, which runs less efficiently when split too far, and it communicates around every dense layer. CP communicates only around attention, and in the KDA layers just a small recurrent state."
+ },
+ {
+  "id": 496,
+  "kind": "HTML",
+  "en": "So CP is an attractive choice for long contexts with linear attention, unless FSDP's communication is what holds you back. And if you have been following along, you guessed it: nugget time."
+ },
+ {
+  "id": 497,
+  "kind": "HTML",
+  "en": "With linear attention, CP communicates far less than TP. A linear-attention layer like KDA hands only a small recurrent state to the other CP ranks, however long the sequence, while TP communicates activations around every dense layer."
+ },
+ {
+  "id": 498,
+  "kind": "HTML",
+  "en": "We follow the same approach for every config: go to reasonable CP and TP degrees, and run the greedy search to fit each one into its activation budget."
+ },
+ {
+  "id": 499,
+  "kind": "HTML",
+  "en": "3.2.3 Pipeline Schedules and the Activation Footprint"
+ },
+ {
+  "id": 500,
+  "kind": "HTML",
+  "en": "As a reminder, we brought in PP because it makes ZeRO-1 affordable, which saves FSDP's per-microbatch communication. The question now is how it affects the activation footprint. It depends on the pipeline schedule."
+ },
+ {
+  "id": 501,
+  "kind": "HTML",
+  "en": "<a href=\"#sec-weights-2-4\">Section 2.2.4</a> introduced the two schedules this study keeps, 1F1B and Interleaved 1F1B, and showed that interleaving barely changes a rank's weights. Their activations are another story."
+ },
+ {
+  "id": 502,
+  "kind": "HTML",
+  "en": "<strong>1F1B.</strong> Each stage holds 1/P of the layers, but up to P microbatches are alive on the first stage, so it holds about one whole sequence's activations, roughly the same as without PP."
+ },
+ {
+  "id": 503,
+  "kind": "HTML",
+  "en": "<strong>Interleaved 1F1B.</strong> To keep every rank busy with <code>v</code> chunks each, the first ranks start more microbatches before their first backward, so more activations are alive at once."
+ },
+ {
+  "id": 504,
+  "kind": "HTML",
+  "en": "Let's look at each rank's peak memory at 8K under the two schedules, before the greedy recomputes or offloads anything (DistMoE still recomputes its intermediates). Switch the PP degree and the schedule, and hover over a rank for its numbers:"
+ },
+ {
+  "id": 574,
+  "kind": "HTML",
+  "en": "Let's start with 1F1B at PP 4. Rank 0 holds the first stage, so its microbatches are the last to finish their backward and release their activations. At its peak it holds 4 microbatches of its quarter of the layers, about one microbatch's worth through the whole model, and it is 224 GB over one GB300. Rank 1 holds the second stage; its backward comes sooner, so it holds less, and so on down to rank 3, the only one that fits. A higher PP degree shrinks every rank's weights, but the first ranks still hold about one microbatch's worth of activations, so they still set the peak."
+ },
+ {
+  "id": 575,
+  "kind": "HTML",
+  "en": "Now switch to Interleaved 1F1B with <code>v = 2</code>. It shrinks the bubble, but it keeps more microbatches alive, and rank 0 jumps to 346 GB over. The first ranks still set the peak. (At PP 8 and 16 the fullest is rank 1: rank 0 gives one slot of its first chunk to the embedding.) With <code>v = 4</code>, rank 0 gets part of it back, 277 GB over: its chunks are smaller and spread across the model, so each releases its microbatches sooner."
+ },
+ {
+  "id": 576,
+  "kind": "HTML",
+  "en": "So every rank has a different activation footprint to fit, and, as we saw in <a href=\"#sec-weights-2-4\">Section 2.2.4</a>, a slightly different weight footprint too. That is why the greedy runs on each rank separately."
+ },
+ {
+  "id": 577,
+  "kind": "HTML",
+  "en": "Here is what the greedy decides on every rank. For each chunk, the table shows how many microbatches are alive at the rank's worst moment, and how much of its activations stay on the GPU, go to CPU memory, or are recomputed:"
+ },
+ {
+  "id": 610,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 35.7 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 636,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 34.3 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 676,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 34.0 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 708,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 35.5 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 740,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 33.5 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 803,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 33.2 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 854,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 37.1 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 904,
+  "kind": "HTML",
+  "en": "Budget per rank 274 GB (one GB300 less memory outside PyTorch and the 10.7 GB margin); host budget 172 GB per GPU. Step 34.4 s. Bold: the rank that adds the most time."
+ },
+ {
+  "id": 908,
+  "kind": "HTML",
+  "en": "<strong>Stage imbalance.</strong> There is a catch, though. A pipeline runs at the pace of its slowest stage, and a policy per rank makes the ranks do different amounts of work: at PP 8 with <code>v = 2</code>, rank 1 adds 1.4 s per update in recompute and exposed copies, rank 7 only 0.3 s. The other ranks wait for rank 1, and the waiting shows up as a larger bubble. There are ways to fix it; this post is long enough already, so we only mention two:"
+ },
+ {
+  "id": 909,
+  "kind": "HTML",
+  "en": "<strong>V-shaped schedules</strong> (<a href=\"https://arxiv.org/abs/2405.15362\">Qi et al., 2024</a>). Like Interleaved 1F1B, each rank holds several chunks, but they are assigned so that every rank holds about the same activations: rank 0 runs both the first and the last chunk, so the first rank no longer sets the peak. PyTorch's pipelining already has such schedules (ZBV, DualPipeV)."
+ },
+ {
+  "id": 910,
+  "kind": "HTML",
+  "en": "<strong>Moving activations between ranks.</strong> The last ranks have memory to spare (at PP 4 with 1F1B, rank 3 fits with nothing recomputed), so the first ranks could stash some of their activations there. The copies go over InfiniBand between stages, and the framework has to support it."
+ },
+ {
+  "id": 911,
+  "kind": "HTML",
+  "en": "To be honest, I am a little disappointed that I could not go deeper into pipeline parallelism and these other schedules. There is a fascinating world of pipeline schedules out there, each with its own tradeoffs, and I hope to learn it someday."
+ },
+ {
+  "id": 912,
+  "kind": "HTML",
+  "en": "3.3 What Parallelism Configs Fit"
+ },
+ {
+  "id": 913,
+  "kind": "HTML",
+  "en": "With all the pieces in place, here is the greedy's pick for every config, from the training playbook's memory model. Each row shows the worst PP rank's peak against its budget (one GPU's 297 GB, less CUDA and NCCL's buffers, DistMoE's buffers and the 10.7 GB margin), the CPU memory its offload uses, and how the four regions (<a href=\"#sec-activations-2-1\">Section 3.2.1</a>) split between kept, offloaded and recomputed, by bytes. \"Added per update\" is what the pick costs in recompute and exposed copies; hover over a row for its per-layer counts. Both contexts use 32M tokens per update, so that at 64K every data-parallel rank still gets a whole sequence; the tables show 8K, and the toggle switches to 64K."
+ },
+ {
+  "id": 914,
+  "kind": "HTML",
+  "en": "<strong>FSDP + EP 64.</strong> At 8K every split fits. The highlight is two sequences per microbatch: half as many rounds of FSDP's gathers and reduce-scatters, paid for with more offload and recompute (172 GB on the host, 61% of the bytes recomputed). With CP 4, nothing needs to move at all. At 64K, as we saw, no config fits without a split; CP 2 or TP 2 is enough."
+ },
+ {
+  "id": 963,
+  "kind": "HTML",
+  "en": "<strong>ZeRO-1 + PP</strong>, with 1F1B (<code>v = 1</code>) and Interleaved 1F1B (<code>v = 2, 4</code>), grouped by PP degree. PP 16 runs EP 32, since 64 does not divide its 32-GPU stages. At 8K the PP picks look like the FSDP one: they offload the attention projections (80-140 GB of CPU memory per GPU) and recompute the cheapest core attention. Each rank holds only its stage's weights, which leaves more room for activations: PP 8 with 1F1B adds only 0.05 s per update. Interleaving holds more microbatches in flight, so most interleaved picks add 1 to 2 s. The worst rank is often not rank 0: the last stage also holds the loss, and under interleaving rank 1 fills first. At 64K, PP needs CP to fit: PP 8 with 1F1B fits with CP 2, the rest need CP 4 or more."
+ },
+ {
+  "id": 994,
+  "kind": "HTML",
+  "en": "no split, v = 2, 2 sequences per microbatch<span class=\"sub\">DP 64 · ZeRO-1 over 64 · EP 64</span>"
+ },
+ {
+  "id": 1102,
+  "kind": "HTML",
+  "en": "That brings us to the end of this section. We now have every config that fits in memory, each with the remat and offload setting its greedy path picked to trade memory for speed. The <a href=\"#sec-ranking\">Section 5</a> puts them in order."
+ },
+ {
+  "id": 1103,
+  "kind": "HTML",
+  "en": "4. The Latency Model"
+ },
+ {
+  "id": 1105,
+  "kind": "HTML",
+  "en": "Memory told us which parallelism configs fit. Now we build the second half of the performance model (step 3 of the playbook): a latency model that estimates their step times. The model is built in four parts. First, a compute model, assuming no communication (<a href=\"#sec-latency-1\">Section 4.1</a>). Then, a communication model to estimate collectives runtime and their slowdown when overlapped with compute. Then we model pipeline related overheads, like hops and bubbles. And finally, we put the three together to estimate the step time."
+ },
+ {
+  "id": 1106,
+  "kind": "HTML",
+  "en": "4.1 Compute Latency Model"
+ },
+ {
+  "id": 1107,
+  "kind": "HTML",
+  "en": "My approach here is slightly different from a conventional roofline analysis. The famous roofline plot of arithmetic intensity against FLOPS is a powerful way to tell whether a kernel is memory- or compute-bound, and how fast it could be. But our goal is different. We do not plan to change the DistMoE kernels or our GEMM kernels. In fact, many operations in our model will not be scrutinized for performance at all. We treat them as frozen, because they already went through serious performance work (which likely used those famous plots). Our goal is a first-order ranking of the parallelism configs that fit."
+ },
+ {
+  "id": 1108,
+  "kind": "HTML",
+  "en": "So we take a simple approach. For compute-bound operators, we assume they have already been optimized and measure them at the shapes each config produces. We use a roofline-type analysis only for the memory-bound operations, which can be new in your model and may not have good kernels yet. Here the roofline is a quick check of each kernel's efficiency: a memory-bound operator that reaches only 20% of HBM bandwidth is a red flag, worth a better kernel. We do not try to max out the bandwidth in this effort. Anything above about 60% counts as good enough."
+ },
+ {
+  "id": 1109,
+  "kind": "HTML",
+  "en": "Once each operator performs well enough, the main tool is the fake PG. A transformer layer is a sequence of operators. For each parallelism config we know every operator's shapes, so we measure each one at those shapes, and from them estimate the time of a layer, and so of the whole step. All measurements run on one GB300 (2.5 PFLOPS bf16, 5 PFLOPS FP8), with kernels timed as CUDA-graph replays: kernel time, no CPU launch overhead."
+ },
+ {
+  "id": 1110,
+  "kind": "HTML",
+  "en": "If the frozen-kernel assumption is wrong, we would not know the real performance ceiling, and could pick the wrong config. But in practice these performance models are retuned as the model and the infrastructure evolve, so the ranking describes a snapshot of today's kernels."
+ },
+ {
+  "id": 1111,
+  "kind": "HTML",
+  "en": "4.1.1 Memory Bandwidth Bound Ops"
+ },
+ {
+  "id": 1112,
+  "kind": "HTML",
+  "en": "Let's look at Kimi K3's memory-bandwidth-bound kernels, and how much of the bandwidth they use. Most of them are the usual suspects, but two stand out:"
+ },
+ {
+  "id": 1113,
+  "kind": "HTML",
+  "en": "<strong>The attention residuals</strong>, new in Kimi K3. Written in plain PyTorch, they reached only 2% of the bandwidth."
+ },
+ {
+  "id": 1114,
+  "kind": "HTML",
+  "en": "<strong>FSDP's copy-in and copy-out</strong>, the ops right before and after FSDP's all-gathers and reduce-scatters: copying the gathered weights out of the communication buffer, and the gradients into it. These are FSDP's costs, not part of the model itself (the table links the kernels)."
+ },
+ {
+  "id": 1115,
+  "kind": "HTML",
+  "en": "Class"
+ },
+ {
+  "id": 1116,
+  "kind": "HTML",
+  "en": "Estimated bytes per GPU per step"
+ },
+ {
+  "id": 1117,
+  "kind": "HTML",
+  "en": "Ideal time at 8 TB/s"
+ },
+ {
+  "id": 1118,
+  "kind": "HTML",
+  "en": "Measured time"
+ },
+ {
+  "id": 1119,
+  "kind": "HTML",
+  "en": "Achieved bandwidth (estimated)"
+ },
+ {
+  "id": 1120,
+  "kind": "HTML",
+  "en": "Attention residuals (mix)<span class=\"sub\" style=\"white-space:normal\">eager PyTorch reached 2%, 17x slower (standalone benchmark)</span>"
+ },
+ {
+  "id": 1125,
+  "kind": "HTML",
+  "en": "FSDP buffer copies<span class=\"sub\" style=\"white-space:normal\"><a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L156\">split_with_sizes_copy_out</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L381\">chunk_cat</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/torch/csrc/distributed/fsdp/ChunkCat.cu#L288\">chunk_cat (bf16 to fp32)</a></span>"
+ },
+ {
+  "id": 1130,
+  "kind": "HTML",
+  "en": "MXFP8 quantize"
+ },
+ {
+  "id": 1135,
+  "kind": "HTML",
+  "en": "Norms (RMSNorm, L2)"
+ },
+ {
+  "id": 1139,
+  "kind": "HTML",
+  "en": "Elementwise: adds, casts, other<span class=\"sub\" style=\"white-space:normal\">residual-stream adds and their gradient accumulation, the stack's gradient adds, fp32 / bf16 casts</span>"
+ },
+ {
+  "id": 1149,
+  "kind": "HTML",
+  "en": "<em>Measured in our fake PG steps, which ran the dense linears in bf16. Dense MXFP8 adds its own quantization kernels: about 1.1 s per GPU per step in the traces of our 512-GPU runs at 64K, which the model adds to the memory-bound time.</em>"
+ },
+ {
+  "id": 1150,
+  "kind": "HTML",
+  "en": "The attention residuals' 2% was exactly the kind of red flag this roofline check is for. The naive PyTorch code used the bandwidth poorly, so we wrote a Triton kernel. It reached 34% bandwidth utilization. For most other local regions, <code>torch.compile</code> was enough."
+ },
+ {
+  "id": 1152,
+  "kind": "HTML",
+  "en": "These memory-bound kernels likely have room to improve, and the model takes them as they are: speed them up, and the step can run faster than the model predicts. That is <strong>deliberate</strong>: the goal here is to rank the parallelism configs that fit in memory, not to optimize compute."
+ },
+ {
+  "id": 1153,
+  "kind": "HTML",
+  "en": "With the roofline check passing for the memory-bound ops, we turn to the compute-bound ones."
+ },
+ {
+  "id": 1154,
+  "kind": "HTML",
+  "en": "4.1.2 Compute-bound Ops at Each Config's Shapes"
+ },
+ {
+  "id": 1155,
+  "kind": "HTML",
+  "en": "We assume the compute ops are well optimized and measure them with the fake PG. Let's build intuition for how parallelism changes each one."
+ },
+ {
+  "id": 1156,
+  "kind": "HTML",
+  "en": "<strong>Dense GEMMs.</strong> A linear's forward GEMM is <code>(M x K) @ (K x N)</code>, where <code>M</code> is the tokens (rows), <code>K</code> the input width and <code>N</code> the output width. The rows are a microbatch's tokens on one GPU, set by the microbatch size and the sequence length. For example, with FSDP 512 + EP 64 at 8K, a microbatch is one 8K sequence, so <code>M</code> is 8,192. A larger microbatch makes <code>M</code> larger. CP shrinks it by its degree. TP does not touch <code>M</code>, it shrinks <code>N</code> for column-parallel linears and <code>K</code> for row-parallel ones."
+ },
+ {
+  "id": 1157,
+  "kind": "HTML",
+  "en": "Most of the dense work is in wide weights like the q projection (<code>K</code> = 7,168, <code>N</code> = 12,288). The narrowest is MLA's <code>wkv_b</code> (<code>K</code> = 512). Our dense linears run in MXFP8 (all but the router and DistMoE's two latent projections, which stay bf16), so here is how both perform in MXFP8 as <code>M</code> varies:"
+ },
+ {
+  "id": 1158,
+  "kind": "HTML",
+  "en": "<strong>Wide projection (left).</strong> It sits at 58-67% of the MXFP8 peak at every <code>M</code> we measured, from 2,048 rows up, and at every TP degree. All our configs are on that plateau, even the smallest <code>M</code> (4,096: 8K with CP 2, or 64K with CP 16)."
+ },
+ {
+  "id": 1159,
+  "kind": "HTML",
+  "en": "<strong>Narrow projection (right).</strong> Efficiency keeps rising with <code>M</code> at every TP degree, and higher TP is worse. Our configs reach 43% (<code>M</code> = 4,096) to about 52%. But this GEMM is only about 3% of an MLA layer's dense FLOPs, so its effect is small."
+ },
+ {
+  "id": 1160,
+  "kind": "HTML",
+  "en": "The model counts MXFP8's quantization kernels (activations, gradients and weights to 8 bits) separately, with the memory-bound ops."
+ },
+ {
+  "id": 1161,
+  "kind": "HTML",
+  "en": "So the majority of the dense GEMMs (the wide projections take most of the dense gemms time) are well optimized for the parallelism configs we are interested in. Let's look at the MoE next."
+ },
+ {
+  "id": 1162,
+  "kind": "HTML",
+  "en": "<strong>DistMoE's experts.</strong> We want the same study for DistMoE's grouped GEMMs. The question is what plays the role of <code>M</code> here, and it is not the token count. Each MoE layer gets the local tokens (the dense GEMMs' <code>M</code>), and every token goes to 16 experts. With balanced routing, each EP rank receives as many rows as it sends, <code>local tokens x 16</code>, spread over its 896 / EP experts. A grouped GEMM is one GEMM per expert, so its <code>M</code> is the rows per expert:"
+ },
+ {
+  "id": 1164,
+  "kind": "HTML",
+  "en": "For example, our EP 64 and EP 32 configs have the same local tokens, so each rank receives the same <code>local tokens x 16</code> rows. But at EP 32 each rank holds twice as many experts, so each expert gets half the rows, and the grouped GEMM's efficiency can drop. So why would we ever choose EP 32? Because of PP: with PP 16, each pipeline stage has only 32 GPUs, so its EP is at most 32."
+ },
+ {
+  "id": 1165,
+  "kind": "HTML",
+  "en": "Let's look at DistMoE's efficiency for both EPs. The x-axis is tokens per rank (not per expert), and the rows under it give each point's rows per expert:"
+ },
+ {
+  "id": 1166,
+  "kind": "HTML",
+  "en": "<strong>At 8K sequence length (the solid lines), EP 64 beats EP 32</strong>, by 3 points at 2K local tokens, shrinking to under half a point at 8K local tokens. Efficiency plateaus at roughly 4,700 rows per expert."
+ },
+ {
+  "id": 1167,
+  "kind": "HTML",
+  "en": "<strong>At 64K sequence length (the dashed lines), CP sets the rows.</strong> With CP 16, each GPU holds 4K tokens of a sequence, which at EP 64 is about 4,700 rows per expert: right at the knee. CP 8 doubles that, and TP 2 without CP (32K tokens per GPU) is far above it. (The dashed lines are steps measured at 32K, where the same local tokens come from half as many microbatches.)"
+ },
+ {
+  "id": 1168,
+  "kind": "HTML",
+  "en": "Expert GEMMs care about rows per expert, not tokens. Halving EP halves the rows per expert and can lower efficiency. In Kimi K3 the knee sits near 4,700 rows per expert; below it, efficiency falls fast."
+ },
+ {
+  "id": 1169,
+  "kind": "HTML",
+  "en": "So for the most part, DistMoE compute is also well optimized. We can expect to see a small perf drop (3%) for 8K context length at 2K microbatch size. But apart from that, the difference is small."
+ },
+ {
+  "id": 1170,
+  "kind": "HTML",
+  "en": "<strong>Attention.</strong> And the final compute intensive op is attention. We have two attentions, MLA and KDA. MLA reaches 43-45% of bf16 peak at 8K and 53-54% at 64K, whatever the TP or CP split (with Ulysses CP, each GPU runs the whole sequence for a share of the heads)."
+ },
+ {
+  "id": 1171,
+  "kind": "HTML",
+  "en": "KDA, on the other hand, does not scale well with CP or TP. CP 2 speeds it up only 1.5x at 8K, and TP 4 only 1.7x. TP gives the chunked kernel fewer heads per GPU, much like TP narrows the wkv_b GEMM above. CP adds a dependency: the recurrent state passes from one rank to the next. It gets worse at the CP degrees 64K needs: in the traces of our 64K runs at CP 8, KDA's kernels took 2x as long per token as without CP, while TP 2 speeds KDA up 1.8x (measured at 32K). That difference decides the 64K ranking (<a href=\"#sec-ranking\">Section 5</a>)."
+ },
+ {
+  "id": 1172,
+  "kind": "HTML",
+  "en": "4.1.3 The Optimizer Step"
+ },
+ {
+  "id": 1173,
+  "kind": "HTML",
+  "en": "Kimi K3 uses DistMuon. Muon orthogonalizes whole weight matrices, but fortunately the routed experts (98% of the weights) need no communication. A GPU's shard of them is two whole experts, which it orthogonalizes in place. The dense weights need only about 0.2 GB each way per GPU. So the optimizer is almost all compute, about the same per GPU in every config. Measured in fake PG steps at 8K, its GPU work is about 0.5 s per step with PP and 0.8 s without."
+ },
+ {
+  "id": 1174,
+  "kind": "HTML",
+  "en": "4.1.4 Putting the Compute Together (No Communication)"
+ },
+ {
+  "id": 1175,
+  "kind": "HTML",
+  "en": "Let's look at two configs at 8K, both with full remat, to see how these numbers add up. <strong>This does not include any communication</strong>."
+ },
+ {
+  "id": 1176,
+  "kind": "HTML",
+  "en": "Per GPU per step, 8K, 32M tokens"
+ },
+ {
+  "id": 1178,
+  "kind": "HTML",
+  "en": "ZeRO-1 + PP 8 + EP 64, slowest stage"
+ },
+ {
+  "id": 1179,
+  "kind": "HTML",
+  "en": "GEMMs and attention"
+ },
+ {
+  "id": 1182,
+  "kind": "HTML",
+  "en": "Recompute (full remat)"
+ },
+ {
+  "id": 1188,
+  "kind": "HTML",
+  "en": "FSDP's weight work (copies, weight quantization)"
+ },
+ {
+  "id": 1193,
+  "kind": "HTML",
+  "en": "The main difference is FSDP's weight work. For every microbatch, FSDP copies each layer's gathered weights out of the communication buffer, re-quantizes them to MXFP8, and copies the gradients back in. ZeRO-1 does none of this per microbatch. So even without its collectives, FSDP pays about 3.7 s more in our configs. The rest is about the same."
+ },
+ {
+  "id": 1194,
+  "kind": "HTML",
+  "en": "This wraps up the compute model: measure the kernels with the fake PG, and check the memory-bound ones against a roofline. It leaves out communication, so let's bring that in."
+ },
+ {
+  "id": 1195,
+  "kind": "HTML",
+  "en": "4.2 Communication Latency Model"
+ }
+]

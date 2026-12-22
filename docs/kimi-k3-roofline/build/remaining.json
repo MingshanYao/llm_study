@@ -1,0 +1,2490 @@
+[
+ {
+  "key": "HTML::no split, v = 2, 2 sequences per microbatch<span class=\"sub\">DP 64 · ZeRO-1 over 64 · EP 64</span>",
+  "kind": "HTML",
+  "en": "no split, v = 2, 2 sequences per microbatch<span class=\"sub\">DP 64 · ZeRO-1 over 64 · EP 64</span>",
+  "ctx": "body/main/article/div/div/div/div/div/table/tr/td",
+  "id": 994,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::That brings us to the end of this section. We now have every config that fits in memory, each with the remat and offload setting its greedy path picked to trade memory for speed. The <a href=\"#sec-ranking\">Section 5</a> puts them in order.",
+  "kind": "HTML",
+  "en": "That brings us to the end of this section. We now have every config that fits in memory, each with the remat and offload setting its greedy path picked to trade memory for speed. The <a href=\"#sec-ranking\">Section 5</a> puts them in order.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1102,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4. The Latency Model",
+  "kind": "HTML",
+  "en": "4. The Latency Model",
+  "ctx": "body/main/article/div/div/div/h1",
+  "id": 1103,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Memory told us which parallelism configs fit. Now we build the second half of the performance model (step 3 of the playbook): a latency model that estimates their step times. The model is built in four parts. First, a compute model, assuming no communication (<a href=\"#sec-latency-1\">Section 4.1</a>). Then, a communication model to estimate collectives runtime and their slowdown when overlapped with compute. Then we model pipeline related overheads, like hops and bubbles. And finally, we put the three together to estimate the step time.",
+  "kind": "HTML",
+  "en": "Memory told us which parallelism configs fit. Now we build the second half of the performance model (step 3 of the playbook): a latency model that estimates their step times. The model is built in four parts. First, a compute model, assuming no communication (<a href=\"#sec-latency-1\">Section 4.1</a>). Then, a communication model to estimate collectives runtime and their slowdown when overlapped with compute. Then we model pipeline related overheads, like hops and bubbles. And finally, we put the three together to estimate the step time.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1105,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.1 Compute Latency Model",
+  "kind": "HTML",
+  "en": "4.1 Compute Latency Model",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1106,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::My approach here is slightly different from a conventional roofline analysis. The famous roofline plot of arithmetic intensity against FLOPS is a powerful way to tell whether a kernel is memory- or compute-bound, and how fast it could be. But our goal is different. We do not plan to change the DistMoE kernels or our GEMM kernels. In fact, many operations in our model will not be scrutinized for performance at all. We treat them as frozen, because they already went through serious performance work (which likely used those famous plots). Our goal is a first-order ranking of the parallelism configs that fit.",
+  "kind": "HTML",
+  "en": "My approach here is slightly different from a conventional roofline analysis. The famous roofline plot of arithmetic intensity against FLOPS is a powerful way to tell whether a kernel is memory- or compute-bound, and how fast it could be. But our goal is different. We do not plan to change the DistMoE kernels or our GEMM kernels. In fact, many operations in our model will not be scrutinized for performance at all. We treat them as frozen, because they already went through serious performance work (which likely used those famous plots). Our goal is a first-order ranking of the parallelism configs that fit.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1107,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So we take a simple approach. For compute-bound operators, we assume they have already been optimized and measure them at the shapes each config produces. We use a roofline-type analysis only for the memory-bound operations, which can be new in your model and may not have good kernels yet. Here the roofline is a quick check of each kernel's efficiency: a memory-bound operator that reaches only 20% of HBM bandwidth is a red flag, worth a better kernel. We do not try to max out the bandwidth in this effort. Anything above about 60% counts as good enough.",
+  "kind": "HTML",
+  "en": "So we take a simple approach. For compute-bound operators, we assume they have already been optimized and measure them at the shapes each config produces. We use a roofline-type analysis only for the memory-bound operations, which can be new in your model and may not have good kernels yet. Here the roofline is a quick check of each kernel's efficiency: a memory-bound operator that reaches only 20% of HBM bandwidth is a red flag, worth a better kernel. We do not try to max out the bandwidth in this effort. Anything above about 60% counts as good enough.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1108,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Once each operator performs well enough, the main tool is the fake PG. A transformer layer is a sequence of operators. For each parallelism config we know every operator's shapes, so we measure each one at those shapes, and from them estimate the time of a layer, and so of the whole step. All measurements run on one GB300 (2.5 PFLOPS bf16, 5 PFLOPS FP8), with kernels timed as CUDA-graph replays: kernel time, no CPU launch overhead.",
+  "kind": "HTML",
+  "en": "Once each operator performs well enough, the main tool is the fake PG. A transformer layer is a sequence of operators. For each parallelism config we know every operator's shapes, so we measure each one at those shapes, and from them estimate the time of a layer, and so of the whole step. All measurements run on one GB300 (2.5 PFLOPS bf16, 5 PFLOPS FP8), with kernels timed as CUDA-graph replays: kernel time, no CPU launch overhead.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1109,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::If the frozen-kernel assumption is wrong, we would not know the real performance ceiling, and could pick the wrong config. But in practice these performance models are retuned as the model and the infrastructure evolve, so the ranking describes a snapshot of today's kernels.",
+  "kind": "HTML",
+  "en": "If the frozen-kernel assumption is wrong, we would not know the real performance ceiling, and could pick the wrong config. But in practice these performance models are retuned as the model and the infrastructure evolve, so the ranking describes a snapshot of today's kernels.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1110,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.1.1 Memory Bandwidth Bound Ops",
+  "kind": "HTML",
+  "en": "4.1.1 Memory Bandwidth Bound Ops",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1111,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's look at Kimi K3's memory-bandwidth-bound kernels, and how much of the bandwidth they use. Most of them are the usual suspects, but two stand out:",
+  "kind": "HTML",
+  "en": "Let's look at Kimi K3's memory-bandwidth-bound kernels, and how much of the bandwidth they use. Most of them are the usual suspects, but two stand out:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1112,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The attention residuals</strong>, new in Kimi K3. Written in plain PyTorch, they reached only 2% of the bandwidth.",
+  "kind": "HTML",
+  "en": "<strong>The attention residuals</strong>, new in Kimi K3. Written in plain PyTorch, they reached only 2% of the bandwidth.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1113,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>FSDP's copy-in and copy-out</strong>, the ops right before and after FSDP's all-gathers and reduce-scatters: copying the gathered weights out of the communication buffer, and the gradients into it. These are FSDP's costs, not part of the model itself (the table links the kernels).",
+  "kind": "HTML",
+  "en": "<strong>FSDP's copy-in and copy-out</strong>, the ops right before and after FSDP's all-gathers and reduce-scatters: copying the gathered weights out of the communication buffer, and the gradients into it. These are FSDP's costs, not part of the model itself (the table links the kernels).",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1114,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Class",
+  "kind": "HTML",
+  "en": "Class",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1115,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Estimated bytes per GPU per step",
+  "kind": "HTML",
+  "en": "Estimated bytes per GPU per step",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1116,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Ideal time at 8 TB/s",
+  "kind": "HTML",
+  "en": "Ideal time at 8 TB/s",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1117,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Measured time",
+  "kind": "HTML",
+  "en": "Measured time",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1118,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Achieved bandwidth (estimated)",
+  "kind": "HTML",
+  "en": "Achieved bandwidth (estimated)",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1119,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Attention residuals (mix)<span class=\"sub\" style=\"white-space:normal\">eager PyTorch reached 2%, 17x slower (standalone benchmark)</span>",
+  "kind": "HTML",
+  "en": "Attention residuals (mix)<span class=\"sub\" style=\"white-space:normal\">eager PyTorch reached 2%, 17x slower (standalone benchmark)</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1120,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::FSDP buffer copies<span class=\"sub\" style=\"white-space:normal\"><a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L156\">split_with_sizes_copy_out</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L381\">chunk_cat</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/torch/csrc/distributed/fsdp/ChunkCat.cu#L288\">chunk_cat (bf16 to fp32)</a></span>",
+  "kind": "HTML",
+  "en": "FSDP buffer copies<span class=\"sub\" style=\"white-space:normal\"><a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L156\">split_with_sizes_copy_out</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/aten/src/ATen/native/cuda/TensorShape.cu#L381\">chunk_cat</a>, <a href=\"https://github.com/pytorch/pytorch/blob/13552b67c160007869f7f18b01317a6d89696153/torch/csrc/distributed/fsdp/ChunkCat.cu#L288\">chunk_cat (bf16 to fp32)</a></span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1125,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::MXFP8 quantize",
+  "kind": "HTML",
+  "en": "MXFP8 quantize",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1130,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Norms (RMSNorm, L2)",
+  "kind": "HTML",
+  "en": "Norms (RMSNorm, L2)",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1135,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Elementwise: adds, casts, other<span class=\"sub\" style=\"white-space:normal\">residual-stream adds and their gradient accumulation, the stack's gradient adds, fp32 / bf16 casts</span>",
+  "kind": "HTML",
+  "en": "Elementwise: adds, casts, other<span class=\"sub\" style=\"white-space:normal\">residual-stream adds and their gradient accumulation, the stack's gradient adds, fp32 / bf16 casts</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1139,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<em>Measured in our fake PG steps, which ran the dense linears in bf16. Dense MXFP8 adds its own quantization kernels: about 1.1 s per GPU per step in the traces of our 512-GPU runs at 64K, which the model adds to the memory-bound time.</em>",
+  "kind": "HTML",
+  "en": "<em>Measured in our fake PG steps, which ran the dense linears in bf16. Dense MXFP8 adds its own quantization kernels: about 1.1 s per GPU per step in the traces of our 512-GPU runs at 64K, which the model adds to the memory-bound time.</em>",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1149,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The attention residuals' 2% was exactly the kind of red flag this roofline check is for. The naive PyTorch code used the bandwidth poorly, so we wrote a Triton kernel. It reached 34% bandwidth utilization. For most other local regions, <code>torch.compile</code> was enough.",
+  "kind": "HTML",
+  "en": "The attention residuals' 2% was exactly the kind of red flag this roofline check is for. The naive PyTorch code used the bandwidth poorly, so we wrote a Triton kernel. It reached 34% bandwidth utilization. For most other local regions, <code>torch.compile</code> was enough.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1150,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::These memory-bound kernels likely have room to improve, and the model takes them as they are: speed them up, and the step can run faster than the model predicts. That is <strong>deliberate</strong>: the goal here is to rank the parallelism configs that fit in memory, not to optimize compute.",
+  "kind": "HTML",
+  "en": "These memory-bound kernels likely have room to improve, and the model takes them as they are: speed them up, and the step can run faster than the model predicts. That is <strong>deliberate</strong>: the goal here is to rank the parallelism configs that fit in memory, not to optimize compute.",
+  "ctx": "body/main/article/div/div/div/div/p",
+  "id": 1152,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::With the roofline check passing for the memory-bound ops, we turn to the compute-bound ones.",
+  "kind": "HTML",
+  "en": "With the roofline check passing for the memory-bound ops, we turn to the compute-bound ones.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1153,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.1.2 Compute-bound Ops at Each Config's Shapes",
+  "kind": "HTML",
+  "en": "4.1.2 Compute-bound Ops at Each Config's Shapes",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1154,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::We assume the compute ops are well optimized and measure them with the fake PG. Let's build intuition for how parallelism changes each one.",
+  "kind": "HTML",
+  "en": "We assume the compute ops are well optimized and measure them with the fake PG. Let's build intuition for how parallelism changes each one.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1155,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Dense GEMMs.</strong> A linear's forward GEMM is <code>(M x K) @ (K x N)</code>, where <code>M</code> is the tokens (rows), <code>K</code> the input width and <code>N</code> the output width. The rows are a microbatch's tokens on one GPU, set by the microbatch size and the sequence length. For example, with FSDP 512 + EP 64 at 8K, a microbatch is one 8K sequence, so <code>M</code> is 8,192. A larger microbatch makes <code>M</code> larger. CP shrinks it by its degree. TP does not touch <code>M</code>, it shrinks <code>N</code> for column-parallel linears and <code>K</code> for row-parallel ones.",
+  "kind": "HTML",
+  "en": "<strong>Dense GEMMs.</strong> A linear's forward GEMM is <code>(M x K) @ (K x N)</code>, where <code>M</code> is the tokens (rows), <code>K</code> the input width and <code>N</code> the output width. The rows are a microbatch's tokens on one GPU, set by the microbatch size and the sequence length. For example, with FSDP 512 + EP 64 at 8K, a microbatch is one 8K sequence, so <code>M</code> is 8,192. A larger microbatch makes <code>M</code> larger. CP shrinks it by its degree. TP does not touch <code>M</code>, it shrinks <code>N</code> for column-parallel linears and <code>K</code> for row-parallel ones.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1156,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Most of the dense work is in wide weights like the q projection (<code>K</code> = 7,168, <code>N</code> = 12,288). The narrowest is MLA's <code>wkv_b</code> (<code>K</code> = 512). Our dense linears run in MXFP8 (all but the router and DistMoE's two latent projections, which stay bf16), so here is how both perform in MXFP8 as <code>M</code> varies:",
+  "kind": "HTML",
+  "en": "Most of the dense work is in wide weights like the q projection (<code>K</code> = 7,168, <code>N</code> = 12,288). The narrowest is MLA's <code>wkv_b</code> (<code>K</code> = 512). Our dense linears run in MXFP8 (all but the router and DistMoE's two latent projections, which stay bf16), so here is how both perform in MXFP8 as <code>M</code> varies:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1157,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Wide projection (left).</strong> It sits at 58-67% of the MXFP8 peak at every <code>M</code> we measured, from 2,048 rows up, and at every TP degree. All our configs are on that plateau, even the smallest <code>M</code> (4,096: 8K with CP 2, or 64K with CP 16).",
+  "kind": "HTML",
+  "en": "<strong>Wide projection (left).</strong> It sits at 58-67% of the MXFP8 peak at every <code>M</code> we measured, from 2,048 rows up, and at every TP degree. All our configs are on that plateau, even the smallest <code>M</code> (4,096: 8K with CP 2, or 64K with CP 16).",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1158,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Narrow projection (right).</strong> Efficiency keeps rising with <code>M</code> at every TP degree, and higher TP is worse. Our configs reach 43% (<code>M</code> = 4,096) to about 52%. But this GEMM is only about 3% of an MLA layer's dense FLOPs, so its effect is small.",
+  "kind": "HTML",
+  "en": "<strong>Narrow projection (right).</strong> Efficiency keeps rising with <code>M</code> at every TP degree, and higher TP is worse. Our configs reach 43% (<code>M</code> = 4,096) to about 52%. But this GEMM is only about 3% of an MLA layer's dense FLOPs, so its effect is small.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1159,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The model counts MXFP8's quantization kernels (activations, gradients and weights to 8 bits) separately, with the memory-bound ops.",
+  "kind": "HTML",
+  "en": "The model counts MXFP8's quantization kernels (activations, gradients and weights to 8 bits) separately, with the memory-bound ops.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1160,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So the majority of the dense GEMMs (the wide projections take most of the dense gemms time) are well optimized for the parallelism configs we are interested in. Let's look at the MoE next.",
+  "kind": "HTML",
+  "en": "So the majority of the dense GEMMs (the wide projections take most of the dense gemms time) are well optimized for the parallelism configs we are interested in. Let's look at the MoE next.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1161,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>DistMoE's experts.</strong> We want the same study for DistMoE's grouped GEMMs. The question is what plays the role of <code>M</code> here, and it is not the token count. Each MoE layer gets the local tokens (the dense GEMMs' <code>M</code>), and every token goes to 16 experts. With balanced routing, each EP rank receives as many rows as it sends, <code>local tokens x 16</code>, spread over its 896 / EP experts. A grouped GEMM is one GEMM per expert, so its <code>M</code> is the rows per expert:",
+  "kind": "HTML",
+  "en": "<strong>DistMoE's experts.</strong> We want the same study for DistMoE's grouped GEMMs. The question is what plays the role of <code>M</code> here, and it is not the token count. Each MoE layer gets the local tokens (the dense GEMMs' <code>M</code>), and every token goes to 16 experts. With balanced routing, each EP rank receives as many rows as it sends, <code>local tokens x 16</code>, spread over its 896 / EP experts. A grouped GEMM is one GEMM per expert, so its <code>M</code> is the rows per expert:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1162,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::For example, our EP 64 and EP 32 configs have the same local tokens, so each rank receives the same <code>local tokens x 16</code> rows. But at EP 32 each rank holds twice as many experts, so each expert gets half the rows, and the grouped GEMM's efficiency can drop. So why would we ever choose EP 32? Because of PP: with PP 16, each pipeline stage has only 32 GPUs, so its EP is at most 32.",
+  "kind": "HTML",
+  "en": "For example, our EP 64 and EP 32 configs have the same local tokens, so each rank receives the same <code>local tokens x 16</code> rows. But at EP 32 each rank holds twice as many experts, so each expert gets half the rows, and the grouped GEMM's efficiency can drop. So why would we ever choose EP 32? Because of PP: with PP 16, each pipeline stage has only 32 GPUs, so its EP is at most 32.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1164,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's look at DistMoE's efficiency for both EPs. The x-axis is tokens per rank (not per expert), and the rows under it give each point's rows per expert:",
+  "kind": "HTML",
+  "en": "Let's look at DistMoE's efficiency for both EPs. The x-axis is tokens per rank (not per expert), and the rows under it give each point's rows per expert:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1165,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>At 8K sequence length (the solid lines), EP 64 beats EP 32</strong>, by 3 points at 2K local tokens, shrinking to under half a point at 8K local tokens. Efficiency plateaus at roughly 4,700 rows per expert.",
+  "kind": "HTML",
+  "en": "<strong>At 8K sequence length (the solid lines), EP 64 beats EP 32</strong>, by 3 points at 2K local tokens, shrinking to under half a point at 8K local tokens. Efficiency plateaus at roughly 4,700 rows per expert.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1166,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>At 64K sequence length (the dashed lines), CP sets the rows.</strong> With CP 16, each GPU holds 4K tokens of a sequence, which at EP 64 is about 4,700 rows per expert: right at the knee. CP 8 doubles that, and TP 2 without CP (32K tokens per GPU) is far above it. (The dashed lines are steps measured at 32K, where the same local tokens come from half as many microbatches.)",
+  "kind": "HTML",
+  "en": "<strong>At 64K sequence length (the dashed lines), CP sets the rows.</strong> With CP 16, each GPU holds 4K tokens of a sequence, which at EP 64 is about 4,700 rows per expert: right at the knee. CP 8 doubles that, and TP 2 without CP (32K tokens per GPU) is far above it. (The dashed lines are steps measured at 32K, where the same local tokens come from half as many microbatches.)",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1167,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Expert GEMMs care about rows per expert, not tokens. Halving EP halves the rows per expert and can lower efficiency. In Kimi K3 the knee sits near 4,700 rows per expert; below it, efficiency falls fast.",
+  "kind": "HTML",
+  "en": "Expert GEMMs care about rows per expert, not tokens. Halving EP halves the rows per expert and can lower efficiency. In Kimi K3 the knee sits near 4,700 rows per expert; below it, efficiency falls fast.",
+  "ctx": "body/main/article/div/div/div/div/p",
+  "id": 1168,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So for the most part, DistMoE compute is also well optimized. We can expect to see a small perf drop (3%) for 8K context length at 2K microbatch size. But apart from that, the difference is small.",
+  "kind": "HTML",
+  "en": "So for the most part, DistMoE compute is also well optimized. We can expect to see a small perf drop (3%) for 8K context length at 2K microbatch size. But apart from that, the difference is small.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1169,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Attention.</strong> And the final compute intensive op is attention. We have two attentions, MLA and KDA. MLA reaches 43-45% of bf16 peak at 8K and 53-54% at 64K, whatever the TP or CP split (with Ulysses CP, each GPU runs the whole sequence for a share of the heads).",
+  "kind": "HTML",
+  "en": "<strong>Attention.</strong> And the final compute intensive op is attention. We have two attentions, MLA and KDA. MLA reaches 43-45% of bf16 peak at 8K and 53-54% at 64K, whatever the TP or CP split (with Ulysses CP, each GPU runs the whole sequence for a share of the heads).",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1170,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::KDA, on the other hand, does not scale well with CP or TP. CP 2 speeds it up only 1.5x at 8K, and TP 4 only 1.7x. TP gives the chunked kernel fewer heads per GPU, much like TP narrows the wkv_b GEMM above. CP adds a dependency: the recurrent state passes from one rank to the next. It gets worse at the CP degrees 64K needs: in the traces of our 64K runs at CP 8, KDA's kernels took 2x as long per token as without CP, while TP 2 speeds KDA up 1.8x (measured at 32K). That difference decides the 64K ranking (<a href=\"#sec-ranking\">Section 5</a>).",
+  "kind": "HTML",
+  "en": "KDA, on the other hand, does not scale well with CP or TP. CP 2 speeds it up only 1.5x at 8K, and TP 4 only 1.7x. TP gives the chunked kernel fewer heads per GPU, much like TP narrows the wkv_b GEMM above. CP adds a dependency: the recurrent state passes from one rank to the next. It gets worse at the CP degrees 64K needs: in the traces of our 64K runs at CP 8, KDA's kernels took 2x as long per token as without CP, while TP 2 speeds KDA up 1.8x (measured at 32K). That difference decides the 64K ranking (<a href=\"#sec-ranking\">Section 5</a>).",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1171,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.1.3 The Optimizer Step",
+  "kind": "HTML",
+  "en": "4.1.3 The Optimizer Step",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1172,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Kimi K3 uses DistMuon. Muon orthogonalizes whole weight matrices, but fortunately the routed experts (98% of the weights) need no communication. A GPU's shard of them is two whole experts, which it orthogonalizes in place. The dense weights need only about 0.2 GB each way per GPU. So the optimizer is almost all compute, about the same per GPU in every config. Measured in fake PG steps at 8K, its GPU work is about 0.5 s per step with PP and 0.8 s without.",
+  "kind": "HTML",
+  "en": "Kimi K3 uses DistMuon. Muon orthogonalizes whole weight matrices, but fortunately the routed experts (98% of the weights) need no communication. A GPU's shard of them is two whole experts, which it orthogonalizes in place. The dense weights need only about 0.2 GB each way per GPU. So the optimizer is almost all compute, about the same per GPU in every config. Measured in fake PG steps at 8K, its GPU work is about 0.5 s per step with PP and 0.8 s without.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1173,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.1.4 Putting the Compute Together (No Communication)",
+  "kind": "HTML",
+  "en": "4.1.4 Putting the Compute Together (No Communication)",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1174,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's look at two configs at 8K, both with full remat, to see how these numbers add up. <strong>This does not include any communication</strong>.",
+  "kind": "HTML",
+  "en": "Let's look at two configs at 8K, both with full remat, to see how these numbers add up. <strong>This does not include any communication</strong>.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1175,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Per GPU per step, 8K, 32M tokens",
+  "kind": "HTML",
+  "en": "Per GPU per step, 8K, 32M tokens",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1176,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::ZeRO-1 + PP 8 + EP 64, slowest stage",
+  "kind": "HTML",
+  "en": "ZeRO-1 + PP 8 + EP 64, slowest stage",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1178,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::GEMMs and attention",
+  "kind": "HTML",
+  "en": "GEMMs and attention",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1179,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Recompute (full remat)",
+  "kind": "HTML",
+  "en": "Recompute (full remat)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1182,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::FSDP's weight work (copies, weight quantization)",
+  "kind": "HTML",
+  "en": "FSDP's weight work (copies, weight quantization)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1188,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The main difference is FSDP's weight work. For every microbatch, FSDP copies each layer's gathered weights out of the communication buffer, re-quantizes them to MXFP8, and copies the gradients back in. ZeRO-1 does none of this per microbatch. So even without its collectives, FSDP pays about 3.7 s more in our configs. The rest is about the same.",
+  "kind": "HTML",
+  "en": "The main difference is FSDP's weight work. For every microbatch, FSDP copies each layer's gathered weights out of the communication buffer, re-quantizes them to MXFP8, and copies the gradients back in. ZeRO-1 does none of this per microbatch. So even without its collectives, FSDP pays about 3.7 s more in our configs. The rest is about the same.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1193,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::This wraps up the compute model: measure the kernels with the fake PG, and check the memory-bound ones against a roofline. It leaves out communication, so let's bring that in.",
+  "kind": "HTML",
+  "en": "This wraps up the compute model: measure the kernels with the fake PG, and check the memory-bound ones against a roofline. It leaves out communication, so let's bring that in.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1194,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.2 Communication Latency Model",
+  "kind": "HTML",
+  "en": "4.2 Communication Latency Model",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1195,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::We model communication in two parts: how long each collective takes on its own, and how much a collective and the compute it overlaps slow each other down. For both, small benchmarks on a cluster measure what NVLink and InfiniBand actually deliver, and those numbers feed the rankings.",
+  "kind": "HTML",
+  "en": "We model communication in two parts: how long each collective takes on its own, and how much a collective and the compute it overlaps slow each other down. For both, small benchmarks on a cluster measure what NVLink and InfiniBand actually deliver, and those numbers feed the rankings.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1196,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.2.1 Estimating a Collective's Time",
+  "kind": "HTML",
+  "en": "4.2.1 Estimating a Collective's Time",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1197,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's look at our cluster from the network's point of view.",
+  "kind": "HTML",
+  "en": "Let's look at our cluster from the network's point of view.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1198,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Its 512 GPUs form 8 NVL domains of 64. Inside a domain, every GPU reaches every other over NVLink. Between domains, traffic leaves through NICs into an InfiniBand (IB) fabric. Each GPU has two NICs of 50 GB/s per direction. To keep things simple, we combine them into one 100 GB/s NIC per GPU. An NVL domain has 64 of these links, sending 6.4 TB/s into the IB fabric when they all run together.",
+  "kind": "HTML",
+  "en": "Its 512 GPUs form 8 NVL domains of 64. Inside a domain, every GPU reaches every other over NVLink. Between domains, traffic leaves through NICs into an InfiniBand (IB) fabric. Each GPU has two NICs of 50 GB/s per direction. To keep things simple, we combine them into one 100 GB/s NIC per GPU. An NVL domain has 64 of these links, sending 6.4 TB/s into the IB fabric when they all run together.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1199,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::To see how to estimate a collective's time, let's take an all-gather. For our workload NCCL runs it as a ring: the ranks form a loop, and at every step each rank passes one share to the next, all at once. After <i>n</i> − 1 steps every rank holds every share:",
+  "kind": "HTML",
+  "en": "To see how to estimate a collective's time, let's take an all-gather. For our workload NCCL runs it as a ring: the ranks form a loop, and at every step each rank passes one share to the next, all at once. After <i>n</i> − 1 steps every rank holds every share:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1200,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::↻ Replay",
+  "kind": "HTML",
+  "en": "↻ Replay",
+  "ctx": "body/main/article/div/div/div/div/button",
+  "id": 1201,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::However, this view is simplified. Two details matter for timing it correctly.",
+  "kind": "HTML",
+  "en": "However, this view is simplified. Two details matter for timing it correctly.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1202,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Detail 1: many rings at once.</strong> One ring cannot fill NVLink or InfiniBand, so NCCL runs many rings at once, called channels. It splits each rank's data into chunks, one per channel, and each channel is its own ring through every GPU of the group.",
+  "kind": "HTML",
+  "en": "<strong>Detail 1: many rings at once.</strong> One ring cannot fill NVLink or InfiniBand, so NCCL runs many rings at once, called channels. It splits each rank's data into chunks, one per channel, and each channel is its own ring through every GPU of the group.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1203,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The catch: each channel is driven by one thread block pinned to one SM. NCCL typically runs 32 channels, so an all-gather occupies 32 of the GPU's 152 SMs. This is what slows down the compute it overlaps (<a href=\"#sec-latency-2-2\">Section 4.2.2</a>).",
+  "kind": "HTML",
+  "en": "The catch: each channel is driven by one thread block pinned to one SM. NCCL typically runs 32 channels, so an all-gather occupies 32 of the GPU's 152 SMs. This is what slows down the compute it overlaps (<a href=\"#sec-latency-2-2\">Section 4.2.2</a>).",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1204,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Detail 2: who is the bottleneck, NVLink or InfiniBand?</strong> Before this study I assumed InfiniBand, since one NIC is slower than NVLink. But what matters is the total NIC bandwidth a group can use, not one NIC's.",
+  "kind": "HTML",
+  "en": "<strong>Detail 2: who is the bottleneck, NVLink or InfiniBand?</strong> Before this study I assumed InfiniBand, since one NIC is slower than NVLink. But what matters is the total NIC bandwidth a group can use, not one NIC's.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1205,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Our FSDP 512 + EP 64 config shows both cases. Its dense weights are sharded over all 512 GPUs, so their FSDP group has 64 GPUs in every NVL domain, and all 64 of the domain's NICs carry data to the other domains: 6,400 GB/s of InfiniBand against NVLink's few hundred GB/s (up to about 640 GB/s for large messages). The slowest link sets the pace, so here NVLink is the bottleneck.",
+  "kind": "HTML",
+  "en": "Our FSDP 512 + EP 64 config shows both cases. Its dense weights are sharded over all 512 GPUs, so their FSDP group has 64 GPUs in every NVL domain, and all 64 of the domain's NICs carry data to the other domains: 6,400 GB/s of InfiniBand against NVLink's few hundred GB/s (up to about 640 GB/s for large messages). The slowest link sets the pace, so here NVLink is the bottleneck.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1206,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The experts are different. After EP each GPU holds 14 experts, and FSDP shards them over 8 GPUs, one in each NVL domain. That ring has no NVLink hop at all and leaves each domain through a single NIC: 100 GB/s on paper, about 82 GB/s measured, well below NVLink. Here InfiniBand is the bottleneck.",
+  "kind": "HTML",
+  "en": "The experts are different. After EP each GPU holds 14 experts, and FSDP shards them over 8 GPUs, one in each NVL domain. That ring has no NVLink hop at all and leaves each domain through a single NIC: 100 GB/s on paper, about 82 GB/s measured, well below NVLink. Here InfiniBand is the bottleneck.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1207,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So although EP makes the expert shard smaller, it takes longer to gather. Per layer and microbatch at FSDP 512 and 8K, with the bandwidths we measured on GB300 (<a href=\"#sec-methodology-1\">Appendix A.1</a>):",
+  "kind": "HTML",
+  "en": "So although EP makes the expert shard smaller, it takes longer to gather. Per layer and microbatch at FSDP 512 and 8K, with the bandwidths we measured on GB300 (<a href=\"#sec-methodology-1\">Appendix A.1</a>):",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1208,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Per layer and microbatch",
+  "kind": "HTML",
+  "en": "Per layer and microbatch",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1209,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Received per GPU",
+  "kind": "HTML",
+  "en": "Received per GPU",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1210,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::NICs per NVL domain",
+  "kind": "HTML",
+  "en": "NICs per NVL domain",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1211,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::All-gather",
+  "kind": "HTML",
+  "en": "All-gather",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1212,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::64: NVLink speed",
+  "kind": "HTML",
+  "en": "64: NVLink speed",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1215,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Expert shard",
+  "kind": "HTML",
+  "en": "Expert shard",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1217,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::1: about 82 GB/s",
+  "kind": "HTML",
+  "en": "1: about 82 GB/s",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1219,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So a ring's bandwidth across NVL domains is the smaller of NVLink's and the NICs it can use. With <i>k</i> GPUs of the group in each NVL domain, it gets <i>k</i> NICs there:",
+  "kind": "HTML",
+  "en": "So a ring's bandwidth across NVL domains is the smaller of NVLink's and the NICs it can use. With <i>k</i> GPUs of the group in each NVL domain, it gets <i>k</i> NICs there:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1221,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Bandwidth",
+  "kind": "HTML",
+  "en": "Bandwidth",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1222,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × one NIC)",
+  "kind": "HTML",
+  "en": "min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × one NIC)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1223,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>k</i>: number of GPUs of the FSDP group in each NVL domain",
+  "kind": "HTML",
+  "en": "<i>k</i>: number of GPUs of the FSDP group in each NVL domain",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1224,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Across NVL domains, bandwidth is set by how many NICs carry the traffic. With EP, the FSDP-sharded experts have very few NICs for their FSDP collectives, so InfiniBand bounds them. The dense weights are sharded across all NVL domains, with many NICs for their collectives, so NVLink is the slower link.",
+  "kind": "HTML",
+  "en": "Across NVL domains, bandwidth is set by how many NICs carry the traffic. With EP, the FSDP-sharded experts have very few NICs for their FSDP collectives, so InfiniBand bounds them. The dense weights are sharded across all NVL domains, with many NICs for their collectives, so NVLink is the slower link.",
+  "ctx": "body/main/article/div/div/div/div/p",
+  "id": 1225,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So the model times an all-gather, and a reduce-scatter, which runs the same ring, as:",
+  "kind": "HTML",
+  "en": "So the model times an all-gather, and a reduce-scatter, which runs the same ring, as:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1226,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::number of GPUs in the group",
+  "kind": "HTML",
+  "en": "number of GPUs in the group",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1228,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::FSDP 512: 512 / TP for dense weights, 8 for an expert shard",
+  "kind": "HTML",
+  "en": "FSDP 512: 512 / TP for dense weights, 8 for an expert shard",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1229,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::number of GPUs of the group in each NVL domain",
+  "kind": "HTML",
+  "en": "number of GPUs of the group in each NVL domain",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1231,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::so the NICs it has there: 64 / TP for dense weights, 1 for an expert shard; a group inside one NVL domain (TP, CP, FSDP within a PP stage) has no NIC term: NVLink alone",
+  "kind": "HTML",
+  "en": "so the NICs it has there: 64 / TP for dense weights, 1 for an expert shard; a group inside one NVL domain (TP, CP, FSDP within a PP stage) has no NIC term: NVLink alone",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1232,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>eff</i>",
+  "kind": "HTML",
+  "en": "<i>eff</i>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1233,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::0.92 for <i>k</i> &gt; 1, 0.82 for <i>k</i> = 1",
+  "kind": "HTML",
+  "en": "0.92 for <i>k</i> &gt; 1, 0.82 for <i>k</i> = 1",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1234,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::InfiniBand only: the fraction of a NIC's line rate the ring reaches, as measured",
+  "kind": "HTML",
+  "en": "InfiniBand only: the fraction of a NIC's line rate the ring reaches, as measured",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1235,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>NVLink</i><sub>observed</sub>",
+  "kind": "HTML",
+  "en": "<i>NVLink</i><sub>observed</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1236,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::NCCL's measured all-gather bandwidth at the message size",
+  "kind": "HTML",
+  "en": "NCCL's measured all-gather bandwidth at the message size",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1237,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::from about 400 GB/s at 64 MB to about 640 GB/s at 2 GB; observed, so NCCL's efficiency is already in it (no <i>eff</i>)",
+  "kind": "HTML",
+  "en": "from about 400 GB/s at 64 MB to about 640 GB/s at 2 GB; observed, so NCCL's efficiency is already in it (no <i>eff</i>)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1238,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>bytes</i><sub>moved</sub>",
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>moved</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1239,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::bytes × (<i>n</i> − 1) / <i>n</i>",
+  "kind": "HTML",
+  "en": "bytes × (<i>n</i> − 1) / <i>n</i>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1240,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::what each GPU receives (all-gather) or sends (reduce-scatter): the whole tensor but its own share",
+  "kind": "HTML",
+  "en": "what each GPU receives (all-gather) or sends (reduce-scatter): the whole tensor but its own share",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1241,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>t</i><sub>comm</sub>",
+  "kind": "HTML",
+  "en": "<i>t</i><sub>comm</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1242,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>bytes</i><sub>moved</sub> / min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × 100 GB/s × <i>eff</i>)",
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>moved</sub> / min(<i>NVLink</i><sub>observed</sub>, <i>k</i> × 100 GB/s × <i>eff</i>)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1243,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the moved bytes over the slower of NVLink and the group's NICs",
+  "kind": "HTML",
+  "en": "the moved bytes over the slower of NVLink and the group's NICs",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1244,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::A reduce-scatter also does the reduction, which can make it somewhat slower than an all-gather; we skip that for simplicity.",
+  "kind": "HTML",
+  "en": "A reduce-scatter also does the reduction, which can make it somewhat slower than an all-gather; we skip that for simplicity.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1245,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Here is how each parallelism's communication maps onto it.",
+  "kind": "HTML",
+  "en": "Here is how each parallelism's communication maps onto it.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1246,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>FSDP</strong> is the case above.",
+  "kind": "HTML",
+  "en": "<strong>FSDP</strong> is the case above.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1247,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>TP</strong>'s collectives are all-gathers and reduce-scatters too, so the same formula covers them. Its group stays inside an NVL domain, so only NVLink counts. As for FSDP, NCCL's NVLink bandwidth depends on the message size, so we measured it over a range of sizes and read it at each collective's size.",
+  "kind": "HTML",
+  "en": "<strong>TP</strong>'s collectives are all-gathers and reduce-scatters too, so the same formula covers them. Its group stays inside an NVL domain, so only NVLink counts. As for FSDP, NCCL's NVLink bandwidth depends on the message size, so we measured it over a range of sizes and read it at each collective's size.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1248,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>CP</strong>'s collectives also stay inside an NVL domain: MLA's all-to-alls and KDA's recurrent state passed between ranks. We take the bytes each moves over the measured NVLink bandwidth at that size.",
+  "kind": "HTML",
+  "en": "<strong>CP</strong>'s collectives also stay inside an NVL domain: MLA's all-to-alls and KDA's recurrent state passed between ranks. We take the bytes each moves over the measured NVLink bandwidth at that size.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1249,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>PP</strong> sends each hop from one GPU to one GPU, through one NIC, and we measured it at 90% of the NIC's line rate. <a href=\"#sec-latency-3\">Section 4.3</a> covers what a hop carries.",
+  "kind": "HTML",
+  "en": "<strong>PP</strong> sends each hop from one GPU to one GPU, through one NIC, and we measured it at 90% of the NIC's line rate. <a href=\"#sec-latency-3\">Section 4.3</a> covers what a hop carries.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1250,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>EP</strong> needs a little more work, because of how DistMoE works. DistMoE overlaps compute and communication at a fine grain inside a persistent kernel: it moves tokens with loads and stores into the other GPUs' memory, not with an NCCL collective. Our compute model runs DistMoE with the fake PG, where those peer loads and stores become reads and writes to local HBM. So we time EP's dispatch and combine in three steps:",
+  "kind": "HTML",
+  "en": "<strong>EP</strong> needs a little more work, because of how DistMoE works. DistMoE overlaps compute and communication at a fine grain inside a persistent kernel: it moves tokens with loads and stores into the other GPUs' memory, not with an NCCL collective. Our compute model runs DistMoE with the fake PG, where those peer loads and stores become reads and writes to local HBM. So we time EP's dispatch and combine in three steps:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1251,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Compute the bytes that dispatch and combine move under balanced routing.",
+  "kind": "HTML",
+  "en": "Compute the bytes that dispatch and combine move under balanced routing.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1252,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::From DistMoE's activation budget, find how many layers recompute, and so how many dispatches and combines run again.",
+  "kind": "HTML",
+  "en": "From DistMoE's activation budget, find how many layers recompute, and so how many dispatches and combines run again.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1253,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Divide the bytes by NVLink's bandwidth, about 900 GB/s per direction. (Not NCCL's measured bandwidth: these are DistMoE's own loads and stores.) The fake runs already moved the same bytes through local HBM, so we subtract that time to remove the bias.",
+  "kind": "HTML",
+  "en": "Divide the bytes by NVLink's bandwidth, about 900 GB/s per direction. (Not NCCL's measured bandwidth: these are DistMoE's own loads and stores.) The fake runs already moved the same bytes through local HBM, so we subtract that time to remove the bias.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1254,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>bytes</i><sub>out</sub>",
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>out</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1255,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::each token goes to 16 experts, sent in the 3,584-wide latent in bf16; with balanced routing, (EP − 1) / EP of the rows go to other GPUs",
+  "kind": "HTML",
+  "en": "each token goes to 16 experts, sent in the 3,584-wide latent in bf16; with balanced routing, (EP − 1) / EP of the rows go to other GPUs",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1257,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>t</i><sub>dir</sub>",
+  "kind": "HTML",
+  "en": "<i>t</i><sub>dir</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1258,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>bytes</i><sub>out</sub> / <i>NVLink</i><sub>peak</sub> − <i>bytes</i><sub>out</sub> / HBM",
+  "kind": "HTML",
+  "en": "<i>bytes</i><sub>out</sub> / <i>NVLink</i><sub>peak</sub> − <i>bytes</i><sub>out</sub> / HBM",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1259,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::one direction (dispatch or combine). <i>NVLink</i><sub>peak</sub>: 900 GB/s per direction, since DistMoE moves tokens with its own loads and stores, not NCCL; HBM: 8 TB/s, where the fake PG runs already moved them",
+  "kind": "HTML",
+  "en": "one direction (dispatch or combine). <i>NVLink</i><sub>peak</sub>: 900 GB/s per direction, since DistMoE moves tokens with its own loads and stores, not NCCL; HBM: 8 TB/s, where the fake PG runs already moved them",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1260,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>passes</i>",
+  "kind": "HTML",
+  "en": "<i>passes</i>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1261,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::2 + the share of MoE layers that recompute",
+  "kind": "HTML",
+  "en": "2 + the share of MoE layers that recompute",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1262,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::forward and backward, plus DistMoE's recompute in the layers whose intermediates are not kept",
+  "kind": "HTML",
+  "en": "forward and backward, plus DistMoE's recompute in the layers whose intermediates are not kept",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1263,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::2 × <i>passes</i> × <i>t</i><sub>dir</sub>",
+  "kind": "HTML",
+  "en": "2 × <i>passes</i> × <i>t</i><sub>dir</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1265,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::dispatch and combine, per MoE layer and microbatch",
+  "kind": "HTML",
+  "en": "dispatch and combine, per MoE layer and microbatch",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1266,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::At 8K with FSDP 512 + EP 64:",
+  "kind": "HTML",
+  "en": "At 8K with FSDP 512 + EP 64:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1267,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Bytes:</strong> 8,192 x 16 x 3,584 x 2 B = 0.94 GB per MoE layer and microbatch, of which 0.92 GB leave the GPU.",
+  "kind": "HTML",
+  "en": "<strong>Bytes:</strong> 8,192 x 16 x 3,584 x 2 B = 0.94 GB per MoE layer and microbatch, of which 0.92 GB leave the GPU.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1268,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Time:</strong> 0.92 GB takes 1.03 ms over NVLink and 0.12 ms in HBM: 0.91 ms more, per direction.",
+  "kind": "HTML",
+  "en": "<strong>Time:</strong> 0.92 GB takes 1.03 ms over NVLink and 0.12 ms in HBM: 0.91 ms more, per direction.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1269,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Passes:</strong> dispatch and combine, in the forward, the backward, and DistMoE's recompute: 6 x 0.91 = 5.5 ms per MoE layer and microbatch.",
+  "kind": "HTML",
+  "en": "<strong>Passes:</strong> dispatch and combine, in the forward, the backward, and DistMoE's recompute: 6 x 0.91 = 5.5 ms per MoE layer and microbatch.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1270,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Per step:</strong> 92 MoE layers x 8 microbatches x 5.5 ms = <strong>4.0 s</strong>. Our runs quantize the tokens to MXFP8 before dispatching them, which halves the dispatch's bytes (the combine stays bf16): about 3.4 s.",
+  "kind": "HTML",
+  "en": "<strong>Per step:</strong> 92 MoE layers x 8 microbatches x 5.5 ms = <strong>4.0 s</strong>. Our runs quantize the tokens to MXFP8 before dispatching them, which halves the dispatch's bytes (the combine stays bf16): about 3.4 s.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1271,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::An EP group larger than an NVL domain sends part of its dispatch and combine over InfiniBand, where it gets slow. So at PP 4, whose stages have 128 GPUs, we keep EP at 64.",
+  "kind": "HTML",
+  "en": "An EP group larger than an NVL domain sends part of its dispatch and combine over InfiniBand, where it gets slow. So at PP 4, whose stages have 128 GPUs, we keep EP at 64.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1272,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::That covers how we estimate each collective's time on its own.",
+  "kind": "HTML",
+  "en": "That covers how we estimate each collective's time on its own.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1273,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.2.2 Overlap Is Not Free",
+  "kind": "HTML",
+  "en": "4.2.2 Overlap Is Not Free",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1274,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Training frameworks try hard to hide communication behind compute. But hidden does not mean free. As the all-gather example showed, a collective occupies SMs, which slows down the compute it overlaps, and the collective slows down too. We measured both on 16 GPUs connected by NVLink (<a href=\"#sec-methodology-1\">Appendix A.1</a>), overlapping each collective with a GEMM or a memory-bound kernel:",
+  "kind": "HTML",
+  "en": "Training frameworks try hard to hide communication behind compute. But hidden does not mean free. As the all-gather example showed, a collective occupies SMs, which slows down the compute it overlaps, and the collective slows down too. We measured both on 16 GPUs connected by NVLink (<a href=\"#sec-methodology-1\">Appendix A.1</a>), overlapping each collective with a GEMM or a memory-bound kernel:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1275,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::1 GB collective",
+  "kind": "HTML",
+  "en": "1 GB collective",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1276,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Bus bandwidth alone",
+  "kind": "HTML",
+  "en": "Bus bandwidth alone",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1277,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::GEMM slowdown",
+  "kind": "HTML",
+  "en": "GEMM slowdown",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1279,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Memory-bound slowdown",
+  "kind": "HTML",
+  "en": "Memory-bound slowdown",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1280,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Collective slowdown",
+  "kind": "HTML",
+  "en": "Collective slowdown",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1281,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Reduce-scatter",
+  "kind": "HTML",
+  "en": "Reduce-scatter",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1286,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::All-to-all",
+  "kind": "HTML",
+  "en": "All-to-all",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1290,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The slowdown follows the collective's share of the SMs.</strong> NCCL runs 32 channels (21% of the GPU's 152 SMs), and both the GEMM and the memory-bound kernel run about 1.3x slower while a collective is active. This is close to the 1 / (1 - 0.21) = 1.27 that losing those SMs alone predicts.",
+  "kind": "HTML",
+  "en": "<strong>The slowdown follows the collective's share of the SMs.</strong> NCCL runs 32 channels (21% of the GPU's 152 SMs), and both the GEMM and the memory-bound kernel run about 1.3x slower while a collective is active. This is close to the 1 / (1 - 0.21) = 1.27 that losing those SMs alone predicts.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1294,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The collective slows down as well</strong>, 1.4-2.2x when it shares the GPU with compute. A collective that looks hidden by its solo time may not be.",
+  "kind": "HTML",
+  "en": "<strong>The collective slows down as well</strong>, 1.4-2.2x when it shares the GPU with compute. A collective that looks hidden by its solo time may not be.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1295,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So an overlapped collective costs two penalties. We model them as follows. With <i>t</i><sub>comm</sub> the collective's time alone, <i>t</i><sub>compute</sub> the time alone of the compute it hides behind, and the measured slowdowns (compute 1.3x; collective 1.6x, the middle of the all-gather's and reduce-scatter's, the collectives FSDP runs):",
+  "kind": "HTML",
+  "en": "So an overlapped collective costs two penalties. We model them as follows. With <i>t</i><sub>comm</sub> the collective's time alone, <i>t</i><sub>compute</sub> the time alone of the compute it hides behind, and the measured slowdowns (compute 1.3x; collective 1.6x, the middle of the all-gather's and reduce-scatter's, the collectives FSDP runs):",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1296,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>T</i><sub>overlap</sub>",
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub>",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1297,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::min(1.6 × <i>t</i><sub>comm</sub>, 1.3 × <i>t</i><sub>compute</sub>)",
+  "kind": "HTML",
+  "en": "min(1.6 × <i>t</i><sub>comm</sub>, 1.3 × <i>t</i><sub>compute</sub>)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1298,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::wall time the two run together, both slowed down",
+  "kind": "HTML",
+  "en": "wall time the two run together, both slowed down",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1299,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Compute penalty",
+  "kind": "HTML",
+  "en": "Compute penalty",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1300,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.3",
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.3",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1301,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the extra time the overlapped compute took",
+  "kind": "HTML",
+  "en": "the extra time the overlapped compute took",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1302,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Collective penalty",
+  "kind": "HTML",
+  "en": "Collective penalty",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1303,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::max(0, <i>t</i><sub>comm</sub> − <i>T</i><sub>overlap</sub> / 1.6) − max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>)",
+  "kind": "HTML",
+  "en": "max(0, <i>t</i><sub>comm</sub> − <i>T</i><sub>overlap</sub> / 1.6) − max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1304,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::what is left of the collective after the compute ends, beyond what would be exposed anyway",
+  "kind": "HTML",
+  "en": "what is left of the collective after the compute ends, beyond what would be exposed anyway",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1305,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Compute penalty</strong>: the compute runs 1.3x slower while the collective runs alongside it.",
+  "kind": "HTML",
+  "en": "<strong>Compute penalty</strong>: the compute runs 1.3x slower while the collective runs alongside it.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1306,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Collective penalty</strong>: the collective runs 1.6x slower while it overlaps. That is free as long as it still finishes within the compute (itself stretched 1.3x). Otherwise its remainder runs afterwards, alone and at full speed. The last term, max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>), would be exposed even without any slowdown, so the model counts it as plain exposed time.",
+  "kind": "HTML",
+  "en": "<strong>Collective penalty</strong>: the collective runs 1.6x slower while it overlaps. That is free as long as it still finishes within the compute (itself stretched 1.3x). Otherwise its remainder runs afterwards, alone and at full speed. The last term, max(0, <i>t</i><sub>comm</sub> − <i>t</i><sub>compute</sub>), would be exposed even without any slowdown, so the model counts it as plain exposed time.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1307,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Two examples:",
+  "kind": "HTML",
+  "en": "Two examples:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1308,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>t</i><sub>compute</sub>",
+  "kind": "HTML",
+  "en": "<i>t</i><sub>compute</sub>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1309,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::In the first, the collective finishes at 1.6 ms, when the compute has done 1.23 ms of its work (0.37 ms of penalty). In the second, the compute finishes first, at 13 ms; the collective has done 8.13 ms of its work by then, and its last 1.88 ms run alone.",
+  "kind": "HTML",
+  "en": "In the first, the collective finishes at 1.6 ms, when the compute has done 1.23 ms of its work (0.37 ms of penalty). In the second, the compute finishes first, at 13 ms; the collective has done 8.13 ms of its work by then, and its last 1.88 ms run alone.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1320,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Across NVL domains</strong>, we ran the same experiment with FSDP's collectives and saw similar slowdowns (about 1.3x on the compute, 1.7x on the collective), so the same formulas hold.",
+  "kind": "HTML",
+  "en": "<strong>Across NVL domains</strong>, we ran the same experiment with FSDP's collectives and saw similar slowdowns (about 1.3x on the compute, 1.7x on the collective), so the same formulas hold.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1321,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::FSDP's expert shard is the exception. Its group has one GPU per NVL domain, so it runs on one NIC, and NCCL uses only 1 (all-gather) to 8 (reduce-scatter) SMs for it. Measured with one GPU per host, the compute slows down about 1.1x and the collective about 1.2x. The model weights the two sets of slowdowns by each part's share of FSDP's communication time; at FSDP 512, the expert shard is 84% of it.",
+  "kind": "HTML",
+  "en": "FSDP's expert shard is the exception. Its group has one GPU per NVL domain, so it runs on one NIC, and NCCL uses only 1 (all-gather) to 8 (reduce-scatter) SMs for it. Measured with one GPU per host, the compute slows down about 1.1x and the collective about 1.2x. The model weights the two sets of slowdowns by each part's share of FSDP's communication time; at FSDP 512, the expert shard is 84% of it.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1322,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>PP's hops</strong> cost less. The NIC moves the data itself, so NCCL takes one SM per side, and GEMMs on both the sending and the receiving GPU slow down about 1.1x (memory-bound work barely at all; we charge 1.1x on all of it):",
+  "kind": "HTML",
+  "en": "<strong>PP's hops</strong> cost less. The NIC moves the data itself, so NCCL takes one SM per side, and GEMMs on both the sending and the receiving GPU slow down about 1.1x (memory-bound work barely at all; we charge 1.1x on all of it):",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1323,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::bytes / (0.9 × 100 GB/s) = bytes / 90 GB/s",
+  "kind": "HTML",
+  "en": "bytes / (0.9 × 100 GB/s) = bytes / 90 GB/s",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1325,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::a hop's time: one GB200 NIC at 90% of its line rate, as measured",
+  "kind": "HTML",
+  "en": "a hop's time: one GB200 NIC at 90% of its line rate, as measured",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1326,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::min(<i>t</i><sub>hop</sub>, 1.1 × <i>t</i><sub>compute</sub>)",
+  "kind": "HTML",
+  "en": "min(<i>t</i><sub>hop</sub>, 1.1 × <i>t</i><sub>compute</sub>)",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1327,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the hop's time, whenever the GPU has compute to run",
+  "kind": "HTML",
+  "en": "the hop's time, whenever the GPU has compute to run",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1328,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.1",
+  "kind": "HTML",
+  "en": "<i>T</i><sub>overlap</sub> − <i>T</i><sub>overlap</sub> / 1.1",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1329,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::on the sending and the receiving GPU alike",
+  "kind": "HTML",
+  "en": "on the sending and the receiving GPU alike",
+  "ctx": "body/main/article/div/div/div/div/div/div/span",
+  "id": 1330,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::TP and CP are charged the way TorchTitan runs them: TP with its eager async TP linears (<code>AsyncTensorParallelTransform</code>), which overlap three of TP's four collectives per layer with their GEMMs, and CP exposed, since Ulysses' all-to-alls run in sequence with attention.",
+  "kind": "HTML",
+  "en": "TP and CP are charged the way TorchTitan runs them: TP with its eager async TP linears (<code>AsyncTensorParallelTransform</code>), which overlap three of TP's four collectives per layer with their GEMMs, and CP exposed, since Ulysses' all-to-alls run in sequence with attention.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1331,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Hiding a collective is not free. While it overlaps compute, both run slower: the compute by up to 1.3x, the collective by 1.4-2.2x in our measurements.",
+  "kind": "HTML",
+  "en": "Hiding a collective is not free. While it overlaps compute, both run slower: the compute by up to 1.3x, the collective by 1.4-2.2x in our measurements.",
+  "ctx": "body/main/article/div/div/div/div/p",
+  "id": 1332,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.3 Pipelines: Hops and Schedules",
+  "kind": "HTML",
+  "en": "4.3 Pipelines: Hops and Schedules",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1333,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So far we know how to model compute and collectives, but there is one more piece to the puzzle: pipeline parallelism. PP brings its own overheads, and they depend on the schedule, so we model them per schedule.",
+  "kind": "HTML",
+  "en": "So far we know how to model compute and collectives, but there is one more piece to the puzzle: pipeline parallelism. PP brings its own overheads, and they depend on the schedule, so we model them per schedule.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1334,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::We look at the two schedules TorchTitan has: <strong>plain 1F1B</strong>, which alternates one forward and one backward per stage, and <strong>interleaved 1F1B</strong>, which splits each stage into <code>v</code> chunks so more work is in flight.",
+  "kind": "HTML",
+  "en": "We look at the two schedules TorchTitan has: <strong>plain 1F1B</strong>, which alternates one forward and one backward per stage, and <strong>interleaved 1F1B</strong>, which splits each stage into <code>v</code> chunks so more work is in flight.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1336,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's formalize it. We have <code>P</code> equal stages and <code>M</code> microbatches in total; <code>t</code> is one stage's forward and backward for one microbatch, and <code>h</code> is one hop. Equal stages are just for simplicity: the model itself simulates each config's real schedule, with uneven stages and each hop's own bytes.",
+  "kind": "HTML",
+  "en": "Let's formalize it. We have <code>P</code> equal stages and <code>M</code> microbatches in total; <code>t</code> is one stage's forward and backward for one microbatch, and <code>h</code> is one hop. Equal stages are just for simplicity: the model itself simulates each config's real schedule, with uneven stages and each hop's own bytes.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1337,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Broadly, a PP step has three phases:",
+  "kind": "HTML",
+  "en": "Broadly, a PP step has three phases:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1338,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Warmup:</strong> fill the pipeline. Later ranks sit idle while they wait for the first microbatch to arrive.",
+  "kind": "HTML",
+  "en": "<strong>Warmup:</strong> fill the pipeline. Later ranks sit idle while they wait for the first microbatch to arrive.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1339,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Steady state:</strong> every stage has work lined up. The schedule decides how many microbatches are in flight, and runs forwards and backwards to keep the pipeline busy.",
+  "kind": "HTML",
+  "en": "<strong>Steady state:</strong> every stage has work lined up. The schedule decides how many microbatches are in flight, and runs forwards and backwards to keep the pipeline busy.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1340,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Cooldown:</strong> drain the pipeline once all <code>M</code> microbatches are scheduled.",
+  "kind": "HTML",
+  "en": "<strong>Cooldown:</strong> drain the pipeline once all <code>M</code> microbatches are scheduled.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1341,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Warmup and cooldown have natural bubbles, because some ranks are waiting. In the steady state, the schedule and how uneven the stages are decide how big the bubbles get.",
+  "kind": "HTML",
+  "en": "Warmup and cooldown have natural bubbles, because some ranks are waiting. In the steady state, the schedule and how uneven the stages are decide how big the bubbles get.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1342,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The hops matter too. With plain 1F1B a hop can be fully exposed: a stage waits for its input to arrive (the hatched gaps in the first figure). Interleaved 1F1B has enough work in flight to hide the hops:",
+  "kind": "HTML",
+  "en": "The hops matter too. With plain 1F1B a hop can be fully exposed: a stage waits for its input to arrive (the hatched gaps in the first figure). Interleaved 1F1B has enough work in flight to hide the hops:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1343,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Adding it up</strong>, the step has four parts (they match the schedule simulation exactly for equal stages; <a href=\"#sec-methodology-2\">Appendix A.2</a> shows why the hops behave this way):",
+  "kind": "HTML",
+  "en": "<strong>Adding it up</strong>, the step has four parts (they match the schedule simulation exactly for equal stages; <a href=\"#sec-methodology-2\">Appendix A.2</a> shows why the hops behave this way):",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1357,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Part of the step",
+  "kind": "HTML",
+  "en": "Part of the step",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1358,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Plain 1F1B",
+  "kind": "HTML",
+  "en": "Plain 1F1B",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1359,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Time",
+  "kind": "HTML",
+  "en": "Time",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1360,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<b>Work</b><br><span class=\"sub\">every microbatch's forward and backward</span>",
+  "kind": "HTML",
+  "en": "<b>Work</b><br><span class=\"sub\">every microbatch's forward and backward</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1362,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<b>Warmup and cooldown</b><br><span class=\"sub\">stages idle while the pipeline fills and drains</span>",
+  "kind": "HTML",
+  "en": "<b>Warmup and cooldown</b><br><span class=\"sub\">stages idle while the pipeline fills and drains</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1365,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<b>Hops, steady state</b><br><span class=\"sub\">stages waiting for hops between warmup and cooldown</span>",
+  "kind": "HTML",
+  "en": "<b>Hops, steady state</b><br><span class=\"sub\">stages waiting for hops between warmup and cooldown</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1369,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<b>Hops, fill and drain</b><br><span class=\"sub\">hops while the pipeline fills and drains</span>",
+  "kind": "HTML",
+  "en": "<b>Hops, fill and drain</b><br><span class=\"sub\">hops while the pipeline fills and drains</span>",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1371,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the sum",
+  "kind": "HTML",
+  "en": "the sum",
+  "ctx": "body/main/article/div/div/div/div/table/tr/td",
+  "id": 1375,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Time for the timelines above: <i>P</i> = 4, <i>M</i> = 8, <i>t</i> = 3, <i>h</i> = 0.5, <i>v</i> = 2",
+  "kind": "HTML",
+  "en": "Time for the timelines above: <i>P</i> = 4, <i>M</i> = 8, <i>t</i> = 3, <i>h</i> = 0.5, <i>v</i> = 2",
+  "ctx": "body/main/article/div/div/div/div/table/caption",
+  "id": 1378,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Interleaving shrinks the warmup and cooldown by <code>v</code>, and turns the hops from a cost every microbatch pays into one paid once.",
+  "kind": "HTML",
+  "en": "Interleaving shrinks the warmup and cooldown by <code>v</code>, and turns the hops from a cost every microbatch pays into one paid once.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1379,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.3.2 What a Hop Carries: Attention Residuals",
+  "kind": "HTML",
+  "en": "4.3.2 What a Hop Carries: Attention Residuals",
+  "ctx": "body/main/article/div/div/div/h3",
+  "id": 1380,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::In general, a hop carries the hidden state. Kimi K3 also has attention residuals (<a href=\"#sec-setup\">Section 1</a>), and they interact with PP in an interesting way: a stage needs the blocks of every stage before it, so later stages need much more input data than earlier ones. TorchTitan handles this differently for the two schedules:",
+  "kind": "HTML",
+  "en": "In general, a hop carries the hidden state. Kimi K3 also has attention residuals (<a href=\"#sec-setup\">Section 1</a>), and they interact with PP in an interesting way: a stage needs the blocks of every stage before it, so later stages need much more input data than earlier ones. TorchTitan handles this differently for the two schedules:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1381,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>chain</strong> (plain 1F1B): the naive way. Every hop carries the hidden state and the whole block stack so far, so hops grow along the pipeline. At PP 8, the hop into the last stage carries nearly three times the bytes of the hop into the second.",
+  "kind": "HTML",
+  "en": "<strong>chain</strong> (plain 1F1B): the naive way. Every hop carries the hidden state and the whole block stack so far, so hops grow along the pipeline. At PP 8, the hop into the last stage carries nearly three times the bytes of the hop into the second.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1382,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>cache</strong> (interleaved 1F1B): conceptually, each rank stores the attention-residual blocks it has seen so far. A rank comes back for later chunks of the same microbatch, so it keeps the blocks it already received, and a hop carries only the hidden state and the blocks the receiver has not seen.",
+  "kind": "HTML",
+  "en": "<strong>cache</strong> (interleaved 1F1B): conceptually, each rank stores the attention-residual blocks it has seen so far. A rank comes back for later chunks of the same microbatch, so it keeps the blocks it already received, and a hop carries only the hidden state and the blocks the receiver has not seen.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1383,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Above each forward hop: what it carries; <b>h</b> is the hidden state, colored squares are attention-residual blocks (E: the embedding). The backward mirrors each, with gradients.",
+  "kind": "HTML",
+  "en": "Above each forward hop: what it carries; <b>h</b> is the hidden state, colored squares are attention-residual blocks (E: the embedding). The backward mirrors each, with gradients.",
+  "ctx": "body/main/article/div/div/div/div/p",
+  "id": 1384,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Since stages send less, cache lowers the hop overhead, as we will see in <a href=\"#sec-ranking-3\">Section 5.3</a>.",
+  "kind": "HTML",
+  "en": "Since stages send less, cache lowers the hop overhead, as we will see in <a href=\"#sec-ranking-3\">Section 5.3</a>.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1385,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::4.4 Assembling the Step Time",
+  "kind": "HTML",
+  "en": "4.4 Assembling the Step Time",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1386,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::We have the foundation: compute latency, communication latency and the pipeline overhead. Now let's glue these pieces together to estimate the step time.",
+  "kind": "HTML",
+  "en": "We have the foundation: compute latency, communication latency and the pipeline overhead. Now let's glue these pieces together to estimate the step time.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1387,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The main piece is overlapping compute and communication wherever possible, and each parallelism has a different window to hide in:",
+  "kind": "HTML",
+  "en": "The main piece is overlapping compute and communication wherever possible, and each parallelism has a different window to hide in:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1388,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Parallelism",
+  "kind": "HTML",
+  "en": "Parallelism",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1389,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Link",
+  "kind": "HTML",
+  "en": "Link",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1391,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Hides behind",
+  "kind": "HTML",
+  "en": "Hides behind",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1392,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::all-gather of each layer's weights (forward, backward), reduce-scatter of its gradients (backward)",
+  "kind": "HTML",
+  "en": "all-gather of each layer's weights (forward, backward), reduce-scatter of its gradients (backward)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1394,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::NVLink within a PP stage; NVLink and InfiniBand without PP",
+  "kind": "HTML",
+  "en": "NVLink within a PP stage; NVLink and InfiniBand without PP",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1395,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the adjacent layer's compute (one layer ahead)",
+  "kind": "HTML",
+  "en": "the adjacent layer's compute (one layer ahead)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1396,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::token dispatch and combine, per MoE layer",
+  "kind": "HTML",
+  "en": "token dispatch and combine, per MoE layer",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1398,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::NVLink (EP 64 fits in one NVL domain)",
+  "kind": "HTML",
+  "en": "NVLink (EP 64 fits in one NVL domain)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1399,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::the routed experts, inside DistMoE's kernels (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>)",
+  "kind": "HTML",
+  "en": "the routed experts, inside DistMoE's kernels (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1400,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::all-gather before the sharded linears, reduce-scatter after",
+  "kind": "HTML",
+  "en": "all-gather before the sharded linears, reduce-scatter after",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1402,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::their GEMMs (async TP), except the gather before the attention projections",
+  "kind": "HTML",
+  "en": "their GEMMs (async TP), except the gather before the attention projections",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1404,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::MLA: Ulysses all-to-alls; KDA: recurrent state",
+  "kind": "HTML",
+  "en": "MLA: Ulysses all-to-alls; KDA: recurrent state",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1406,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::nothing: attention waits for them",
+  "kind": "HTML",
+  "en": "nothing: attention waits for them",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1407,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::hidden state and AttnRes blocks between stages",
+  "kind": "HTML",
+  "en": "hidden state and AttnRes blocks between stages",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1409,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::other chunks' work when interleaved; exposed under 1F1B (<a href=\"#sec-latency-3\">Section 4.3</a>)",
+  "kind": "HTML",
+  "en": "other chunks' work when interleaved; exposed under 1F1B (<a href=\"#sec-latency-3\">Section 4.3</a>)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1411,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Our step model uses this table to work out how much of each collective is exposed, and charges the overlap penalties of <a href=\"#sec-latency-2-2\">Section 4.2.2</a> on the rest. Then:",
+  "kind": "HTML",
+  "en": "Our step model uses this table to work out how much of each collective is exposed, and charges the overlap penalties of <a href=\"#sec-latency-2-2\">Section 4.2.2</a> on the rest. Then:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1412,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Without PP</strong> (FSDP 512 + EP 64), the step is one microbatch's time through all 93 layers, times the number of microbatches.",
+  "kind": "HTML",
+  "en": "<strong>Without PP</strong> (FSDP 512 + EP 64), the step is one microbatch's time through all 93 layers, times the number of microbatches.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1413,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>With PP</strong>, the schedule simulation of <a href=\"#sec-latency-3\">Section 4.3</a> builds the step from each chunk's time and each hop. ZeRO-1 adds the stage's all-gather and reduce-scatter once per step.",
+  "kind": "HTML",
+  "en": "<strong>With PP</strong>, the schedule simulation of <a href=\"#sec-latency-3\">Section 4.3</a> builds the step from each chunk's time and each hop. ZeRO-1 adds the stage's all-gather and reduce-scatter once per step.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1414,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Every config then runs the optimizer step (<a href=\"#sec-latency-1-3\">Section 4.1.3</a>).",
+  "kind": "HTML",
+  "en": "Every config then runs the optimizer step (<a href=\"#sec-latency-1-3\">Section 4.1.3</a>).",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1415,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Each config also runs the remat and offload settings it picked in <a href=\"#sec-activations-3\">Section 3.3</a>, so the compute model charges what those recompute and offload cost.",
+  "kind": "HTML",
+  "en": "Each config also runs the remat and offload settings it picked in <a href=\"#sec-activations-3\">Section 3.3</a>, so the compute model charges what those recompute and offload cost.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1416,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5. Ranking",
+  "kind": "HTML",
+  "en": "5. Ranking",
+  "ctx": "body/main/article/div/div/div/h1",
+  "id": 1417,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::And finally, without further ado: these are the configs of <a href=\"#sec-activations-3\">Section 3.3</a> that fit in memory, ranked by the step time the performance model predicts (<a href=\"#sec-latency\">Section 4</a>), at 32M tokens per update. For PP, each bar shows the rank that sets the pace. Hover a row for its numbers, or click it to pin them (Unpin or Esc releases). The toggle at the top right switches to 64K.",
+  "kind": "HTML",
+  "en": "And finally, without further ado: these are the configs of <a href=\"#sec-activations-3\">Section 3.3</a> that fit in memory, ranked by the step time the performance model predicts (<a href=\"#sec-latency\">Section 4</a>), at 32M tokens per update. For PP, each bar shows the rank that sets the pace. Hover a row for its numbers, or click it to pin them (Unpin or Esc releases). The toggle at the top right switches to 64K.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1419,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::All",
+  "kind": "HTML",
+  "en": "All",
+  "ctx": "body/main/article/div/div/div/div/div/div/div/button",
+  "id": 1421,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Exposed FSDP",
+  "kind": "HTML",
+  "en": "Exposed FSDP",
+  "ctx": "body/main/article/div/div/div/div/div/div/div/button",
+  "id": 1428,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Exposed TP + CP",
+  "kind": "HTML",
+  "en": "Exposed TP + CP",
+  "ctx": "body/main/article/div/div/div/div/div/div/div/button",
+  "id": 1429,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Bubble",
+  "kind": "HTML",
+  "en": "Bubble",
+  "ctx": "body/main/article/div/div/div/div/div/div/div/button",
+  "id": 1430,
+  "mode": "manual"
+ },
+ {
+  "key": "TXT::Memory of the budget",
+  "kind": "TXT",
+  "en": "Memory of the budget",
+  "ctx": "body/main/article/div/div/div/div/div/div/div/span/span",
+  "id": 1457,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::All configs as a table",
+  "kind": "HTML",
+  "en": "All configs as a table",
+  "ctx": "body/main/article/div/div/div/div/div/div/details/summary",
+  "id": 1494,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::First, the winners:",
+  "kind": "HTML",
+  "en": "First, the winners:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1876,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>At 8K, interleaved PP 8 leads</strong>: <code>v = 4</code> at 33.2 s (1,972 tokens per second per GPU), with <code>v = 2</code> 0.3 s behind. PP 4 follows closely behind. FSDP 512 with two sequences per microbatch is 3.0 s behind (36.2 s), but with one sequence it falls to 46.6 s, and a TP or CP split makes FSDP far slower still.",
+  "kind": "HTML",
+  "en": "<strong>At 8K, interleaved PP 8 leads</strong>: <code>v = 4</code> at 33.2 s (1,972 tokens per second per GPU), with <code>v = 2</code> 0.3 s behind. PP 4 follows closely behind. FSDP 512 with two sequences per microbatch is 3.0 s behind (36.2 s), but with one sequence it falls to 46.6 s, and a TP or CP split makes FSDP far slower still.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1877,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>At 64K, FSDP 256 with TP 2 wins</strong> (43.8 s, 1,495 tokens per second per GPU): 3.1 s ahead of the best PP config and 3.6 s ahead of FSDP 256 with CP 2.",
+  "kind": "HTML",
+  "en": "<strong>At 64K, FSDP 256 with TP 2 wins</strong> (43.8 s, 1,495 tokens per second per GPU): 3.1 s ahead of the best PP config and 3.6 s ahead of FSDP 256 with CP 2.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1878,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Let's look deeper into these rankings, and see whether what we learned explains them.",
+  "kind": "HTML",
+  "en": "Let's look deeper into these rankings, and see whether what we learned explains them.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1879,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5.1 The FSDP Conundrum: Behind at 8K, Ahead at 64K",
+  "kind": "HTML",
+  "en": "5.1 The FSDP Conundrum: Behind at 8K, Ahead at 64K",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1880,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::At 8K, FSDP 512 with one sequence per microbatch takes 46.6 s, 13.4 s behind the leader, and even with two sequences per microbatch it is 3.0 s behind (click the FSDP + EP 64 family to see only the FSDP configs). Why?",
+  "kind": "HTML",
+  "en": "At 8K, FSDP 512 with one sequence per microbatch takes 46.6 s, 13.4 s behind the leader, and even with two sequences per microbatch it is 3.0 s behind (click the FSDP + EP 64 family to see only the FSDP configs). Why?",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1881,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Overlap is not free.</strong> FSDP's collectives take about as long as each layer's compute, so they almost hide behind it, but they slow it down nearly the whole time: 7.4 s of slowdown and 4.3 s exposed. Weight prep adds 3.8 s: FSDP repeats it every microbatch, while ZeRO-1 does it once per step.",
+  "kind": "HTML",
+  "en": "<strong>Overlap is not free.</strong> FSDP's collectives take about as long as each layer's compute, so they almost hide behind it, but they slow it down nearly the whole time: 7.4 s of slowdown and 4.3 s exposed. Weight prep adds 3.8 s: FSDP repeats it every microbatch, while ZeRO-1 does it once per step.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1882,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Two sequences per microbatch</strong> cut all of that by half or more (2.5 s of slowdown, nothing exposed, 1.9 s of weight prep), and FSDP 512 comes within 3.0 s of the leader.",
+  "kind": "HTML",
+  "en": "<strong>Two sequences per microbatch</strong> cut all of that by half or more (2.5 s of slowdown, nothing exposed, 1.9 s of weight prep), and FSDP 512 comes within 3.0 s of the leader.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1883,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>CP and TP make it much worse.</strong> They multiply the microbatches: each one has less compute but the same FSDP communication and weight prep, so 30 to 90 s of FSDP's communication is exposed.",
+  "kind": "HTML",
+  "en": "<strong>CP and TP make it much worse.</strong> They multiply the microbatches: each one has less compute but the same FSDP communication and weight prep, so 30 to 90 s of FSDP's communication is exposed.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1884,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::At 64K, FSDP wins because <strong>the step is just two microbatches</strong> (it has TP=2). FSDP gathers each layer twice per step, and the long sequence gives it plenty of compute to hide behind. What is left is 0.7 s of weight prep and 1.1 s of overlap slowdown. PP, on the other hand, now needs CP to fit (<a href=\"#sec-activations-3\">Section 3.3</a>), and the best PP configs use CP 8 or 16, which costs more than FSDP's overheads. Additionally, PP has to pay its bubble overhead.",
+  "kind": "HTML",
+  "en": "At 64K, FSDP wins because <strong>the step is just two microbatches</strong> (it has TP=2). FSDP gathers each layer twice per step, and the long sequence gives it plenty of compute to hide behind. What is left is 0.7 s of weight prep and 1.1 s of overlap slowdown. PP, on the other hand, now needs CP to fit (<a href=\"#sec-activations-3\">Section 3.3</a>), and the best PP configs use CP 8 or 16, which costs more than FSDP's overheads. Additionally, PP has to pay its bubble overhead.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1885,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5.2 Why PP 8 Wins",
+  "kind": "HTML",
+  "en": "5.2 Why PP 8 Wins",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1886,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>PP 8 vs PP 16.</strong> At the same split and schedule, PP 16 is slower every time: 34.4 s against 33.5 s at 8K (<code>v = 2</code>), 50.0 s against 49.1 s at 64K (<code>v = 2</code>, CP 8). Two reasons:",
+  "kind": "HTML",
+  "en": "<strong>PP 8 vs PP 16.</strong> At the same split and schedule, PP 16 is slower every time: 34.4 s against 33.5 s at 8K (<code>v = 2</code>), 50.0 s against 49.1 s at 64K (<code>v = 2</code>, CP 8). Two reasons:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1887,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Stage imbalance.</strong> With PP 16, each stage has only 6 layers. The first layer, Kimi K3's only dense one, costs about a quarter more than an MoE layer, and with stages this small it is hard to balance out. The slowest stage sets the pace and the others wait, which adds to the bubble.",
+  "kind": "HTML",
+  "en": "<strong>Stage imbalance.</strong> With PP 16, each stage has only 6 layers. The first layer, Kimi K3's only dense one, costs about a quarter more than an MoE layer, and with stages this small it is hard to balance out. The slowest stage sets the pace and the others wait, which adds to the bubble.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1888,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Twice the hops.</strong> A microbatch crosses twice as many stage boundaries: at 8K with <code>v = 2</code>, PP 16's hops cost 0.7 s against PP 8's 0.3 s.",
+  "kind": "HTML",
+  "en": "<strong>Twice the hops.</strong> A microbatch crosses twice as many stage boundaries: at 8K with <code>v = 2</code>, PP 16's hops cost 0.7 s against PP 8's 0.3 s.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1889,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::PP 16's one advantage, half the layers per stage, frees too little memory to matter: twice the microbatches in flight cancel most of it.",
+  "kind": "HTML",
+  "en": "PP 16's one advantage, half the layers per stage, frees too little memory to matter: twice the microbatches in flight cancel most of it.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1890,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>And PP 4?</strong> It is close behind at 8K (34.0 s at <code>v = 4</code>). It holds twice the layers per stage, so it has to recompute more (5.1 s against PP 8's 4.6 s), and ZeRO-1's once-per-step gather and reduce-scatter cost more over 128 GPUs. It keeps EP at 64: an EP group over the whole 128-GPU stage would span two NVL domains and send half of DistMoE's traffic over InfiniBand (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>).",
+  "kind": "HTML",
+  "en": "<strong>And PP 4?</strong> It is close behind at 8K (34.0 s at <code>v = 4</code>). It holds twice the layers per stage, so it has to recompute more (5.1 s against PP 8's 4.6 s), and ZeRO-1's once-per-step gather and reduce-scatter cost more over 128 GPUs. It keeps EP at 64: an EP group over the whole 128-GPU stage would span two NVL domains and send half of DistMoE's traffic over InfiniBand (<a href=\"#sec-latency-2-1\">Section 4.2.1</a>).",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1891,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5.3 Why Interleaved 1F1B Wins Over 1F1B",
+  "kind": "HTML",
+  "en": "5.3 Why Interleaved 1F1B Wins Over 1F1B",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1892,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::At 8K, interleaving beats plain 1F1B in every PP family, and the gain is the bubble:",
+  "kind": "HTML",
+  "en": "At 8K, interleaving beats plain 1F1B in every PP family, and the gain is the bubble:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1893,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::PP 8 at 8K",
+  "kind": "HTML",
+  "en": "PP 8 at 8K",
+  "ctx": "body/main/article/div/div/div/table/thead/tr/th",
+  "id": 1894,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::1F1B (chain)",
+  "kind": "HTML",
+  "en": "1F1B (chain)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1895,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Interleaved, <code>v = 2</code> (cache)",
+  "kind": "HTML",
+  "en": "Interleaved, <code>v = 2</code> (cache)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1897,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Interleaved, <code>v = 4</code> (cache)",
+  "kind": "HTML",
+  "en": "Interleaved, <code>v = 4</code> (cache)",
+  "ctx": "body/main/article/div/div/div/table/tbody/tr/td",
+  "id": 1899,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The bubble shrinks with <code>v</code>, as <a href=\"#sec-latency-3-1\">Section 4.3.1</a> predicts: 3x at <code>v = 2</code> and 6x at <code>v = 4</code>. That is why <code>v = 4</code> comes out 0.3 s ahead of <code>v = 2</code>.",
+  "kind": "HTML",
+  "en": "The bubble shrinks with <code>v</code>, as <a href=\"#sec-latency-3-1\">Section 4.3.1</a> predicts: 3x at <code>v = 2</code> and 6x at <code>v = 4</code>. That is why <code>v = 4</code> comes out 0.3 s ahead of <code>v = 2</code>.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1901,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The hops barely matter. With 100 GB/s NICs a hop is short, so even plain 1F1B, which exposes its hops, loses little to them.",
+  "kind": "HTML",
+  "en": "The hops barely matter. With 100 GB/s NICs a hop is short, so even plain 1F1B, which exposes its hops, loses little to them.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1902,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The cost is memory: interleaving holds more microbatches in flight (<a href=\"#sec-activations-2-3\">Section 3.2.3</a>), so it recomputes more to fit.",
+  "kind": "HTML",
+  "en": "The cost is memory: interleaving holds more microbatches in flight (<a href=\"#sec-activations-2-3\">Section 3.2.3</a>), so it recomputes more to fit.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1903,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5.4 Do Attention Residuals Hurt PP? A Case of Codesign",
+  "kind": "HTML",
+  "en": "5.4 Do Attention Residuals Hurt PP? A Case of Codesign",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1904,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Attention residuals make a stage need the blocks of every stage before it, so a hop carries more than the hidden state (<a href=\"#sec-latency-3-2\">Section 4.3.2</a>). Does that make hops expensive? For Kimi K3, no: PP 8's hops cost a few tenths of a second per step, and even PP 16 with plain 1F1B, the worst case, pays under two seconds.",
+  "kind": "HTML",
+  "en": "Attention residuals make a stage need the blocks of every stage before it, so a hop carries more than the hidden state (<a href=\"#sec-latency-3-2\">Section 4.3.2</a>). Does that make hops expensive? For Kimi K3, no: PP 8's hops cost a few tenths of a second per step, and even PP 16 with plain 1F1B, the worst case, pays under two seconds.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1905,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::That is thanks to a design choice in Kimi K3. Its layers are grouped into blocks of 12 (<a href=\"#sec-setup\">Section 1</a>), so a stage needs at most 9 stack entries instead of every earlier layer's output. From reading the Kimi K3 paper, my guess is that the blocks are at least partly an infra trick to keep PP's overhead small, and that the design started without them: layer 93 took the outputs of all 92 layers before it.",
+  "kind": "HTML",
+  "en": "That is thanks to a design choice in Kimi K3. Its layers are grouped into blocks of 12 (<a href=\"#sec-setup\">Section 1</a>), so a stage needs at most 9 stack entries instead of every earlier layer's output. From reading the Kimi K3 paper, my guess is that the blocks are at least partly an infra trick to keep PP's overhead small, and that the design started without them: layer 93 took the outputs of all 92 layers before it.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1906,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The nice thing about our performance model is that it can answer the question: would hops matter without blocks? It takes a block size of 1 instead of 12:",
+  "kind": "HTML",
+  "en": "The nice thing about our performance model is that it can answer the question: would hops matter without blocks? It takes a block size of 1 instead of 12:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1907,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::With blocks",
+  "kind": "HTML",
+  "en": "With blocks",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1909,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::No blocks",
+  "kind": "HTML",
+  "en": "No blocks",
+  "ctx": "body/main/article/div/div/div/div/table/tr/th",
+  "id": 1910,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::They would matter a lot:",
+  "kind": "HTML",
+  "en": "They would matter a lot:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1921,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The hops grow about tenfold.</strong> The 8K leaders, PP 8 at <code>v = 4</code> and <code>v = 2</code>, go from 33.2-33.5 s to 36.9 s, behind FSDP 512 with two sequences per microbatch (36.2 s): PP's whole lead at 8K is gone.",
+  "kind": "HTML",
+  "en": "<strong>The hops grow about tenfold.</strong> The 8K leaders, PP 8 at <code>v = 4</code> and <code>v = 2</code>, go from 33.2-33.5 s to 36.9 s, behind FSDP 512 with two sequences per microbatch (36.2 s): PP's whole lead at 8K is gone.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1922,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Plain 1F1B suffers most,</strong> since it exposes its hops: PP 16 goes from 37.1 s to 61.8 s.",
+  "kind": "HTML",
+  "en": "<strong>Plain 1F1B suffers most,</strong> since it exposes its hops: PP 16 goes from 37.1 s to 61.8 s.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1923,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::This is a first-order answer, and many details are missing. But it is likely close to what the Kimi team ran into: high hop latency without blocks, then experiments to find a block size that keeps the model accurate enough. I like to think of it as an example of codesign, and this kind of performance model lets model developers and infra engineers agree early on the first-order bottlenecks.",
+  "kind": "HTML",
+  "en": "This is a first-order answer, and many details are missing. But it is likely close to what the Kimi team ran into: high hop latency without blocks, then experiments to find a block size that keeps the model accurate enough. I like to think of it as an example of codesign, and this kind of performance model lets model developers and infra engineers agree early on the first-order bottlenecks.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1924,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::5.5 How Far to Trust the Ranking: Iterate on the Model",
+  "kind": "HTML",
+  "en": "5.5 How Far to Trust the Ranking: Iterate on the Model",
+  "ctx": "body/main/article/div/div/div/h2",
+  "id": 1925,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::We have now worked out, from first principles, which configs to run and why. But in the end it is a performance model, and it can guess wrong. To check it, I replayed Shuhua's 30 benchmark runs of Kimi K3 on 512 GB300s, from 4K to 1M context, each with its own parallelism config. The model's step times are 23% optimistic to 7% pessimistic, 7% optimistic in the median. Within a context, it orders the runs exactly at 8K and 16K and nearly at 1M. At 64K it does not: three runs measured within 0.4% of each other, and the model spreads them by 4%, in a different order. Gaps under about 5% are noise, for the model and for repeated runs alike.",
+  "kind": "HTML",
+  "en": "We have now worked out, from first principles, which configs to run and why. But in the end it is a performance model, and it can guess wrong. To check it, I replayed Shuhua's 30 benchmark runs of Kimi K3 on 512 GB300s, from 4K to 1M context, each with its own parallelism config. The model's step times are 23% optimistic to 7% pessimistic, 7% optimistic in the median. Within a context, it orders the runs exactly at 8K and 16K and nearly at 1M. At 64K it does not: three runs measured within 0.4% of each other, and the model spreads them by 4%, in a different order. Gaps under about 5% are noise, for the model and for repeated runs alike.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1926,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::So read the two winners with that in mind. At 8K, the model's leader, PP 8 at <code>v = 4</code>, is only 0.3 s ahead of <code>v = 2</code>, well within that noise, and the runs found <code>v = 2</code> fastest (and <code>v = 4</code> out of memory at 8K), so <code>v = 2</code> is the one to run. At 64K, FSDP 256 with TP 2 was never run. A dry run with fake process groups (one rank's real allocations on one GPU) puts it about 10 GB over its budget with today's DistMoE build and CUDA graphs, so it needs more of its state on the host. The model still puts that variant at about 1,470 tokens per second per GPU, ahead of the rest.",
+  "kind": "HTML",
+  "en": "So read the two winners with that in mind. At 8K, the model's leader, PP 8 at <code>v = 4</code>, is only 0.3 s ahead of <code>v = 2</code>, well within that noise, and the runs found <code>v = 2</code> fastest (and <code>v = 4</code> out of memory at 8K), so <code>v = 2</code> is the one to run. At 64K, FSDP 256 with TP 2 was never run. A dry run with fake process groups (one rank's real allocations on one GPU) puts it about 10 GB over its budget with today's DistMoE build and CUDA graphs, so it needs more of its state on the host. The model still puts that variant at about 1,470 tokens per second per GPU, ahead of the rest.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1927,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Before committing to a hero run, take the top five configs, run them on the cluster, and feed what they show back into the model. In a large pretraining run, a model like this can sit alongside the training, updated continuously as the kernels improve and as new insights come in, helping infra engineers choose the right trade-offs.",
+  "kind": "HTML",
+  "en": "Before committing to a hero run, take the top five configs, run them on the cluster, and feed what they show back into the model. In a large pretraining run, a model like this can sit alongside the training, updated continuously as the kernels improve and as new insights come in, helping infra engineers choose the right trade-offs.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1928,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::6. Closing Thoughts",
+  "kind": "HTML",
+  "en": "6. Closing Thoughts",
+  "ctx": "body/main/article/div/div/div/h1",
+  "id": 1929,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::If you have reached this section, I hope this was helpful. I learnt a lot by working from first principles. The TorchTitan team is now planning to formalize this playbook in the repo, so that we can run this kind of study for every new model and give reasonable parallelism configs early.",
+  "kind": "HTML",
+  "en": "If you have reached this section, I hope this was helpful. I learnt a lot by working from first principles. The TorchTitan team is now planning to formalize this playbook in the repo, so that we can run this kind of study for every new model and give reasonable parallelism configs early.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1930,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The goals of this post are mixed: personal learning (those nuggets), and a playbook that uses a performance model to find fast parallelism configs. But I think the main takeaway is simple: build a performance model like this yourself, once. The playbook carries over, but the model you have to build for your own setup. If I convince one of you to do that, I will call this post a success.",
+  "kind": "HTML",
+  "en": "The goals of this post are mixed: personal learning (those nuggets), and a playbook that uses a performance model to find fast parallelism configs. But I think the main takeaway is simple: build a performance model like this yourself, once. The playbook carries over, but the model you have to build for your own setup. If I convince one of you to do that, I will call this post a success.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1931,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::This is also my first attempt at building such a performance model, so I am sure a seasoned infra engineer can point out mistakes or overlooked details that would make it more precise. I would be happy to chat and improve it, so please <a href=\"https://github.com/anijain2305/anijain2305.github.io/issues\">let me know</a>.",
+  "kind": "HTML",
+  "en": "This is also my first attempt at building such a performance model, so I am sure a seasoned infra engineer can point out mistakes or overlooked details that would make it more precise. I would be happy to chat and improve it, so please <a href=\"https://github.com/anijain2305/anijain2305.github.io/issues\">let me know</a>.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1932,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Finally, you can read this post as one long advertisement for the <a href=\"https://github.com/pytorch/torchtitan/blob/main/docs/debugging.md#fake-backend-debugging\">fake PG</a>. It is the central piece of this playbook, and it lets you do a lot on a single GPU instead of waiting for a cluster.",
+  "kind": "HTML",
+  "en": "Finally, you can read this post as one long advertisement for the <a href=\"https://github.com/pytorch/torchtitan/blob/main/docs/debugging.md#fake-backend-debugging\">fake PG</a>. It is the central piece of this playbook, and it lets you do a lot on a single GPU instead of waiting for a cluster.",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1933,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Appendix A: Methodology",
+  "kind": "HTML",
+  "en": "Appendix A: Methodology",
+  "ctx": "body/main/article/div/div/div/details/summary/h1",
+  "id": 1934,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Kernel benchmarks: a shared 4-GPU GB300 machine, CUDA-graph replays for GEMMs, minimum over repeats where other jobs interfered.",
+  "kind": "HTML",
+  "en": "Kernel benchmarks: a shared 4-GPU GB300 machine, CUDA-graph replays for GEMMs, minimum over repeats where other jobs interfered.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1935,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::DistMoE benchmark: EP 4 over NVLink, Kimi K3's 14 / 28 local experts, balanced routing, 25% scratch headroom (a benchmark setting; the memory model uses a capacity factor of 4); GEMM kernel time separated from helper kernels.",
+  "kind": "HTML",
+  "en": "DistMoE benchmark: EP 4 over NVLink, Kimi K3's 14 / 28 local experts, balanced routing, 25% scratch headroom (a benchmark setting; the memory model uses a capacity factor of 4); GEMM kernel time separated from helper kernels.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1936,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Fake PG runs: one GPU stands in for rank 0 of 512; real kernels, collectives move no data; DistMoE with the real 896 experts, SwiGLU standing in for SiTU-GLU (same tensor sizes), balanced routing.",
+  "kind": "HTML",
+  "en": "Fake PG runs: one GPU stands in for rank 0 of 512; real kernels, collectives move no data; DistMoE with the real 896 experts, SwiGLU standing in for SiTU-GLU (same tensor sizes), balanced routing.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1937,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Communication: nccl-tests on 4 GPUs; multi-host NVLink (16, 32 GPUs) and InfiniBand measured on a GB300 NVL72 cluster (below).",
+  "kind": "HTML",
+  "en": "Communication: nccl-tests on 4 GPUs; multi-host NVLink (16, 32 GPUs) and InfiniBand measured on a GB300 NVL72 cluster (below).",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1938,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::A.1 Communication Experiments",
+  "kind": "HTML",
+  "en": "A.1 Communication Experiments",
+  "ctx": "body/main/article/div/div/div/details/h2",
+  "id": 1939,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Hardware.</strong> Within one host: a 4-GPU GB300 machine (152 SMs per GPU, NVLink between the GPUs). Across hosts: a GB300 NVL72 cluster with 4 GPUs per host and one XDR InfiniBand NIC per GPU (100 GB/s per direction).",
+  "kind": "HTML",
+  "en": "<strong>Hardware.</strong> Within one host: a 4-GPU GB300 machine (152 SMs per GPU, NVLink between the GPUs). Across hosts: a GB300 NVL72 cluster with 4 GPUs per host and one XDR InfiniBand NIC per GPU (100 GB/s per direction).",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1940,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>NVLink across hosts:</strong> the job asks the scheduler to place all its hosts in one NVL72 domain. Every GPU reported the same NVLink fabric and clique, and NCCL's log showed one node of 16 (or 32) ranks with every connection between hosts over NVLink (<code>P2P/MNNVL</code>). Enabling NVLink SHARP (<code>NCCL_NVLS_ENABLE=1</code>) did not change the bandwidth.",
+  "kind": "HTML",
+  "en": "<strong>NVLink across hosts:</strong> the job asks the scheduler to place all its hosts in one NVL72 domain. Every GPU reported the same NVLink fabric and clique, and NCCL's log showed one node of 16 (or 32) ranks with every connection between hosts over NVLink (<code>P2P/MNNVL</code>). Enabling NVLink SHARP (<code>NCCL_NVLS_ENABLE=1</code>) did not change the bandwidth.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1941,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>InfiniBand across hosts:</strong> NCCL's multi-host NVLink mode is turned off (<code>NCCL_MNNVL_ENABLE=0</code>), so each host's 4 GPUs talk over NVLink and traffic between hosts goes over the NICs: NVL domains of 4 GPUs joined by InfiniBand, at 8, 16 and 32 GPUs (2, 4 and 8 hosts). For NVL domains of 8, 4 hosts in one NVL72 domain are split into two NVLink cliques of 2 hosts (<code>NCCL_MNNVL_CLIQUE_ID</code>), so NCCL uses NVLink inside each and InfiniBand between them.",
+  "kind": "HTML",
+  "en": "<strong>InfiniBand across hosts:</strong> NCCL's multi-host NVLink mode is turned off (<code>NCCL_MNNVL_ENABLE=0</code>), so each host's 4 GPUs talk over NVLink and traffic between hosts goes over the NICs: NVL domains of 4 GPUs joined by InfiniBand, at 8, 16 and 32 GPUs (2, 4 and 8 hosts). For NVL domains of 8, 4 hosts in one NVL72 domain are split into two NVLink cliques of 2 hosts (<code>NCCL_MNNVL_CLIQUE_ID</code>), so NCCL uses NVLink inside each and InfiniBand between them.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1942,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>How NCCL does it</strong> (from its logs): all-gather and reduce-scatter run as rings (<code>RING</code>, no NVLS or CollNet), one per channel, with 4 channels per NIC of the NVL domain up to 32 (16 with NVL domains of 4, 32 with 8). Each ring crosses every NVL domain boundary through one NIC, and since every GPU is on every ring, each GPU sees the NVL domain's combined NIC bandwidth. Each channel takes one SM, so the compute slows less with NVL domains of 4 (1.18x) than with 8 (1.3x, as inside a 64-GPU NVL domain).",
+  "kind": "HTML",
+  "en": "<strong>How NCCL does it</strong> (from its logs): all-gather and reduce-scatter run as rings (<code>RING</code>, no NVLS or CollNet), one per channel, with 4 channels per NIC of the NVL domain up to 32 (16 with NVL domains of 4, 32 with 8). Each ring crosses every NVL domain boundary through one NIC, and since every GPU is on every ring, each GPU sees the NVL domain's combined NIC bandwidth. Each channel takes one SM, so the compute slows less with NVL domains of 4 (1.18x) than with 8 (1.3x, as inside a 64-GPU NVL domain).",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1943,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::PyTorch nightly (2.16, CUDA 13) with NCCL 2.32.",
+  "kind": "HTML",
+  "en": "PyTorch nightly (2.16, CUDA 13) with NCCL 2.32.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1944,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Bandwidth</strong> (<code>coll_bw.py</code>). All-gather, reduce-scatter and all-to-all over every GPU of the job, and send/recv from rank <code>i</code> to rank <code>i + N/2</code> (so each pair spans two hosts), at 1 MB to 2 GB. Each size runs a few warm-up calls, then a timed loop on CUDA events; the slowest rank's time counts. Bus bandwidth follows nccl-tests: bytes x (N - 1) / N / time for the collectives, bytes / time for send/recv.",
+  "kind": "HTML",
+  "en": "<strong>Bandwidth</strong> (<code>coll_bw.py</code>). All-gather, reduce-scatter and all-to-all over every GPU of the job, and send/recv from rank <code>i</code> to rank <code>i + N/2</code> (so each pair spans two hosts), at 1 MB to 2 GB. Each size runs a few warm-up calls, then a timed loop on CUDA events; the slowest rank's time counts. Bus bandwidth follows nccl-tests: bytes x (N - 1) / N / time for the collectives, bytes / time for send/recv.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1945,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Overlap</strong> (<code>kimi_k3_overlap_bench.py</code>). For each pair of a compute kernel and a collective:",
+  "kind": "HTML",
+  "en": "<strong>Overlap</strong> (<code>kimi_k3_overlap_bench.py</code>). For each pair of a compute kernel and a collective:",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1946,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Time each alone. All ranks adopt rank 0's times, so every rank sizes its loops identically and issues the same number of collectives.",
+  "kind": "HTML",
+  "en": "Time each alone. All ranks adopt rank 0's times, so every rank sizes its loops identically and issues the same number of collectives.",
+  "ctx": "body/main/article/div/div/div/details/ol/li",
+  "id": 1947,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Queue enough back-to-back collectives on a side stream to outlast about 200 ms of compute, then run the compute on the main stream, and time both.",
+  "kind": "HTML",
+  "en": "Queue enough back-to-back collectives on a side stream to outlast about 200 ms of compute, then run the compute on the main stream, and time both.",
+  "ctx": "body/main/article/div/div/div/details/ol/li",
+  "id": 1948,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Compute slowdown</strong> = the compute's time per call while overlapped over its time alone.",
+  "kind": "HTML",
+  "en": "<strong>Compute slowdown</strong> = the compute's time per call while overlapped over its time alone.",
+  "ctx": "body/main/article/div/div/div/details/ol/li",
+  "id": 1949,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Collective slowdown</strong>: the collectives start with the compute and outlast it; after the compute ends they run alone at their solo rate. Subtracting the calls that fit in that tail gives the calls done during the overlap, and the overlap window divided by those calls' solo time is the slowdown.",
+  "kind": "HTML",
+  "en": "<strong>Collective slowdown</strong>: the collectives start with the compute and outlast it; after the compute ends they run alone at their solo rate. Subtracting the calls that fit in that tail gives the calls done during the overlap, and the overlap window divided by those calls' solo time is the slowdown.",
+  "ctx": "body/main/article/div/div/div/details/ol/li",
+  "id": 1950,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The compute kernels are an MXFP8 and a bf16 GEMM at a KDA projection's shape (8,192 x 7,168 x 12,288) and a memory-bound elementwise kernel over 1.07 GB operands (on the cluster, bf16 only: its image has no torchao).",
+  "kind": "HTML",
+  "en": "The compute kernels are an MXFP8 and a bf16 GEMM at a KDA projection's shape (8,192 x 7,168 x 12,288) and a memory-bound elementwise kernel over 1.07 GB operands (on the cluster, bf16 only: its image has no torchao).",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1951,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>One-way transfers</strong> (PP hops). The first half of the ranks only send, each to its partner in the second half, which only receives; every rank also computes, and each reports its own compute slowdown. Within one host the pair is 2 GPUs over NVLink; across hosts it is rank <code>i</code> on one host and rank <code>i</code> on the other, 4 pairs at once, so each transfer uses its own NIC.",
+  "kind": "HTML",
+  "en": "<strong>One-way transfers</strong> (PP hops). The first half of the ranks only send, each to its partner in the second half, which only receives; every rank also computes, and each reports its own compute slowdown. Within one host the pair is 2 GPUs over NVLink; across hosts it is rank <code>i</code> on one host and rank <code>i</code> on the other, 4 pairs at once, so each transfer uses its own NIC.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1952,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::A.2 Why Plain 1F1B Exposes Its Hops",
+  "kind": "HTML",
+  "en": "A.2 Why Plain 1F1B Exposes Its Hops",
+  "ctx": "body/main/article/div/div/div/details/h2",
+  "id": 1953,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The in-flight limit.</strong> After warmup, plain 1F1B lets stage <code>s</code> hold only <code>P - s</code> microbatches at a time: that is what bounds its activation memory. It is just enough work to keep the stage busy while a microbatch makes its round trip down the pipeline and back, if the trip were compute only. In the 1F1B chart of <a href=\"#sec-latency-3-1\">Section 4.3.1</a>, the boxed gap on stage 0 shows what happens: after F5, stage 0 has F6 ready, but starting it would mean holding a fifth microbatch, more activation memory than 1F1B allows. It has to run B2 first, and B2 waits for its gradient's hop.",
+  "kind": "HTML",
+  "en": "<strong>The in-flight limit.</strong> After warmup, plain 1F1B lets stage <code>s</code> hold only <code>P - s</code> microbatches at a time: that is what bounds its activation memory. It is just enough work to keep the stage busy while a microbatch makes its round trip down the pipeline and back, if the trip were compute only. In the 1F1B chart of <a href=\"#sec-latency-3-1\">Section 4.3.1</a>, the boxed gap on stage 0 shows what happens: after F5, stage 0 has F6 ready, but starting it would mean holding a fifth microbatch, more activation memory than 1F1B allows. It has to run B2 first, and B2 waits for its gradient's hop.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1954,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>It is the extra microbatches, not the chunks.</strong> Interleaved 1F1B's warmup runs <code>(v - 1) P + 2 (P - 1 - s)</code> forwards on stage <code>s</code>, twice the <code>P - 1 - s</code> extra that keeps the pipeline busy. Swapping the two warmups in the simulation (four stages, forward 1, backward 2, hop 0.5) shows which one hides the hops:",
+  "kind": "HTML",
+  "en": "<strong>It is the extra microbatches, not the chunks.</strong> Interleaved 1F1B's warmup runs <code>(v - 1) P + 2 (P - 1 - s)</code> forwards on stage <code>s</code>, twice the <code>P - 1 - s</code> extra that keeps the pipeline busy. Swapping the two warmups in the simulation (four stages, forward 1, backward 2, hop 0.5) shows which one hides the hops:",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1955,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Warmup forwards on stage <code>s</code>",
+  "kind": "HTML",
+  "en": "Warmup forwards on stage <code>s</code>",
+  "ctx": "body/main/article/div/div/div/details/table/thead/tr/th",
+  "id": 1957,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Hops added to the step per extra microbatch",
+  "kind": "HTML",
+  "en": "Hops added to the step per extra microbatch",
+  "ctx": "body/main/article/div/div/div/details/table/thead/tr/th",
+  "id": 1958,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<code>P - 1 - s</code> (standard)",
+  "kind": "HTML",
+  "en": "<code>P - 1 - s</code> (standard)",
+  "ctx": "body/main/article/div/div/div/details/table/tbody/tr/td",
+  "id": 1959,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<code>(v - 1) P + 2 (P - 1 - s)</code> (PyTorch's)",
+  "kind": "HTML",
+  "en": "<code>(v - 1) P + 2 (P - 1 - s)</code> (PyTorch's)",
+  "ctx": "body/main/article/div/div/div/details/table/tbody/tr/td",
+  "id": 1964,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::The step without hops is the same in each pair: the doubled warmup only adds slack, and costs the activation memory of the extra microbatches.",
+  "kind": "HTML",
+  "en": "The step without hops is the same in each pair: the doubled warmup only adds slack, and costs the activation memory of the extra microbatches.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1965,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Receiving early.</strong> A transfer between two GPUs needs both to take part: the receiver must give NCCL a buffer for the data (\"post a receive\") before it can move. We assume both schedules post each receive as soon as they know the data is coming. A receiver that posts it only when it needs the data makes every hop start late: PyTorch's plain 1F1B does that for activations, which adds about 0.1 hop per microbatch; its interleaved schedule posts early.",
+  "kind": "HTML",
+  "en": "<strong>Receiving early.</strong> A transfer between two GPUs needs both to take part: the receiver must give NCCL a buffer for the data (\"post a receive\") before it can move. We assume both schedules post each receive as soon as they know the data is coming. A receiver that posts it only when it needs the data makes every hop start late: PyTorch's plain 1F1B does that for activations, which adds about 0.1 hop per microbatch; its interleaved schedule posts early.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1966,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::A.3 Memory Outside PyTorch",
+  "kind": "HTML",
+  "en": "A.3 Memory Outside PyTorch",
+  "ctx": "body/main/article/div/div/div/details/h2",
+  "id": 1967,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Not all of a GB300's memory reaches PyTorch's allocator. On our first full-scale runs, an out-of-memory error at 241 GB allocated, on a GPU with 297 GB usable, is what made us look. We measured where it goes on one GB300 node:",
+  "kind": "HTML",
+  "en": "Not all of a GB300's memory reaches PyTorch's allocator. On our first full-scale runs, an out-of-memory error at 241 GB allocated, on a GPU with 297 GB usable, is what made us look. We measured where it goes on one GB300 node:",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1968,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>CUDA context:</strong> about 0.7 GB.",
+  "kind": "HTML",
+  "en": "<strong>CUDA context:</strong> about 0.7 GB.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1969,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>NCCL ring and tree buffers:</strong> about 1.07 GB per communicator. A config uses several (FSDP, EP, CP, PP, the optimizer's groups); we count 8.",
+  "kind": "HTML",
+  "en": "<strong>NCCL ring and tree buffers:</strong> about 1.07 GB per communicator. A config uses several (FSDP, EP, CP, PP, the optimizer's groups); we count 8.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1970,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>NCCL all-to-all buffers:</strong> about 0.41 GB per peer. NCCL gives every NVLink peer 32 channels on a GB300 (two per link, 18 links, capped at 32), each with its own buffers, and it only lowers that when a communicator spans more than one NVL domain.",
+  "kind": "HTML",
+  "en": "<strong>NCCL all-to-all buffers:</strong> about 0.41 GB per peer. NCCL gives every NVLink peer 32 channels on a GB300 (two per link, 18 links, capped at 32), each with its own buffers, and it only lowers that when a communicator spans more than one NVL domain.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1971,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>DistMoE:</strong> only its communication buffers (<a href=\"#sec-activations-1\">Section 3.1</a>): a DistMoE layer adds exactly their size, and its forward and backward add nothing. DistMoE makes no NCCL calls on its EP group, so it pays no all-to-all buffers: on NCCL, EP 64 inside one NVL domain would have 63 peers, about 26 GB per GPU. On 4 GPUs at EP 4, DistMoE held 1.2 GB less outside PyTorch than NCCL's all-to-all, three peers' worth.",
+  "kind": "HTML",
+  "en": "<strong>DistMoE:</strong> only its communication buffers (<a href=\"#sec-activations-1\">Section 3.1</a>): a DistMoE layer adds exactly their size, and its forward and backward add nothing. DistMoE makes no NCCL calls on its EP group, so it pays no all-to-all buffers: on NCCL, EP 64 inside one NVL domain would have 63 peers, about 26 GB per GPU. On 4 GPUs at EP 4, DistMoE held 1.2 GB less outside PyTorch than NCCL's all-to-all, three peers' worth.",
+  "ctx": "body/main/article/div/div/div/details/ul/li",
+  "id": 1972,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::CUDA graph capture adds almost nothing outside PyTorch (under 0.1 GB in our measurements). Capping NCCL's channels per communicator shrinks its buffers (8 channels: 2.1 to 0.5 GB per communicator) but cuts all-to-all bandwidth by 3x on 4 GPUs, so it only suits communicators off the critical path.",
+  "kind": "HTML",
+  "en": "CUDA graph capture adds almost nothing outside PyTorch (under 0.1 GB in our measurements). Capping NCCL's channels per communicator shrinks its buffers (8 channels: 2.1 to 0.5 GB per communicator) but cuts all-to-all bandwidth by 3x on 4 GPUs, so it only suits communicators off the critical path.",
+  "ctx": "body/main/article/div/div/div/details/p",
+  "id": 1973,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Thank You",
+  "kind": "HTML",
+  "en": "Thank You",
+  "ctx": "body/main/article/div/div/div/h1",
+  "id": 1974,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::This post is the result of many people teaching me the right way to approach a problem like this one. A big thank you to:",
+  "kind": "HTML",
+  "en": "This post is the result of many people teaching me the right way to approach a problem like this one. A big thank you to:",
+  "ctx": "body/main/article/div/div/div/p",
+  "id": 1975,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong><a href=\"https://x.com/shuhuayu_\">Shuhua Yu</a></strong>, for the <a href=\"https://shuhuayu.github.io/studies/kimi-k3.html\">scaling study of Kimi K3 on 512 GB200s</a> that came before this one. Shuhua also did the hard job of actually benchmarking training throughput on 512 GPUs at many different context lengths, and fought through many subtle issues that this roofline silently benefits from. Those runs also exposed flaws in this roofline model. Great thanks to him!",
+  "kind": "HTML",
+  "en": "<strong><a href=\"https://x.com/shuhuayu_\">Shuhua Yu</a></strong>, for the <a href=\"https://shuhuayu.github.io/studies/kimi-k3.html\">scaling study of Kimi K3 on 512 GB200s</a> that came before this one. Shuhua also did the hard job of actually benchmarking training throughput on 512 GPUs at many different context lengths, and fought through many subtle issues that this roofline silently benefits from. Those runs also exposed flaws in this roofline model. Great thanks to him!",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1976,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong><a href=\"https://x.com/__tianyu\">Tianyu Liu</a></strong>, for spending three hours with me on the post and finding big holes in both my understanding and the post.",
+  "kind": "HTML",
+  "en": "<strong><a href=\"https://x.com/__tianyu\">Tianyu Liu</a></strong>, for spending three hours with me on the post and finding big holes in both my understanding and the post.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1977,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong><a href=\"https://x.com/sanketpurandare\">Sanket Purandare</a></strong>, for motivating the TorchTitan team to focus on rooflines, and for valuable input that made the post more comprehensive.",
+  "kind": "HTML",
+  "en": "<strong><a href=\"https://x.com/sanketpurandare\">Sanket Purandare</a></strong>, for motivating the TorchTitan team to focus on rooflines, and for valuable input that made the post more comprehensive.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1978,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Natalia Gimelshein</strong>, for sharing the practical advice that is common knowledge in distributed training, which my first drafts had completely missed.",
+  "kind": "HTML",
+  "en": "<strong>Natalia Gimelshein</strong>, for sharing the practical advice that is common knowledge in distributed training, which my first drafts had completely missed.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1979,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong><a href=\"https://x.com/ezyang\">Edward Yang</a></strong>, for the DeepSeek-V3 roofline post that inspired this one, and for valuable input and fixes.",
+  "kind": "HTML",
+  "en": "<strong><a href=\"https://x.com/ezyang\">Edward Yang</a></strong>, for the DeepSeek-V3 roofline post that inspired this one, and for valuable input and fixes.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1980,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>Chien-Chin Huang</strong>, for using this study to model the open-weight Muse Spark model, and for finding the opportunities for remat and offload that were missing from the recipe.",
+  "kind": "HTML",
+  "en": "<strong>Chien-Chin Huang</strong>, for using this study to model the open-weight Muse Spark model, and for finding the opportunities for remat and offload that were missing from the recipe.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1981,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>The entire <a href=\"https://x.com/pytorch_titan\">TorchTitan team</a></strong>, for listening to me ramble for an hour and a half, and for the invaluable input that improved this post.",
+  "kind": "HTML",
+  "en": "<strong>The entire <a href=\"https://x.com/pytorch_titan\">TorchTitan team</a></strong>, for listening to me ramble for an hour and a half, and for the invaluable input that improved this post.",
+  "ctx": "body/main/article/div/div/div/ul/li",
+  "id": 1982,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Corrections and errata",
+  "kind": "HTML",
+  "en": "Corrections and errata",
+  "ctx": "body/main/article/div/section/h2",
+  "id": 1983,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::<strong>December 9, 2026:</strong> Section 4.2.2 was missing the overlap penalties for FSDP’s k = 1 expert shard: its group has one GPU per NVL domain, so it runs on one NIC with far fewer SMs, and slows down less than the multi-NIC collectives (about 1.1x compute, 1.2x collective, measured). The text now describes them. The model already charged them, so no numbers changed. Thanks to <a href=\"https://x.com/yanboliang\">Yanbo Liang</a> for <a href=\"https://x.com/yanboliang/status/2130553843905937430\">flagging it</a>.",
+  "kind": "HTML",
+  "en": "<strong>December 9, 2026:</strong> Section 4.2.2 was missing the overlap penalties for FSDP’s k = 1 expert shard: its group has one GPU per NVL domain, so it runs on one NIC with far fewer SMs, and slows down less than the multi-NIC collectives (about 1.1x compute, 1.2x collective, measured). The text now describes them. The model already charged them, so no numbers changed. Thanks to <a href=\"https://x.com/yanboliang\">Yanbo Liang</a> for <a href=\"https://x.com/yanboliang/status/2130553843905937430\">flagging it</a>.",
+  "ctx": "body/main/article/div/section/ul/li",
+  "id": 1984,
+  "mode": "manual"
+ },
+ {
+  "key": "HTML::Spotted an error? <a href=\"https://github.com/anijain2305/anijain2305.github.io/issues\">Open an issue</a>.",
+  "kind": "HTML",
+  "en": "Spotted an error? <a href=\"https://github.com/anijain2305/anijain2305.github.io/issues\">Open an issue</a>.",
+  "ctx": "body/main/article/div/section/p",
+  "id": 1985,
+  "mode": "manual"
+ }
+]

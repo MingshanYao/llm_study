@@ -387,6 +387,22 @@ var REPORTS = [
     "group": "ultrascale"
   },
   {
+    "slug": "scaling-book/index-zh",
+    "title": "How to Scale Your Model 中文全书复刻：Roofline、TPU/GPU、分片、Transformer 数学与训练/推理并行（13 章 + 交互图表）",
+    "date": "2026-12-22",
+    "paper": "jax-ml/scaling-book（Austin et al., Google DeepMind, 2025；MIT 授权翻译）",
+    "repo": "https://github.com/jax-ml/scaling-book",
+    "group": "scaling-book"
+  },
+  {
+    "slug": "kimi-k3-roofline/kimi-k3-roofline-zh",
+    "title": "在 512 张 GB300 上训练 Kimi K3，怎样最快？中文全文复刻：从第一性原理建性能模型、贪心 remat/卸载、排序并行配置（含交互排序图与流水线时间线）",
+    "date": "2026-12-22",
+    "paper": "Animesh Jain, What Is the Fastest Way to Train Kimi K3 on 512 GB300s?（2026-11-03 发布，2026-12-09 更新；非官方中文翻译，保留署名与出处）",
+    "repo": "https://anijain2305.github.io/posts/kimi-k3-roofline/",
+    "group": "kimi-k3-roofline"
+  },
+  {
     "slug": "misc/mla-training-inference",
     "title": "MLA 训练与推理全解：低秩压缩、解耦 RoPE、weight absorption 与 FlashMLA kernel",
     "date": "2026-10-19",
@@ -793,7 +809,9 @@ var TOPICS = [
     "hub": "hub/training.html",
     "collections": [
       { "name": "RL 训练工程师零基础七讲（含番外）", "group": "rl" },
-      { "name": "Ultra-Scale Playbook 中文全书（分布式训练百科 + 交互组件）", "slugs": ["ultrascale-playbook/ultrascale-playbook-zh"] }
+      { "name": "Ultra-Scale Playbook 中文全书（分布式训练百科 + 交互组件）", "slugs": ["ultrascale-playbook/ultrascale-playbook-zh"] },
+      { "name": "How to Scale Your Model 中文全书（TPU/GPU 性能建模与并行 13 章）", "slugs": ["scaling-book/index-zh"] },
+      { "name": "Kimi K3 × 512 GB300 训练性能模型中文复刻（并行配置排序 + 交互组件）", "slugs": ["kimi-k3-roofline/kimi-k3-roofline-zh"] }
     ]
   },
   {
