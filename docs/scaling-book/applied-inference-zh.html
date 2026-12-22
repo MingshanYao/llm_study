@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在 TPU 上服务 LLaMA 3 · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 8 部分 · 在 TPU 上服务 LLaMA 3</span><span class="bar-nav"><a href="inference-zh.html">← 上一章</a><a href="profiling-zh.html">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html" class="current">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#whats-the-llama-serving-story" data-level="2">LLaMA 的服务方案是怎样的？</a><ul><li><a href="#thinking-about-throughput" data-level="3">思考吞吐量</a></li><li><a href="#what-about-prefill" data-level="3">预填充呢？</a></li></ul></li><li><a href="#visualizing-the-latency-throughput-tradeoff" data-level="2">可视化延迟与吞吐量的权衡</a></li><li><a href="#worked-problems" data-level="2">习题</a><ul><li><a href="#第-8-部分到此结束第-9-部分将深入探讨-xla-与-tpu-性能剖析点击这里" data-level="3">第 8 部分到此结束！第 9 部分将深入探讨 XLA 与 TPU 性能剖析，点击这里。</a></li></ul></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 8 部分 · 服务 LLaMA 3</p><h1>在 TPU 上服务 LLaMA 3</h1><p class="subtitle">在 TPU v5e 上服务 LLaMA 3 要花多少钱？延迟与吞吐量如何权衡？</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><p><em>本节将探讨服务 LLaMA-3 需要哪些条件，以及能做到多高的效率。和上一个"应用"章节一样，请先试着用纸笔自己算出答案，再查看解答！</em></p>
+<h2 id="whats-the-llama-serving-story">LLaMA 的服务方案是怎样的？</h2>
+<p>让我们先回顾一下 LLaMA 3-70B 的结构（参见<a href="applied-training-zh.html">第 6 节</a>）：</p>
+<div class="table-wrap"><table><col style="width:50.0%"><col style="width:50.0%">
+<thead>
+<tr>
+<th><strong>超参数</strong></th>
+<th style="text-align: center;"><strong>值</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$n_\text{layers}$ (L)</td>
+<td style="text-align: center;">80</td>
+</tr>
+<tr>
+<td>$d_\text{model}$ (D)</td>
+<td style="text-align: center;">8,192</td>
+</tr>
+<tr>
+<td>$d_{ff}$ (F)</td>
+<td style="text-align: center;">28,672</td>
+</tr>
+<tr>
+<td>$n_\text{heads}$ (N)</td>
+<td style="text-align: center;">64</td>
+</tr>
+<tr>
+<td>$n_\text{kv heads}$ (K)</td>
+<td style="text-align: center;">8</td>
+</tr>
+<tr>
+<td>$d_\text{qkv}$ (H)</td>
+<td style="text-align: center;">128</td>
+</tr>
+<tr>
+<td>$n_\text{embeddings}$ (V)</td>
+<td style="text-align: center;">128,256</td>
+</tr>
+</tbody>
+</table></div>
+<p>让我们从一个简单的问题开始：<strong>我们应该在什么硬件上提供服务？</strong>答案基本上就是：每美元 FLOPs 最便宜的那个。<sup id="fnref:1"><a class="footnote-ref" href="#fn:1">1</a></sup> 因此，我们通常希望在 TPU v5e 上部署服务，这是我们当前专用的推理芯片（成本来自 <a href="https://cloud.google.com/tpu/pricing">Google Cloud 定价</a>，截至 2025 年 2 月）：</p>
+<div class="table-wrap"><table><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%">
+<thead>
+<tr>
+<th><strong>TPU 类型</strong></th>
+<th style="text-align: center;"><strong>bfloat16 FLOPs/s</strong></th>
+<th style="text-align: center;"><strong>Google Cloud 美元 / 小时</strong></th>
+<th style="text-align: center;"><strong>FLOPs / 美元</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H100</td>
+<td style="text-align: center;">9.9e14</td>
+<td style="text-align: center;">10.8 美元</td>
+<td style="text-align: center;">3.3e17</td>
+</tr>
+<tr>
+<td>v5p</td>
+<td style="text-align: center;">4.59e14</td>
+<td style="text-align: center;">4.2 美元</td>
+<td style="text-align: center;">3.9e17</td>
+</tr>
+<tr>
+<td>v5e</td>
+<td style="text-align: center;">1.97e14</td>
+<td style="text-align: center;">1.2 美元</td>
+<td style="text-align: center;"><strong>5.9e17</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>每块 TPU v5e 只有 16GB 的 HBM，这要求我们对模型进行相当激进的分片。我们先来思考一些可能对我们重要的基本量：</p>
+<p><strong>问题：</strong>LLaMA 3-70B 每个 token（词元）的 KV 缓存有多大？<em>可以假设我们以 int8 存储它们。这决定了在给定拓扑上我们的批大小能有多大。</em></p>
+<details class="answer-box">
+<summary>想清楚之后点击这里！</summary>
+<p>LLaMA 3-70B 有 8 个 KV 头，因此每个 token 的大小为 <code>2 * K * H * L = 2 * 8 * 128 * 80 = 160kB</code>。</p>
+<p><strong>注意这个数字有多大！</strong>如果序列长度为 32k token（这是常见情况），就会占用 <code>160e3 * 32,768 = 5.3GB / sequence</code>。对于 BS=240，这就是 1.3TB！由于每块 TPU v5e 只有 16GB，仅仅为了装下这么多内存，我们就需要大约 <code>(70e9 + 1.3e12) / 16e9 = 86</code> 块 TPU v5e 芯片。还要注意，与 70GB 的模型参数相比，这个数字有多么庞大。</p>
+</details>
+<p><strong>问题：</strong>假设我们想以批大小 32、序列长度 8192 来服务 L3 70B，并且所有内容（参数和 KV）都用 int8。这总共会使用多少内存？我们能用来服务它的最小切片是什么？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>由于 int8 下我们的 KV 为 <code>160e3</code> 字节，KV 总内存为 <code>160e3 * 8192 * 32 = 41.9e9</code> 字节。参数为 <code>70e9</code> 字节，因为每个参数占 1 字节。因此，总内存用量为 <code>41.9e9 + 70e9 = 112GB</code>。</p>
+<p>我们能用的最小切片需要 <code>112e9 / 16e9 = 7</code> 块 TPU，即（向上取到偶数规模）TPU v5e <code>4x2</code>。这会非常紧凑，考虑到其他开销我们可能刚好装不下，所以可能至少需要一个 <code>4x4</code>（或者降低批大小）。</p>
+</details>
+<p><strong>问题：</strong>在 TPU v5e <code>4x2</code> 上、以这个批大小和量化方式，每个解码步骤的延迟大约是多少？吞吐量（token / 秒 / 芯片）是多少？<code>4x4</code> 呢？<em>假设我们的 FLOPs 以 bfloat16 执行，且所有内容完全分片。</em></p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>我们可以套用上一节的公式：</p>
+<p>$$\begin{align*}
+\tiny \text{Theoretical Step Time (General)} = \underbrace{\frac{\text{Batch Size} \times \text{KV Cache Size}}{\tiny \text{Total Memory Bandwidth}}}_{\text{Attention (always bandwidth-bound)}} + \underbrace{\max\left(\frac{2 \times \text{Batch Size} \times \text{Parameter Count}}{\text{Total FLOPs/s}}, \frac{\text{Parameter Size}}{\text{Total Memory Bandwidth}}\right)}_{\tiny \text{MLP (can be compute-bound)}}
+\end{align*}$$</p>
+<p>这里我们的临界批大小约为 120，因为参数是 int8 而 FLOPs 是 bfloat16。我们也可以手动计算右侧的最大值，但那基本上是我们已经做过好几次的计算。<strong>因此，我们的 MLP 和注意力都深深处于内存受限区间。</strong></p>
+<p>那么严格从内存带宽来看，我们的步时间基本就是 <code>(KV size + param size) / (8 * HBM bandwidth) = 112e9 / (8 * 8.2e11) = 17ms</code>。<strong>所以理论上我们的步时间约为 17ms。</strong>吞吐量将是 <code>32 / .017 = 1882 tokens / sec</code>，即 <code>1882 / 8 = 235 tokens / sec / chip</code>。</p>
+<p>这里有一个需要检查的注意点：我们的矩阵乘法是否可能受 ICI 限制。这里我们可以为它分配 2 个轴，因此理论上只有当 $Y > 2 * F / 2200 = 2 * 28672 / 2200 = 26$ 时才会受 ICI 限制，所以我们完全没问题！</p>
+<p>如果跑在 <code>4x4</code> 上，ICI 方面仍然没问题，延迟会降到 <code>17 / 2 = 8.5ms</code>，但每芯片吞吐量保持不变。</p>
+</details>
+<h3 id="thinking-about-throughput">思考吞吐量</h3>
+<p>让我们花点时间纯粹思考吞吐量。当我们为吞吐量优化时，我们希望处于计算受限状态，也就是接近用满 TPU MXU 的算力。通常这意味着我们希望批大小尽可能大，从而做尽可能多的工作。</p>
+<p><strong>问题：</strong>在 TPU v5e 上，使用 bfloat16 权重和激活时，批大小需要多大才能让我们的矩阵乘法计算受限？如果权重用 int8 但 FLOPs 以 bfloat16 执行呢？int8 权重加 int8 FLOPs 呢？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>如第 7 节所讨论的，对任何满足 $B \ll D, F$ 的 bfloat16 矩阵乘法，我们有</p>
+<p>$$\begin{equation*}
+T_\text{math} > T_\text{comms} \leftrightarrow \frac{2BDF}{2DF} \geq \frac{\text{TPU bfloat16 FLOPs/s}}{\text{HBM bandwidth}} = 240
+\end{equation*}$$</p>
+<p>当权重为 int8 时，分母少了 2 倍因子，于是 $2BDF / DF = 2B > 240$，等价于 $B > 120$，是之前临界批大小的一半。这对我们非常有帮助！当做 int8 权重加 int8 FLOPs 时，必须使用 TPU FLOPs/s 的 int8 数值，它从 bfloat16 的 1.97e14 变为 3.94e14，几乎翻倍。这意味着我们又回到了起点，约 $B > 240$。</p>
+<p>int8 权重加 bfloat16 FLOPs 的情况相当常见，因为无损地量化参数往往比做低精度算术更容易。</p>
+</details>
+<p><strong>问题：</strong>使用 bfloat16、int8 和 int4（KV 和参数都用），在 8k 上下文下，能服务 LLaMA 3-70B 的最小 TPU v5e 拓扑是什么？<em>这一题可以认为 KV 缓存小到可以忽略。</em></p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>这很简单！如果我们能接受很小的批大小，那么唯一的限制就是把参数内存装进 HBM，即 <code>ceil(num_params * sizeof(dtype) / HBM per TPU)</code>，也就是 <code>ceil(70e9 * sizeof(dtype) / 16e9)</code>，再取整到最近的合理拓扑（2 的某个倍数）：</p>
+<div class="table-wrap"><table><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%">
+<thead>
+<tr>
+<th style="text-align: center;">dtype</th>
+<th style="text-align: center;">参数大小</th>
+<th style="text-align: center;">每 token KV 大小（字节）</th>
+<th style="text-align: center;">最少 TPU v5e 数</th>
+<th style="text-align: center;">实际最小切片</th>
+<th style="text-align: center;">KV 缓存可用剩余 HBM</th>
+<th style="text-align: center;">8k 下 KV 缓存数量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">bf16</td>
+<td style="text-align: center;">140GB</td>
+<td style="text-align: center;">324kB</td>
+<td style="text-align: center;">8.75</td>
+<td style="text-align: center;">4x4 = 16 芯片</td>
+<td style="text-align: center;">116</td>
+<td style="text-align: center;">43</td>
+</tr>
+<tr>
+<td style="text-align: center;">int8</td>
+<td style="text-align: center;">70GB</td>
+<td style="text-align: center;">162kB</td>
+<td style="text-align: center;">4.38</td>
+<td style="text-align: center;">4x2 = 8 芯片</td>
+<td style="text-align: center;">58</td>
+<td style="text-align: center;">43</td>
+</tr>
+<tr>
+<td style="text-align: center;">int4</td>
+<td style="text-align: center;">35GB</td>
+<td style="text-align: center;">81kB</td>
+<td style="text-align: center;">2.19</td>
+<td style="text-align: center;">2x2 = 4 芯片</td>
+<td style="text-align: center;">29</td>
+<td style="text-align: center;">43</td>
+</tr>
+</tbody>
+</table></div>
+<p>这很酷！它告诉我们，如果愿意，我们可以把 LLaMA 70B 装进一个 TPU v5e 2x2。不过你会注意到 KV 缓存的数量非常少。那就是我们的批大小！这意味着我们的 FLOPs 利用率会非常糟糕。我们会非常乐意使用更大的拓扑，把批大小推到 240。</p>
+</details>
+<p><strong>问题：</strong>假设我们使用这些拓扑上能装下的最大批大小，每个生成步骤的延迟大约是多少？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>这也很简单，因为我们选择批大小就是为了填满全部 HBM！这只是问把整整一块 TPU v5e 的字节加载进 MXU 需要多久。就是 <code>v5e HBM / v5e HBM memory bandwidth = 16GB / 8.2e11 = 19ms</code>，所以是 <strong>19ms / 步</strong>。假设我们生成长度的中位数为 512 token，那么每次解码约需 9 秒。注意，用更小的批大小可以获得略好一些的延迟，例如如果只考虑 int4 的模型参数，我们的最小延迟约为 10ms / 步，因为 HBM 不再被占满。</p>
+</details>
+<p class="takeaway"><strong>要点</strong>：我们总可以通过"把模型的全部参数从 HBM 加载进 MXU 需要多久"来给出解码延迟的下界。当 KV 缓存很小时，可以把每一层看作只是逐块加载权重然后丢弃。除非我们使用很大的批大小或大量设备间通信，这通常是一个合理的界（1.5 倍以内）。当批大小更大时，我们还需要对 KV 缓存加载建模，因为它会超过参数成为主导。</p>
+<p>同样，在 FLOPs 受限区间（例如训练或大批量推理），我们可以使用 $\text{Total FLOPs} / (N \cdot C) = 2 \cdot \text{param count} \cdot B / (N \cdot C)$ 这个下界，它假设没有通信。</p>
+<p><strong>问题：</strong>对上述每种情况，这给出的每芯片吞吐量是多少（以查询 / 秒 / 芯片计）？<em>可以假设我们的解码长度中位数为 512 token。</em></p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>这是个重要的问题，因为它与每 token 成本完全正相关。</p>
+<p>在中位解码长度的假设下，我们的吞吐量就是 $B / (\text{per-step latency} \cdot \text{median steps} \cdot N) \approx 43 / (0.019 * 512 * N)$。这给出大约 $(4.42 / N)$ QPS，代入 $N$ 得到：</p>
+<div class="table-wrap"><table><col style="width:50.0%"><col style="width:50.0%">
+<thead>
+<tr>
+<th style="text-align: center;">dtype</th>
+<th style="text-align: center;">QPS / 芯片</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">bfloat16</td>
+<td style="text-align: center;">0.27</td>
+</tr>
+<tr>
+<td style="text-align: center;">int8</td>
+<td style="text-align: center;">0.55</td>
+</tr>
+<tr>
+<td style="text-align: center;">int4</td>
+<td style="text-align: center;">1.11</td>
+</tr>
+</tbody>
+</table></div>
+<p>注意这相当乐观，因为它完全忽略了前向传播的工作内存（分配给激活和注意力的内存）。有了 Flash Attention 这不算离谱，但也不现实。真实数字可能只有这里的一半左右。要追求绝对最大吞吐量，我们大概想把芯片数增加一倍以上，并显著增大批大小。</p>
+</details>
+<p><strong>问题：</strong>如果把上述每个例子的拓扑翻倍，我们的峰值吞吐量会如何变化？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>如果在 bfloat16 下使用 4x8 切片，KV 缓存将剩余 372GB，这让我们可以把批大小提高到 140。由于步时间保持不变，吞吐量将是 <code>14.39 / num_chips</code>，即</p>
+<div class="table-wrap"><table><col style="width:50.0%"><col style="width:50.0%">
+<thead>
+<tr>
+<th style="text-align: center;">dtype</th>
+<th style="text-align: center;">QPS / 芯片</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">bfloat16（4x8 上）</td>
+<td style="text-align: center;">0.45</td>
+</tr>
+<tr>
+<td style="text-align: center;">int8（4x4 上）</td>
+<td style="text-align: center;">0.90</td>
+</tr>
+<tr>
+<td style="text-align: center;">int4（2x4 上）</td>
+<td style="text-align: center;">1.80</td>
+</tr>
+</tbody>
+</table></div>
+<p>进一步增大还能带来更大的收益！最重要的结论是：在受 KV 缓存大小限制时，<strong>最小的拓扑并不总是性能最好的拓扑</strong>。</p>
+</details>
+<p><strong>问题：</strong>现在来深入探讨分片问题。假设我们想在 TPU v5e 4x8 上以 bfloat16 提供服务。在生成期间，我们的模型在 TPU v5e 4x8 上应采用什么分片方式？我们能避免通信受限吗？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>如上一节所讨论的，生成期间的分片实际上只有一个选择：模型并行。在变成通信受限之前我们能做多少？正如上一节讨论过的，我们的模型大致在满足下式时变为通信受限：</p>
+<p>$$Y > \frac{F \cdot M_Y}{2200}$$</p>
+<p>对 LLaMA 3-70B，我们有 <code>F = 28,672</code>，所以如果做 2 个轴的模型分片，这给出大约 $Y = 28672 \cdot 2 / 2200 = 26$，因此一般来说我们可以扩展到约 16 块芯片而不通信受限，这允许使用 <code>4x4</code> 但不能用 <code>4x8</code>。通常，由于我们无法完美地重叠计算，这个估计甚至过于乐观。</p>
+<p><strong>要点：我们实际上无法用纯模型并行在 4x8 上提供服务。</strong>这里我们能做到的最好是 4x2，或者_也许_ 4x4。</p>
+<p>不过，正如我们讨论过的，当批大小较小时，我们往往可以做更多的模型并行而不显著损害吞吐量，因为我们的模型是内存带宽受限而非 FLOPs 受限。我们之前说过这个值大约是 $Y=F / (8\cdot B)$，所以如果批大小为 64，理论上可以做到 <code>Y = 28,672 / (8 * 64) = 56</code> 路模型并行才会受 ICI 限制。为了验证这一点，我们可以看单个矩阵乘法的 $T_\text{ici comms}$、$T_\text{hbm comms}$ 和 $T_\text{math}$。显然有：</p>
+<p>$$\begin{align*}T_\text{ici comms} = \frac{2BD}{W_\text{ici}} && T_\text{hbm comms} = \frac{2DF}{Y \cdot W_\text{hbm}} && T_\text{math} = \frac{2BDF}{Y \cdot C}\end{align*}$$</p>
+<p>对 <code>4x8</code>，这给出 $T_\text{ici comms}$ = <code>(2 * 64 * 8192) / 9e10 = 12us</code>，$T_\text{hbm comms}$ = <code>(2 * 8192 * 28,672) / (32 * 8.2e11) = 18us</code>，$T_\text{math}$ = <code>(2 * 64 * 8192 * 28,672) / (32 * 1.97e14) = 5us</code>，所以理论上我们仍受 HBM 带宽限制，这很好！<em>注意，从 <code>4x4</code> 扩展到 <code>4x8</code> 从吞吐量角度看可能没什么帮助，但会降低我们的延迟！</em></p>
+<p>如果看 int8 和 int4 配置，我们_可以_用纯模型并行来做。所以我们到了一个节点：量化带来的实际优势超越了更快的 FLOPs——它让我们在通信受限之前能使用更大的批大小。<strong>所以这个故事的结局是：我们无法在 4x8 上达到峰值吞吐量，但对 int8 和 int4 配置我们可以做纯模型并行。</strong></p>
+</details>
+<p class="takeaway"><strong>提示</strong>：有用的模型并行的最大规模取决于 $d_{ff}$ 以及你对模型分片所用的轴数。最大值通常在 8 到 32 之间，取决于模型大小。你可以超越这个限制来改善延迟，代价是损失一些吞吐量。</p>
+<h3 id="what-about-prefill">预填充呢？</h3>
+<p>我们这里基本忽略了预填充，因为它要简单得多。让我们把几个概念结合起来，思考端到端的图景。</p>
+<p><strong>问题：</strong>假设我们在预填充期间达到 40% 的 FLOPs 利用率。在 16 块 TPU v5e 芯片上，长度为 8192 的预填充需要多久？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>在 8k token 时，我们牢牢处于计算受限状态，所以只需要考虑 FLOPs。我们知道模型有 <code>70e9</code> 个参数，因此每次前向传播使用 <code>2 * 70e9 * B</code> FLOPs。假设 40% MFU（FLOPs 利用率），这给出约 <code>2 * 70e9 * 8192 / (16 * 1.97e14 * 0.4) = 0.91s</code> 的运行时间。与我们之前看到的那些数字相比，这其实相当长！</p>
+</details>
+<p><strong>问题：</strong>假设预填充长度中位数为 8192 token，解码长度中位数为 4096 token。设生成批大小为 32。平均每步有多少序列完成解码？平均每步有多少 token 从我们的 KV 缓存中被逐出？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>这比较直接。由于解码长度中位数为 4096 token，大约每 1 / 4096 个 token 就有一个序列完成。给定批大小 32，这意味着每步有 <code>32 / 4096</code> 个序列被逐出。由于我们的 KV 缓存长度约为 <code>8192 + 4096</code>，这就是每步逐出 <code>32 * (8192 + 4096) / 4096 = 96</code> 个 token。通用公式为 $B * (P + G) / G$，其中 $P$ 和 $G$ 是预填充和生成长度。</p>
+</details>
+<p><strong>问题：</strong>假设我们做分离式服务，预填充长度中位数为 8192，解码长度中位数为 512。假设采用上面算出的 bfloat16 预填充和生成延迟。要让两者都完全饱和，你需要什么比例的预填充:生成服务器？</p>
+<details class="answer-box">
+<summary>答案</summary>
+<p>这是个挺有趣的问题。设 $P$ 为预填充服务器数量，$G$ 为生成服务器数量。一般来说这是一个流水线问题：我们以 <code>P / prefill_latency</code> 的速率输入序列，并以 <code>B * G / (generate_latency * median_decode_length)</code> 的速率消费它们。我们之前算出每个预填充步 <code>910ms</code>，批大小 43 时每个解码步 <code>19ms</code>。因此我们需要 <code>P / 0.91 = 43 * G / (0.019 * 512)</code>，即 <code>P = 4G</code>，也就是说预填充服务器数量约需是生成服务器的 4 倍！</p>
+</details>
+<h2 id="visualizing-the-latency-throughput-tradeoff">可视化延迟与吞吐量的权衡</h2>
+<p>继续以 LLaMA 70B 为例，让我们实际看看生成期间不同批大小下的延迟和吞吐量。正如上一节对 PaLM 模型所展示的，这给出一条吞吐量/延迟的帕累托前沿。我们假设 16 路张量并行，因为这是在 MLP 块中保持计算受限的前提下可用规模的一个合理上界。这里我们使用 TPU v5e 4x4 拓扑。<strong>滑块控制序列长度，让你看到更大 KV 缓存的影响。</strong></p>
+<div class="widget-frame l-body-outset"><iframe src="assets/plotly/pareto.html" title="LLaMA 3-70B 延迟/吞吐量 Pareto 前沿（拖动滑块改变上下文长度）" loading="lazy" style="aspect-ratio:16/10"></iframe></div>
+
+<p><em>图：LLaMA 3-70B（int8 权重，16 路张量并行）在 TPU v5e 4x4 上的每芯片吞吐量与每 token 延迟的关系，每条曲线沿批大小扫描。拖动滑块改变上下文长度；每条曲线止于 KV 缓存能装进 HBM 的最大批大小。</em></p>
+<ul>
+<li><strong>看看成本与延迟之间的权衡有多剧烈。</strong>以每 token 延迟翻倍为代价，我们可以把每 token 成本降低约 100 倍。此外，我们的延迟范围可以从低批大小时的 5.5ms 一直到超大批大小时的 20ms。</li>
+<li>注意在 2k 上下文时，吞吐量在触及 BS 120 的 Roofline 后基本在约 1 token / ms / 芯片处进入平台期（这里是 120，因为我们用 int8 权重但 bf16 FLOPs）。然而随着序列长度增加，内存再也装不下这个批大小，所以我们永远达不到完全饱和点。</li>
+<li>注意在相同吞吐量下，大批大小时的延迟要高得多，因为 KV 加载（而非参数加载）成为主导。</li>
+</ul>
+<p>把成本和延迟的来源拆解为参数加载时间、KV 加载时间和 FLOPs 时间，我们可以更好地理解这一点。阴影区域是我们预期 MLP 块处于计算受限的范围。</p>
+<div class="widget-frame l-body-outset"><iframe src="assets/plotly/latency_breakdown_log.html" title="LLaMA 3-70B 解码步时间分解（拖动滑块改变上下文长度）" loading="lazy" style="aspect-ratio:16/10"></iframe></div>
+
+<p><em>图：LLaMA 3-70B 在 TPU v5e 4x4 上每个解码步的时间随批大小的变化，拆分为参数加载、KV 缓存加载和 FLOPs。总时间为 KV 加载时间加上参数加载与 FLOPs 中较大者。拖动滑块改变上下文长度。</em></p>
+<p>这讲述了一个相当完整的故事。可以看到最初参数加载占延迟的绝大部分，直到批大小足够大，FLOPs 和 KV 加载才变得更显著。值得注意的是，在所有大于 2048 的序列长度下，我们花在 KV 缓存加载上的时间都比花在 FLOPs 上的多！<strong>所以虽然增大批大小可以提高硬件利用率，但在长上下文下 KV 加载总是主导总步时间。</strong></p>
+<p class="takeaway"><strong>要点：</strong>对 LLaMA 3-70B，在几乎所有这些配置中我们都强烈受 KV 缓存内存带宽限制（也受 HBM 限制），这凸显了减小 KV 缓存大小对生成吞吐量有多么重要。还要注意这里的延迟/吞吐量权衡依然多么剧烈。</p>
+<details class="answer-box">
+<summary>这段代码相当简单。</summary>
+<p>下面是计算这些 Roofline 的代码：</p>
+<pre><code class="language-py">import numpy as np
+
+num_chips = 16  # we fix 16 as the amount of total model parallelism we do
+bytes_per_param = 1  # int8 means 1 byte per param
+param_count = 70e9
+param_size = bytes_per_param * param_count
+sequence_length = 8192  # can vary this
+
+hbm_bandwidth = 8.20E+11  # v5e
+flops = 1.97E+14  # v5e
+
+def kv_cache_size(bs):
+    return 2 * bs * 128 * 8 * 80
+
+def min_topology(bytes):
+    return 2 ** np.ceil(np.log2(bytes / 16e9))
+
+def get_max_batch_size(
+    num_chips: int,
+    sequence_length: int,
+    param_size: float,
+) -&gt; int:
+  batch_sizes = np.arange(1, 1024)
+  kv_sizes = kv_cache_size(sequence_length * batch_sizes)
+  required_chips = min_topology(kv_sizes + param_size)
+  return batch_sizes[required_chips &lt;= num_chips].max()
+
+max_batch_size = get_max_batch_size(
+    num_chips=num_chips,
+    sequence_length=sequence_length,
+    param_size=param_size,
+)  # get the largest batch size that can fit
+batch_sizes = np.arange(1, max_batch_size + 1)
+kv_sizes = kv_cache_size(sequence_length * batch_sizes)
+
+kv_comms_time = kv_sizes / (num_chips * hbm_bandwidth)
+
+param_comms_time = param_size / (num_chips * hbm_bandwidth)
+param_comms_time = np.asarray([param_comms_time] * batch_sizes.shape[0])
+
+flops_time = 2 * param_count * batch_sizes / (num_chips * flops)  # roughly true in a 2ND sense
+
+mlp_time = np.maximum(flops_time, param_comms_time)
+attn_time = kv_comms_time  # always bandwidth-bound for generate
+
+latency = 1000 * (mlp_time + attn_time)
+throughput = batch_sizes / (latency * num_chips)
+</code></pre>
+<p>注意我们非常明确地把延迟拆成两个来源：KV 加载和参数加载，以及延迟受 FLOPs 或通信中较大者的限制。</p>
+</details>
+<h2 id="worked-problems">习题</h2>
+<p>这里有几道例题。其中一些重复了上面已经推导过的内容，但可能有教学价值。</p>
+<p><strong>问题 1：</strong>LLaMA 3-405B 每次前向传播每 token 使用多少 FLOPs？假设我们受 FLOPs 限制，在 TPU v5e 的 N 块芯片上单次前向传播的下界是多少？如果我们受通信限制呢？<em>忽略模型装不进单块芯片这一事实。</em></p>
+<p><strong>问题 2：</strong>假设我们想以 BS240、int8 权重和 int8 KV 缓存来服务 LLaMA 3-8B。(a) 模型参数 (b) KV 缓存 (c) 峰值工作激活（大约）各使用多少字节？能运行它的最小拓扑是什么？</p>
+<p><strong>问题 3：</strong>你会如何在 TPU v5e 上服务 LLaMA 3-405B？假设 int8 权重和 bfloat16 FLOPs。设硬性限制为 15ms / token，我们能达到的最高吞吐量配置是什么？理论最小步时间是多少？</p>
+<p><strong>问题 4：</strong>学习 LLM 最好的方式是从零实现一个。搭建完整的训练流水线既麻烦又昂贵，但把你能<a href="https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct/">从 HuggingFace 下载</a>的训练好的权重变成一个能工作的推理实现，是极具启发性的。大致来说，你应该尝试做以下事情：</p>
+<ol>
+<li>
+<p>下载 LLaMA 3 8B 权重并在 Colab 中加载。可视化这些权重（我喜欢用 <a href="https://github.com/google-deepmind/treescope">TreeScope</a> 做这件事），看看你能否识别每个张量。数一数参数数量。它与你的预期一致吗？MLP 与注意力各占多少？</p>
+</li>
+<li>
+<p>实现模型的完整前向传播。你不需要操心预填充/解码或任何花哨的东西。只要做到能输入一个序列并得到合理的下一 token 概率即可。你应该能输入一个提示词、得到概率、选出概率最高的那个，然后重复。这是缓慢但可用的采样。尽量只以 LLaMA-3 论文为参考，但 <a href="https://github.com/jax-ml/jax-llm-examples/tree/main/llama3"><code>jax-ml/jax-llm-examples/llama3</code></a> 仓库可以作为细节的良好参考（小心位置嵌入和因果掩码）。你的目标是让模型输出连贯的 token。<em>只要能拿到超过 16GiB 的 HBM，这一切都可以在单块 TPU 上运行。</em></p>
+</li>
+<li>
+<p>现在是让它更快的时候了。实现 KV 缓存：保存一次前向传播的 key/value 激活，并在后续前向传播中对它们做注意力。这会让你的采样循环快得多。</p>
+</li>
+<li>
+<p>实现独立的预填充和解码服务器。你可以在不同的芯片组上运行它们。预填充一次只处理单个提示词，然后把它发送给处理成批 token 的批式解码服务器。</p>
+</li>
+<li>
+<p>用 Pallas 实现 Flash Attention。这会让注意力高效得多。<em>我认为最好尝试不看参考自己实现。</em></p>
+</li>
+</ol>
+<h3 class="next-section" id="第-8-部分到此结束第-9-部分将深入探讨-xla-与-tpu-性能剖析点击这里">第 8 部分到此结束！第 9 部分将深入探讨 XLA 与 TPU 性能剖析，点击<a href="profiling-zh.html">这里</a>。</h3>
+<div class="footnote">
+<hr />
+<ol>
+<li id="fn:1">
+<p>这并不总是成立，有时更多的 HBM 或 ICI 带宽比 FLOPs 更关键，但这是一个不错的经验法则。&#160;<a class="footnote-backref" href="#fnref:1" title="Jump back to footnote 1 in the text">&#8617;</a></p>
+</li>
+</ol>
+</div><nav class="pager"><a class="prev" href="inference-zh.html"><span class="pager-dir">上一章 · 第 7 部分</span><span class="pager-title">Transformer 推理全解</span></a><a class="next" href="profiling-zh.html"><span class="pager-dir">下一章 · 第 9 部分</span><span class="pager-title">如何剖析 TPU 代码</span></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/applied-inference">《How to Scale Your Model》第 8 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>

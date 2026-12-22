@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>结语与延伸阅读 · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 11 部分 · 结语与延伸阅读</span><span class="bar-nav"><a href="jax-stuff-zh.html">← 上一章</a><a href="gpus-zh.html">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html" class="current">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#acknowledgments" data-level="2">致谢</a></li><li><a href="#further-reading" data-level="2">延伸阅读</a></li><li><a href="#feedback" data-level="2">反馈</a></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 11 部分 · 结语</p><h1>结语与延伸阅读</h1><p class="subtitle">关于 TPU 与 LLM 的收尾思考与延伸阅读。</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><p><strong>感谢你读完全文，恭喜你一路坚持到了最后。</strong> 在收尾之前，先表达一些致谢：</p>
+<h2 id="acknowledgments">致谢</h2>
+<p>这份文档凝聚了 Google DeepMind 许多同事的大量集体投入，我们想在此简要致谢！</p>
+<ul>
+<li>James Bradbury、Reiner Pope、Noam Shazeer 和 Blake Hechtman 最早推导出了本文稿中的许多想法，并且很早就理解了 Transformer 的系统视角。</li>
+<li>Sholto Douglas 撰写了本文档的第一个版本，并启动了整个项目。他对本文档整体叙事脉络的贡献超过其他任何人。</li>
+<li>Jacob Austin 主导了把最初版本从粗略笔记打磨成更完善、更全面作品的工作。他完成了本文档大部分的编辑、排版和发布工作，并协调了其他作者的贡献。</li>
+<li>大部分图表和动画由 Anselm Levskaya 和 Charlie Chen 制作。</li>
+<li>Charlie Chen 撰写了推理部分，并绘制了许多推理相关的图表。</li>
+<li>Roy Frostig 在发布、编辑以及这一旅程中的许多其他环节提供了帮助。</li>
+</ul>
+<p>我们还要感谢在整个过程中给出关键反馈的许多其他人，特别是 Zak Stone、Nikhil Sethi、Caitlin Stanton、Alek Dimitriev、Sridhar Lakshmanamurthy、Albert Magyar、Diwakar Gupta、Jeff Dean、Corry Wang、Matt Johnson、Peter Hawkins，以及许多其他同事。感谢 Ruiqi Gao 在 HTML 排版方面提供的帮助。</p>
+<p><strong>感谢大家！</strong></p>
+<p class="announce">在你离开之前，也许你还有兴趣阅读新推出的关于 NVIDIA GPU 的<a href="gpus-zh.html">第 12 部分</a>！</p>
+<h2 id="further-reading">延伸阅读</h2>
+<p>有不少相关的文章，包括以下这些：</p>
+<ul>
+<li><a href="https://henryhmko.github.io/posts/tpu/tpu.html"><strong>TPU Deep Dive</strong></a>：秉承本书精神，对 TPU 架构的一次精彩的深入剖析。</li>
+<li><a href="https://fleetwood.dev/posts/domain-specific-architectures"><strong>Domain specific architectures for AI inference</strong></a>：秉承本书精神，对硬件与模型的一次深入探讨。</li>
+<li><a href="https://dl.acm.org/doi/pdf/10.1145/3360307"><strong>A Domain-Specific Supercomputer for Training Deep Neural Networks</strong></a>：最早的 TPU 论文之一，包含大量本书未涉及的 Google TPU 项目的精彩细节。</li>
+<li><a href="https://horace.io/brrr_intro.html"><strong>Making Deep Learning Go Brrrr From First Principles</strong></a>：一篇更侧重 GPU 和 PyTorch 的教程，讲解 LLM 的 Roofline 与性能工程。</li>
+<li><a href="https://jax.readthedocs.io/en/latest/pallas/tpu/details.html"><strong>Writing TPU Kernels with Pallas</strong></a>：如今 TPU 编程越来越多地涉及用 Pallas 编写自定义内核。这个系列讨论了如何编写内核，以及许多本书未提及的 TPU 底层细节。</li>
+<li><a href="https://siboehm.com/articles/22/CUDA-MMM"><strong>How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog</strong></a>：虽然专门针对 GPU 和 CUDA，但这篇优秀的博文展示了如何在 CUDA 中优化矩阵乘法内核。它也许是深入了解 TPU 与 GPU 差异的好材料。</li>
+<li><a href="https://jax.readthedocs.io/en/latest/notebooks/Distributed_arrays_and_automatic_parallelization.html"><strong>Distributed arrays and automatic parallelization</strong></a>：这是一份非常出色的 JAX 并行 API 指南，也是学习如何真正实现我们在此讨论的一些想法的好途径。</li>
+<li><a href="https://github.com/rwitten/HighPerfLLMs2024"><strong>Rafi Witten's High Performance LLMs 2024 Class</strong></a>：我们的前同事 Rafi 开设了一门关于 TPU 性能工程的精彩课程，全部幻灯片都在 GitHub 上。其中不少内容比本书讲得更深入。</li>
+<li><a href="https://arxiv.org/abs/2211.05102"><strong>[2211.05102] Efficiently Scaling Transformer Inference</strong></a>：一篇详细论述 Transformer 推理数学原理的论文。本文档的许多内容都受它启发。</li>
+<li><a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook"><strong>Huggingface Ultra-Scale Playbook</strong></a>：可以看作本书的 GPU 版本，更深入地讨论了 PyTorch 如何在训练中实现并行技术和节省内存的技术。</li>
+<li><a href="https://kipp.ly/transformer-inference-arithmetic/"><strong>Transformer Inference Arithmetic</strong></a>：一篇博客，包含许多与本书相同的想法，并配有一些出色的插图。</li>
+<li><a href="https://stanford-cs336.github.io/spring2025/index.html#coursework"><strong>Stanford CS336 Slides and Videos</strong></a>：一门精彩的斯坦福课程，涵盖 LLM 训练与部署的许多细节，还配有一些实用的练习。作业 1 和作业 2 尤其相关。</li>
+<li><a href="https://github.com/stas00/ml-engineering"><strong>Stas Bekman's ML Engineering Handbook</strong></a>：一份非常实用的机器学习基础设施指南，涵盖本书未涉及的主题，例如如何与云服务商谈判、集群管理，以及 GPU 吞吐量的实测方法。</li>
+<li><a href="https://blog.ezyang.com/2026/01/computing-sharding-with-einsum/"><strong>ezyang's blog</strong></a>：一位 PyTorch 核心开发者的博客，内容围绕分片与 PyTorch 的方方面面，包括一份 <a href="https://blog.ezyang.com/2019/05/pytorch-internals/">PyTorch 内部机制指南</a>和一篇<a href="https://blog.ezyang.com/2026/01/computing-sharding-with-einsum/">分片矩阵乘法的详解</a>。这里还有许多其他好内容。</li>
+<li><a href="https://www.aleksagordic.com/blog/collective-operations"><strong>The Anatomy of Collective Communication</strong></a>：秉承本书精神，对 GPU 和 TPU 集合通信的一次精彩讲解。其中关于 N 维和 GPU 集合通信的论述比本书更详尽。</li>
+</ul>
+<p>这一领域仍有大量空间值得系统性地撰写文章，我们希望这份文稿能激发更多这样的作品！我们也相信这是一个成果丰硕的研究与学习领域。在许多情况下，即使手头没有很多硬件加速器，也可以开展相关研究。</p>
+<h2 id="feedback">反馈</h2>
+<p>欢迎留下评论或问题，帮助我们进一步改进本文档。你可以通过
+jacobaustin123 [at] gmail [dot] com 联系我们的通讯作者 Jacob Austin，
+或者在 <a href="https://github.com/jax-ml/scaling-book">GitHub</a> 上提交 issue、
+pull request 或参与讨论来提出修改建议。</p><nav class="pager"><a class="prev" href="jax-stuff-zh.html"><span class="pager-dir">上一章 · 第 10 部分</span><span class="pager-title">用 JAX 为 TPU 编程</span></a><a class="next" href="gpus-zh.html"><span class="pager-dir">下一章 · 第 12 部分</span><span class="pager-title">如何理解 GPU</span></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/conclusion">《How to Scale Your Model》第 11 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>

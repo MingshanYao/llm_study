@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在 TPU 上训练 LLaMA 3 · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 6 部分 · 在 TPU 上训练 LLaMA 3</span><span class="bar-nav"><a href="training-zh.html">← 上一章</a><a href="inference-zh.html">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html" class="current">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#what-does-llama-3-look-like" data-level="3">LLaMA 3 长什么样？</a></li><li><a href="#counting-parameters-and-flops" data-level="3">计算参数量与 FLOPs</a></li><li><a href="#how-to-shard-llama-3-70b-for-training" data-level="3">如何为训练对 LLaMA 3-70B 进行分片</a></li><li><a href="#worked-problems" data-level="2">习题</a><ul><li><a href="#第-6-节到此结束第-7-节讲的是-transformer-推理点击这里" data-level="3">第 6 节到此结束。第 7 节讲的是 Transformer 推理，点击这里。</a></li></ul></li><li><a href="#references" data-level="2">参考文献</a></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 6 部分 · 训练 LLaMA 3</p><h1>在 TPU 上训练 LLaMA 3</h1><p class="subtitle">如何在 TPU 上训练 LLaMA 3？要多久？花多少钱？</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><p><em>本节的目标是把上一节的结果应用到一个非常实际的问题上：训练 LLaMA 3 系列（herd）模型。与前面几节不同，我们希望你亲手完成其中的大部分工作。为此，我们把每一小节的答案都隐藏了起来，方便你先自己尝试作答。试着拿起笔亲手算一算吧！</em></p>
+<h3 id="what-does-llama-3-look-like">LLaMA 3 长什么样？</h3>
+<p>LLaMA-3 模型家族<sup class="cite-ref"><a href="#ref-1">[1]</a></sup>包含 3 个主要模型：LLaMA 3 8B、70B 和 405B。我们将主要关注 70B，把 8B 和 405B 留给你在末尾的习题部分自行探索。下面是 LLaMA 3-70B 的架构，取自 LLaMA 的 <a href="https://huggingface.co/NousResearch/Meta-Llama-3-70B/blob/main/config.json">HuggingFace 页面</a>。</p>
+<div class="table-wrap"><table><col style="width:50.0%"><col style="width:50.0%">
+<thead>
+<tr>
+<th><strong>超参数</strong></th>
+<th><strong>数值</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$n_\text{layers}$ (L)</td>
+<td>80</td>
+</tr>
+<tr>
+<td>$d_\text{model}$ (D)</td>
+<td>8,192</td>
+</tr>
+<tr>
+<td>$d_{ff}$ (F)</td>
+<td>28,672</td>
+</tr>
+<tr>
+<td>$n_\text{heads}$ (N)</td>
+<td>64</td>
+</tr>
+<tr>
+<td>$n_\text{kv_heads}$ (K)</td>
+<td>8</td>
+</tr>
+<tr>
+<td>$d_\text{qkv}$ (H)</td>
+<td>128</td>
+</tr>
+<tr>
+<td>$n_\text{embeddings}$ (V)</td>
+<td>128,256</td>
+</tr>
+</tbody>
+</table></div>
+<p>为了说明找到这些信息有多容易，这里给出配置文件本身，以及一份对应关系：</p>
+<figure class="l-body-outset"><img alt="" src="assets/img/llama-json.png" /></figure>
+<p><em>把许多不同开源 LLM 的这些数字整理成一张大表是很有用的，这样你就能快速比较它们各自的设计决策。</em></p>
+<h3 id="counting-parameters-and-flops">计算参数量与 FLOPs</h3>
+<p><strong>问题：</strong> 根据这张表，我们能算出 LLaMA 3-70B 的参数量吗？🤫 让我们应用<a href="transformers-zh.html">第 4 节</a>的内容，看看能不能得到 70B！</p>
+<div class="table-wrap"><table><col style="width:33.33%"><col style="width:33.33%"><col style="width:33.33%">
+<thead>
+<tr>
+<th>参数</th>
+<th>公式</th>
+<th>数量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FFW 参数</td>
+<td>d_model * d_ff * 3（对应 SwiGLU 的 gate、up 和 down 投影）* n_layers</td>
+<td>8,192 * 8,192 * 3.5 * 3 * 80 = <strong>56.3e9</strong></td>
+</tr>
+<tr>
+<td>词表参数</td>
+<td>2（输入与输出嵌入）* n_embeddings * d_model</td>
+<td>2 * 128,256 * 8,192 = <strong>2.1e9</strong></td>
+</tr>
+<tr>
+<td>注意力参数</td>
+<td>n_layers * [ 2（对应 q 嵌入和拼接后的输出投影）<em> d_model * n_heads * d_qkv + 2（对应 k 和 v）</em> d_model * n_kv_heads * d_qkv]</td>
+<td>80 * (2 * 8,192 * 64 * 128 + 2 * 8,192 * 8 * 128) = <strong>12e9</strong></td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td>56.3e9 + 2.1e9 + 12e9 = <strong>70.4e9</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>太好了！我们得到了预期的数字。你会注意到，正如预期，FFW 参数在总参数量中占据了绝对主导地位，尽管注意力部分也不容忽视。</p>
+<p class="takeaway"><strong>要点</strong>：MLP 块中的 3 个大权重矩阵比 Transformer 中所有其他数组大得多，因此在估算模型内存或 FLOPs 时，我们通常几乎可以忽略其他所有参数。对于 LLaMA 3-70B，它们占了 70B 参数中的 56B。</p>
+<p>现在来看 FLOPs！<em>回忆一下<a href="transformers-zh.html">第 4 节</a>中关于训练的一般规则。</em></p>
+<p><strong>问题：</strong> LLaMA-3 在每个训练步中每个 token（词元）要执行多少 FLOPs？<em>这有助于我们判断整个训练过程有多昂贵。</em></p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：如<a href="transformers-zh.html">第 4 节</a>所示，每个 token 大约需要 $6 \cdot \text{param count}$ FLOPs，所以这里大约是 <code>6 * 70e9 = 4.2e11</code> FLOPs / token。也就是每步每个 token 约半个 TFLOP。假设我们处于计算受限状态，在单块 TPU v5p 芯片上、假设 FLOPs 利用率完美，这大约需要 <code>4.2e11 / 4.59E+14 = 1ms</code>。</p>
+</details>
+<p><strong>问题：</strong> LLaMA 3 训练了约 15 万亿个 token。这总共是多少 FLOPs？</p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：这很简单，总共就是 <code>4.2e11 * 15e12 = 6.3e24 FLOPs</code>。6.3 yottaFLOPs。这可太多了！在单块 TPU 上这需要 <code>6.3e24 / 4.59E+14 = 435 years</code>（435 年）。这也太多了！</p>
+</details>
+<p><strong>问题：</strong> 假设我们想在一个完整的 TPU v5p pod 上训练，它有 16x20x28 = 8960 块芯片。假设我们处于计算受限状态，以 bfloat16、40% MFU 训练需要多长时间？</p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：我们知道每块 TPU v5p 每秒可以执行 4.59e14 FLOPs。在 40% MFU 下，这大约需要 <code>T = 6.3e24 / (8960 * 4.59e14 * 0.4) = 3.8e6 seconds</code>（3.8e6 秒）。<strong>这大约是 44 天！</strong> 假设我们真能达到 40% MFU，这已经相当合理了。</p>
+</details>
+<p><strong>问题：</strong> LLaMA 3-70B 预训练时的批大小约为 4M token。要以这个批大小训练，我们至少需要多少块 TPU？<em>你可以假设参数为 bfloat16、优化器状态为 float32，并且每层对激活做 2 次检查点（在层的开始处和注意力之后）。</em></p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：这个问题本质上问的是内存占用，因为它是可用算力唯一的硬性约束。训练期间，HBM 主要有三种用途：模型参数、优化器状态和激活检查点。假设权重为 bfloat16、优化器状态为 float32，并采用一种_非常_保守的激活检查点方案（每层 2 次），我们有：</p>
+<div class="table-wrap"><table>
+
+<tbody>
+<tr>
+<td><strong>参数</strong></td>
+<td>2 * 70GB</td>
+<td>~140GB</td>
+</tr>
+<tr>
+<td><strong>优化器状态</strong></td>
+<td>8 * 70GB</td>
+<td>~560GB</td>
+</tr>
+<tr>
+<td><strong>激活检查点</strong></td>
+<td>2 * 8192 * 4e6 * 2 * 80</td>
+<td>~10.5TB</td>
+</tr>
+<tr>
+<td><strong>总计</strong></td>
+<td></td>
+<td>~11.2TB</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里的总量约为 11.2TB。你会注意到，即便采用非常保守的检查点方案，激活检查点也在内存占用中占据绝对主导。技术上我们可以降到每层 1 个检查点，或者做微批（microbatching），但上面已经是一个合理的图景。在这些假设下，由于每块 TPU v5p 有 96GB HBM，我们需要 <code>11.2e12 / 96e9 = 117</code> 块 TPU。其实这并不多！</p>
+<p><em>那我们为什么不这么做呢？</em> 因为这样训练要花 <code>44 days * 8960 / 117 = 3369 days</code>（3369 天）。这差不多是十年。<strong>这可太多了。</strong> 不过，这也清楚地表明：我们使用这些大型集群不是因为受内存限制，而是因为需要额外的 FLOPs。另外，由于我们做检查点的频率如此之低，我们执行的 FLOPs 接近 8ND 而不是 6ND。</p>
+</details>
+<p><strong>问题：</strong> 在与上一题相同的假设下，如果我们使用 8960 块 TPU v5p 芯片，每块芯片会占用多少内存？</p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：总内存仍然约为 11.2TB，所以每块芯片大约占用 1.3GB，基本可以忽略不计。即使采用激进得多的检查点方案，例如每层 12 个检查点，每块芯片也才约 7GB。在这样的规模下，训练时我们离内存受限还差得远。</p>
+</details>
+<p class="takeaway"><strong>要点</strong>：在非常小的拓扑上训练甚至非常大的模型在技术上是可行的，只是代价很可能是训练时间会很长。能够计算一次训练运行的总 FLOPs，就可以通过假设一个适中的 MFU 和已知拓扑来粗略估算其训练时间。</p>
+<h3 id="how-to-shard-llama-3-70b-for-training">如何为训练对 LLaMA 3-70B 进行分片</h3>
+<p>让我们沿用上面的设定：在一个拥有 8960 块芯片的 TPU v5p pod 上，以 4M token 的批大小（每批 1024 条长度为 4096 的序列）训练 LLaMA 3-70B。我们来讨论一下这个模型的最佳分片策略是什么。</p>
+<p><strong>问题：</strong> 在上述假设下，我们能只用 FSDP 来训练这个模型吗？作为起点，假设我们不能做任何序列/上下文并行。<em>这应该是你的第一个想法，因为它很简单，而且如果行得通，就不会引入任何额外通信。</em></p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：这个答案会有点吹毛求疵。如上所述，LLaMA 3-70B 最初是用长度为 4K 的序列训练的，所以 4M token 的批大小对应的<em>序列批大小</em>为 1024。这意味着纯数据并行/FSDP 实际上最多只能扩展到 1024 块芯片，<em>因为我们只有这么多序列可以用来做数据并行</em>。所以就"完全数据并行且无额外通信"这个简单意义而言，答案是不行。下一个问题会回答一个不那么吹毛求疵的版本。</p>
+</details>
+<p><strong>问题：</strong> 现在我们放宽"不做任何序列分片"的要求。如果允许我们在批_和_序列两个轴上都做 FSDP，我们能只用 FSDP 在 8960 块芯片上训练 LLaMA 3-70B 吗？</p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：既然允许我们同时做序列/上下文并行，就可以扩展到大得多的规模。先计算每设备批大小。如果做 8960 路 FSDP，每块 TPU 的批大小为 <code>4 * 1024 * 1024 / 8960 = 468 tokens</code>（468 个 token）。从上一节我们知道，当 $\text{per device batch size} < 2550 / M_X$ 时，FSDP 会使我们受限于 ICI。由于完整的 3D pod 让我们可以在这里用上 3 个轴，这会给出 850 的下界，而我们远低于这个值。<strong>所以答案是不行，即使用上 3 个轴也不行。我们会牢牢地处于通信受限状态。</strong></p>
+</details>
+<p><strong>问题：</strong> 现在来看张量并行与 FSDP 的混合。是否存在某种组合能让我们保持计算受限？如果可以，FSDP 和张量并行各应取多少？</p>
+<details class="answer-box">
+<summary>先自己想一想，然后点击这里查看答案！</summary>
+<p><strong>答案</strong>：先检查这样是否放得下。我们知道，如果每芯片批大小小于 $2550^2 / 2F = 113$，就会通信受限。如上所见，我们每块芯片有 468 个 token，宽裕地高于这个值。所以这很好！接下来，为了选出最优的 FSDP 路数，我们可以使用公式</p>
+<p>$$X_{opt} = \sqrt{\frac{2BN}{F}} = \sqrt{\frac{2 \cdot 4.19e6 \cdot 8960}{28672}} = 1618$$</p>
+<p>取整到一个合理的 2 的倍数，大致就是 2048 路 FSDP 加 4 路张量并行。这应该能很好地工作！</p>
+</details>
+<p class="takeaway"><strong>要点</strong>：我们可以在一个完整的 TPU v5p pod 上，以 4M token 的批大小，通过混合数据并行（1024 路）、序列并行（2 路）和张量并行（4 路）来训练 LLaMA-3，而不会陷入通信受限。如果尝试纯 FSDP 或 FSDP + 序列并行，我们就会通信受限。上一节推导出的那些公式非常实用。</p>
+<h2 id="worked-problems">习题</h2>
+<p><strong>问题 1 [把 LLaMA 70B 扩展到更多芯片]：</strong> 假设我们想在 4 个 pod 上以相同的批大小训练 LLaMA 3-70B。我们会采用什么并行方案？我们会是计算受限还是通信受限？训练大约需要多长时间？<em>务必使用正确的 Roofline 界限。</em></p>
+<p><strong>问题 2 [LLaMA 405B]：</strong></p>
+<p>(a) 使用 LLaMA 3-405B 的<a href="https://huggingface.co/NousResearch/Hermes-3-Llama-3.1-405B/blob/main/config.json">配置文件</a>（这是一个需要授权的门控模型，你可能需要登录并申请访问权限才能查看），像上面那样写一张包含所有关键超参数的表。这个模型总共有多少参数？每个训练步多少 FLOPs？如果训练 15T token，我们总共执行多少 FLOPs？</p>
+<p>(b) 假设我们想在 8 个 TPU v5p pod 上训练。我们会采用什么并行方案？训练需要多长时间？我们会是计算受限还是通信受限？</p>
+<h3 class="next-section" id="第-6-节到此结束第-7-节讲的是-transformer-推理点击这里">第 6 节到此结束。第 7 节讲的是 Transformer 推理，点击<a href="inference-zh.html">这里</a>。</h3>
+<h2 id="references">参考文献</h2>
+<ol class="references">
+<li id="ref-1">Aaron Grattafiori et al. <i>The Llama 3 herd of models</i>. 2024.</li>
+</ol><nav class="pager"><a class="prev" href="training-zh.html"><span class="pager-dir">上一章 · 第 5 部分</span><span class="pager-title">如何为训练并行化 Transformer</span></a><a class="next" href="inference-zh.html"><span class="pager-dir">下一章 · 第 7 部分</span><span class="pager-title">Transformer 推理全解</span></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/applied-training">《How to Scale Your Model》第 6 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>

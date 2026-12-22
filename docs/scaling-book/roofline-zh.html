@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roofline 分析简介 · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 1 部分 · Roofline 分析简介</span><span class="bar-nav"><a href="index-zh.html">← 上一章</a><a href="tpus-zh.html">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html" class="current">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#where-does-the-time-go" data-level="2">时间都去哪儿了？</a><ul><li><a href="#visualizing-rooflines" data-level="3">可视化 Roofline</a></li><li><a href="#matrix-multiplication" data-level="3">矩阵乘法</a></li><li><a href="#network-communication-rooflines" data-level="3">网络通信 Roofline</a></li></ul></li><li><a href="#a-few-problems-to-work" data-level="2">几道练习题</a><ul><li><a href="#第-1-部分到此结束第-2-部分将看看真实的-tpu-如何处理-flops-与通信点击这里" data-level="3">第 1 部分到此结束！第 2 部分将看看真实的 TPU 如何处理 FLOPs 与通信，点击这里。</a></li></ul></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 1 部分 · Roofline 简介</p><h1>Roofline 分析简介</h1><p class="subtitle">算法受限于三件事：计算、通信与内存。用它们估算算法能跑多快。</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><h2 id="where-does-the-time-go">时间都去哪儿了？</h2>
+<p>让我们从一个极其简单的问题开始：<em>为什么一个算法耗时 50ms，而不是 50s 或 5ms</em>？模型内部究竟发生了什么占用了大量时间，我们又该预期它耗时多久？</p>
+<p><strong>计算：</strong>深度学习模型实际上就是一堆矩阵乘法，每次矩阵乘法由浮点乘法和加法"操作"（FLOPs）组成。加速器的速度决定了这些计算需要多长时间：</p>
+<p>$$\begin{equation}
+T_\text{math} = \frac{\text{Computation FLOPs}}{\text{Accelerator FLOPs/s}}
+\end{equation}$$</p>
+<p>举例来说，NVIDIA H100 大约能执行 9.89e14 bfloat16<sup id="fnref:1"><a class="footnote-ref" href="#fn:1">1</a></sup> FLOPs/s，而 TPU v6e 能执行 9.18e14 FLOPs/s。<sup id="fnref:2"><a class="footnote-ref" href="#fn:2">2</a></sup> 这意味着在 H100 上完成 1e12 FLOPs（大约）需要 <code>1e12 / 9.89e14 = 1.01ms</code>，而在 TPU v6e 上需要 <code>1e12 / 9.18e14 = 1.09ms</code>。<sup id="fnref:3"><a class="footnote-ref" href="#fn:3">3</a></sup></p>
+<p><strong>芯片内部的通信：</strong><em>在加速器内部</em>，张量需要在加速器内存（HBM）与计算核心之间传输。你会看到这条链路的带宽被称为"HBM 带宽"。<sup id="fnref:4"><a class="footnote-ref" href="#fn:4">4</a></sup> 在 H100 上，<a href="https://www.nvidia.com/en-us/data-center/h100/">这大约是 3.35TB/s</a>；在 TPU v6e 上，<a href="https://cloud.google.com/tpu/docs/v6e">这大约是 1.6TB/s</a>。</p>
+<p><strong>芯片之间的通信：</strong>当我们把模型分布到<em>多个</em>加速器上时，张量经常需要在它们之间传输。我们的硬件上通常有几种可选链路（ICI、DCN 和 PCIe），各自的带宽不同。</p>
+<p>无论通信发生在芯片内部还是芯片之间，我们都以字节/秒来度量，并用下式估算总通信时间：</p>
+<p>$$\begin{equation}
+T_\text{comms} = \frac{\text{Communication Bytes}}{\text{Network/Memory Bandwidth Bytes/s}}
+\end{equation}$$</p>
+<p>通常（但并非总是如此），单个芯片内的计算可以与芯片内部及芯片之间的通信重叠。这意味着<strong>我们可以用计算时间与通信时间中的最大值作为训练和推理时间的下界</strong>，也可以<strong>用二者之和作为上界</strong>。实践中我们针对最大值进行优化，因为代数更简单，而且通过重叠通信与计算，我们通常能接近这个界。如果我们以最大值为优化目标，那么下界与上界至多相差 2 倍，因为 $T_\text{math} + T_\text{comms} \leq 2 * \max(T_\text{math}, T_\text{comms})$。在此基础上，我们还可以通过建模"重叠区域"和开销来进一步提高精度，这些可以借助对你具体模型和目标系统的性能剖析（profiling）来获得。</p>
+<p>$$\begin{equation}
+T_\text{lower}=\max(T_\text{math}, T_\text{comms})
+\end{equation}$$</p>
+<p>$$\begin{equation}
+T_\text{upper} = T_\text{math} + T_\text{comms}
+\end{equation}$$</p>
+<p>假设我们能完美重叠通信与计算，那么当 $T_\text{math} > T_\text{comms}$ 时，硬件得到充分利用。我们称之为"计算受限"（compute-bound）。当 $T_\text{comms} > T_\text{math}$ 时，我们往往处于"通信受限"（communication-bound）状态<sup id="fnref:5"><a class="footnote-ref" href="#fn:5">5</a></sup>，加速器至少有一部分 FLOPs/s 被浪费在等待数据传递上。判断一个操作是计算受限还是通信受限的方法之一，是看它的"<strong>算术强度</strong>"（arithmetic intensity）或"<strong>操作强度</strong>"（operational intensity）。</p>
+<p><strong>定义：</strong>一个算法的算术强度等于它执行的总 FLOPs 与它需要通信的字节数之比——无论通信发生在芯片内部还是芯片之间。</p>
+<p>$$\begin{equation}
+\text{Arithmetic Intensity} = \frac{\text{Computation FLOPs}}{\text{Communication Bytes}}
+\end{equation}$$</p>
+<p>算术强度衡量的是给定操作的"每字节 FLOPs 数"。一阶近似下，当算术强度高时，$T_\text{math}$ 相对 $T_\text{comms}$ 更大，我们通常能用上大部分可用 FLOPs。反之，我们会花更多时间在通信上并浪费 FLOPs。这个交叉发生的位置就是硬件的"峰值算术强度"，即加速器峰值 FLOPs/s 与加速器带宽之比。</p>
+<p>$$\begin{align*}
+T_\text{math} > T_\text{comms} \Leftrightarrow \frac{\text{Computation FLOPs}} {\text{Accelerator FLOPs/s}} > \frac{\text{Communication Bytes}}{\text{Bandwidth Bytes/s}} & \\[0.5em]
+\Leftrightarrow \frac{\text{Computation FLOPs}}{\text{Communication Bytes}} > \frac{\text{Accelerator FLOPs/s}}{\text{Bandwidth Bytes/s}} & \\[0.5em]
+\Leftrightarrow \text{Intensity}(\text{Computation}) > \text{Intensity}(\text{Accelerator}) & \\
+\end{align*}$$</p>
+<p>$\text{Intensity}(\text{Accelerator})$ 这个量就是加速器达到其峰值 FLOPs/s 所需的算术强度。<strong>对 TPU v5e 的 MXU 而言，这大约是 240 FLOPs/字节</strong>，因为 TPU 可以执行 <code>1.97e14</code> FLOPs/s，并从 HBM 加载 <code>8.2e11</code> 字节/秒。<sup id="fnref:6"><a class="footnote-ref" href="#fn:6">6</a></sup> 这意味着如果一个算法的算术强度低于 240 FLOPs/字节，它就会受限于字节加载，从而无法充分利用硬件。<sup id="fnref:7"><a class="footnote-ref" href="#fn:7">7</a></sup> 让我们看一个这样的例子：</p>
+<p><strong><span style="color:#7ab5ff">示例（点积）</span>：</strong>要以 bfloat16 精度计算两个向量的点积 <code>x • y: bf16[N], bf16[N] → bf16[1]</code>，我们需要从内存加载 $x$ 和 $y$（各占 $2 * N = 2N$ 字节），执行 $N$ 次乘法和 $N-1$ 次加法，再把 $2$ 字节写回 HBM
+$\begin{equation} \text{Intensity}(\text{dot product}) = \frac{\text{Total FLOPs}}{\text{Total Bytes}} = \frac{N + N - 1}{2N + 2N + 2} = \frac{2N - 1}{4N + 2} \rightarrow \frac{1}{2} \end{equation}$</p>
+<p>（当 $N\rightarrow\infty$ 时）。因此点积的算术强度为 $\frac{1}{2}$，换句话说，每加载 1 字节，点积只执行 0.5 次浮点运算。这意味着我们的算术强度低于硬件的算术强度，因此我们将处于通信受限状态。<sup id="fnref:8"><a class="footnote-ref" href="#fn:8">8</a></sup></p>
+<h3 id="visualizing-rooflines">可视化 Roofline</h3>
+<p>我们可以用 <strong>Roofline 图</strong>来可视化内存与计算之间的权衡：它以算法的算术强度为 x 轴，以该算法在硬件上可达到的峰值 FLOPs/s（吞吐量）为 y 轴。下面是一个双对数坐标图的例子：</p>
+<figure class="l-body-outset"><img alt="" src="assets/img/roofline-improved.png" /><figcaption>图：一个 Roofline 图示例，展示了两个算术强度不同的算法（Algo 1 和 Algo 2），以及它们在不同带宽（BW1 和 BW2）下对应的理论峰值吞吐量。在红色区域，算法在两种带宽下都是带宽受限的，浪费了硬件峰值 FLOPs/s 的一部分。黄色区域仅在较低带宽（BW1）下是带宽受限的。绿色区域在所有带宽下都是计算受限的：此时我们用的是加速器的峰值 FLOPs/s，提高带宽或改善算术强度都不会带来收益。</figcaption></figure>
+<p>上图中，随着强度增加（从左向右移动），我们起初会看到算法性能（以 FLOPs/s 计）线性上升，直到触及硬件的临界算术强度——对 TPU v5e 而言是 240。任何强度更低的算法都将是带宽（BW）受限的，受制于峰值内存带宽（红色区域）。任何位于右侧的算法都能充分利用我们的 FLOPs（绿色区域）。这里 Algo 1 是通信受限的，只用到了硬件总 FLOPs/s 的一小部分；Algo 2 则是计算受限的。一般来说，我们可以通过提高算法的算术强度，或提高可用内存带宽（从 BW1 移到 BW2），来改善算法性能。</p>
+<h3 id="matrix-multiplication">矩阵乘法</h3>
+<p>来看看我们很快就会爱不释手的算法：矩阵乘法（matmul）。给定两个矩阵 $X$ 和 $Y$，我们可以写出 $X * Y \rightarrow Z$，其中 $X$ 的形状为 $\text{bf16}[B, D]$，$Y$ 的形状为 $\text{bf16}[D, F]$，$Z$ 的形状为 $\text{bf16}[B, F]$。要完成这次矩阵乘法，我们需要加载 $2DF + 2BD$ 字节，执行 $2BDF$ FLOPs，并写回 $2BF$ 字节。<sup id="fnref:9"><a class="footnote-ref" href="#fn:9">9</a></sup> <sup id="fnref:10"><a class="footnote-ref" href="#fn:10">10</a></sup> 因此：</p>
+<p>$$\begin{equation}
+\text{Intensity}(\text{matmul}) = \frac{2BDF}{2BD + 2DF + 2BF} = \frac{BDF}{BD + DF + BF}
+\end{equation}$$</p>
+<p>如果假设"批大小" $B$ 相对 $D$ 和 $F$ 很小，就能得到一个漂亮的简化。于是有</p>
+<p>$$\begin{equation}
+\frac{BDF}{BD + DF + BF} \approx \frac{BDF}{DF} = B
+\end{equation}$$</p>
+<p>$$\begin{equation}
+\text{Intensity}(\text{matmul}) > \text{Intensity}(\text{TPU}) \implies B > \frac{1.97e14}{8.20e11} = 240
+\end{equation}$$</p>
+<p>对 Transformer 的矩阵乘法来说，这是个合理的假设，因为我们通常有本地（每副本）的 token（词元）批大小 $B < 1024$（<em>注意，不是序列数</em>），而 $D$ 和 $F > 8000$。因此，当每副本<sup id="fnref:11"><a class="footnote-ref" href="#fn:11">11</a></sup>批大小超过 240 个 token 时，我们一般就进入计算受限状态——一条非常简单的规则！</p>
+<p class="takeaway"><strong>要点：</strong>要让 bfloat16 矩阵乘法在大多数 TPU 上处于计算受限状态，批大小需要大于 240（token）。<sup id="fnref:12"><a class="footnote-ref" href="#fn:12">12</a></sup></p>
+<p>这条规则有一些值得注意的例外，我们会在下面的习题中探讨，尤其是与量化相关的情形（例如，我们把激活量化了，却仍以全精度执行 FLOPs），但它仍是一条值得记住的好规则。对 GPU 而言，这个数字略高（接近 300），但结论大体相同。当我们<a href="https://docs.jax.dev/en/latest/pallas/tpu/matmul.html#your-first-matrix-multiplication-kernel">把大矩阵乘法分解为小矩阵乘法</a>时，分块（tile）大小也会产生影响。<sup id="fnref:13"><a class="footnote-ref" href="#fn:13">13</a></sup> 我们将在<a href="tpus-zh.html">下一节</a>讨论更底层的 GPU 与 TPU 细节。</p>
+<h3 id="network-communication-rooflines">网络通信 Roofline</h3>
+<p>到目前为止我们讨论的所有 Roofline 都是内存带宽 Roofline，<em>全部发生在单个芯片内部</em>。但不应把这当成定例。事实上，本书中我们关心的大多数 Roofline 都涉及芯片之间的通信：通常是那些矩阵跨多个 TPU 分片的矩阵乘法。</p>
+<p>举一个略显人为的例子：假设我们想乘两个大矩阵 $X\sim \text{bf16}[B, D]$ 和 $Y \sim \text{bf16}[D, F]$，它们沿 $D$ 维度被均匀拆分到 2 个 TPU/GPU 上。要完成这次乘法（正如我们将在<a href="sharding-zh.html">第 3 节</a>看到的），我们可以在每个 TPU 上乘各自的一半矩阵（TPU 0 上执行 <code>Z0 = X[:, :D // 2] @ Y[:D // 2, :]</code>，TPU 1 上执行 <code>Z1 = X[:, D // 2:] @ Y[D // 2:, :]</code>），然后把得到的"部分和"复制到另一个 TPU 上相加。假设每个方向可以复制 <code>4.5e10</code> 字节/秒，每个芯片可以执行 <code>1.97e14</code> FLOPs/s。那么 $T_\text{math}$ 和 $T_\text{comms}$ 各是多少？</p>
+<p>$T_\text{math}$ 显然是之前的一半，因为每个 TPU 只做一半的工作，即<sup id="fnref:14"><a class="footnote-ref" href="#fn:14">14</a></sup></p>
+<p>$$T_\text{math} = \frac{2BDF}{2 \cdot \text{Accelerator FLOPs/s}} = \frac{BDF}{1.97e14}$$</p>
+<p>那 $T_\text{comms}$ 呢？它现在指的是芯片之间的通信时间！这就是发送的总字节数除以网络带宽，即</p>
+<p>$$T_\text{comms} = \frac{2BF}{\text{Network Bandwidth}} = \frac{2BF}{4.5e10}$$</p>
+<p>因此，当 $\text{Intensity}(\text{matmul (2-chips)}) > \text{Intensity}(\text{TPU w.r.t. inter-chip network})$ 时，我们就进入计算受限状态（现在是相对于芯片间网络而言）；等价地，当 $\frac{BDF}{2BF} = \frac{D}{2} > \frac{1.97e14}{4.5e10} = 4377$ 即 $D > 8755$ 时。注意，与之前不同，现在的临界阈值取决于 $D$ 而不是 $B$！试着想想为什么。这只是其中一个例子，但我们要强调：这类 Roofline 对于判断何时可以把一个操作并行到多个 TPU 上至关重要。</p>
+<h2 id="a-few-problems-to-work">几道练习题</h2>
+<p><strong>问题 1 [int8 矩阵乘法]：</strong>假设我们想以 int8 精度（每参数 1 字节）而非 bfloat16（每参数 2 字节）执行矩阵乘法 $X[B, D] \cdot_D Y[D, F] \rightarrow Z[B, F]$<sup id="fnref:15"><a class="footnote-ref" href="#fn:15">15</a></sup>，因为 TPU/GPU 在更低精度下做矩阵乘法更快。</p>
+<ol>
+<li>需要从内存加载多少字节？需要写回内存多少字节？</li>
+<li>总共执行多少次 OPs？</li>
+<li>算术强度是多少？</li>
+<li>对 $T_\text{math}$ 和 $T_\text{comms}$ 的 Roofline 估计是多少？整个操作运行时间的合理上界和下界是什么？</li>
+</ol>
+<p>假设我们的 HBM 带宽为 <code>8.2e11</code> 字节/秒，int8 峰值 OPs/s 为 <code>3.94e14</code>（约为 bfloat16 的 2 倍）。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<ol>
+<li>由于参数以 int8 存储，每参数占 1 字节，因此从 HBM 加载 $BD + DF$ 字节，写回 $BF$ 字节。</li>
+<li>这与 bfloat16 情形相同，只是理论上 int8 OPs/s 应该更快。所以仍是 $2BDF$ 次 OPs。</li>
+<li>算术强度为 $2BDF / (BD + DF + BF)$。如果沿用上面关于 $B \ll D$ 和 $B \ll F$ 的假设，得到的算术强度为 $2B$，也就是说我们的规则变为 $B > \text{HBM int8 arithmetic intensity} / 2$。代入给定数字，int8 强度为 <code>3.94e14 / 8.2e11 = 480</code>，所以规则是 $B > 480 / 2 = 240$。注意这基本没有变化！</li>
+<li>$T_\text{math} = 2BDF / 3.94e14$，$T_\text{comms} = (BD + DF + BF) / 8.2e11$，因此一个合理的下界是 $\max(T_\text{math}, T_\text{comms})$，上界是 $T_\text{math} + T_\text{comms}$。</li>
+</ol>
+</details>
+<p><strong>问题 2 [int8 + bf16 矩阵乘法]：</strong>实践中我们经常对权重和激活采用不同的量化，因此可能以极低精度存储权重，却让激活（和计算）保持较高精度。假设我们想把权重量化为 int8，但激活（和计算）保持 bfloat16。批大小达到多少时我们进入计算受限状态？假设 bfloat16 峰值为 <code>1.97e14</code> FLOPs/s。</p>
+<p><em>提示：这具体指 <code>bf16[B, D] * int8[D, F] -&gt; bf16[B, F]</code>，其中 $B$ 是"批大小"。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p>同样假设 B 较小，我们有 2BDF 次 bfloat16 FLOPs，但权重只有 DF 字节（bfloat16 下则是 2DF 字节）。这意味着当 $2B > 240$ 即 $B > 120$ 时我们就进入计算受限状态。这个阈值低了不少，也就是说，如果我们能做 int8 权重量化（这相当容易实现）而仍以 bfloat16 执行 FLOPs，就能获得可观的效率收益（尽管直接用 int8 OPs 会更好）。</p>
+</details>
+<p><strong>问题 3：</strong>沿用问题 2 的设定，画出峰值 FLOPs/s 随 $B$ 变化的 Roofline 图，分别取 $F = D = 4096$ 和 $F = D = 1024$。<em>使用精确的加载字节数，不要用近似。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p>所求的图如下：</p>
+<figure class="l-body-outset"><img alt="" src="assets/img/roofline-plot-q3.png" /></figure>
+<p>注意两种配置最终都能达到硬件峰值 FLOPs/s，但更大的 D/F 更早达到。D=F=1024 几乎让临界批大小翻倍。生成此图的代码如下：</p>
+<pre><code class="language-py">import matplotlib.pyplot as plt
+import numpy as np
+
+bs = np.arange(1, 512)
+
+def roofline(B, D, F):
+  total_flops = 2*B*D*F
+  flops_time = total_flops / 1.97e14
+  comms_time = (2*B*D + D*F + 2*B*F) / 8.2e11
+  total_time = np.maximum(flops_time, comms_time)
+  return total_flops / total_time
+
+roofline_big = roofline(bs, 4096, 4096)
+roofline_small = roofline(bs, 1024, 1024)
+
+plt.figure(figsize=(8, 4))
+plt.plot(bs, roofline_big, label='F=D=4096')
+plt.plot(bs, roofline_small, label='F=D=1024')
+plt.legend()
+plt.xlabel('batch size')
+plt.ylabel('peak bfloat16 FLOPs/s on TPU v5e')
+plt.grid()
+</code></pre>
+</details>
+<p><strong>问题 4：</strong>如果我们想执行 $\text{int8}[B, D] \cdot_D \text{int8}[B, D, F] \rightarrow \text{int8}[B, F]$，即设想每个批元素各有一个不同的矩阵，这个操作的算术强度是多少？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p>先来看总 FLOPs 和总通信量。</p>
+<ol>
+<li>总 FLOPs：FLOPs 基本不变，因为我们做的是 $B$ 个独立的 $[D] \times [D, F]$ 乘积，总工作量与一次 $[B, D] \times [D, F]$ 矩阵乘法相同（第 4 节会进一步讨论）。所以仍是 $2BDF$。</li>
+<li>总通信量：这里的通信量大得多：$BD + BDF + BF$。</li>
+<li>因此，我们的算术强度现在实际上是 $2BDF / (BD + BDF + BF)$。由于 $BDF$ 主导分母，这大约等于 $2$。也就是说，它不再依赖批大小，而基本是个常数。这很糟糕，因为意味着无论如何我们基本都会处于通信受限状态。</li>
+</ol>
+</details>
+<p><strong>问题 5 [GPU 的内存 Roofline]：</strong>利用 <a href="https://www.nvidia.com/en-us/data-center/h100/">NVIDIA 提供的 H100 SXM 规格表</a>，计算 bfloat16 矩阵乘法进入计算受限状态所需的批大小。<em>注意 Tensor Core 的 FLOPs 数字是真实值的两倍，因为那只有在结构化稀疏下才能达到。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p>从规格表可以看到，报告的 bfloat16 FLOPs 值为 <code>1.979e15</code> FLOPs/s，带星号注明"with sparsity"（稀疏模式）。不带稀疏的真实值是它的一半，即 <code>9.89e14</code> FLOPs/s。内存带宽为 3.35TB/s，即 <code>3.35e12</code> 字节/秒。因此 $B_\text{crit}$ 为 <code>9.89e14 / 3.35e12 = 295</code>，与 TPU 相当接近。</p>
+</details>
+<h3 class="next-section" id="第-1-部分到此结束第-2-部分将看看真实的-tpu-如何处理-flops-与通信点击这里">第 1 部分到此结束！第 2 部分将看看真实的 TPU 如何处理 FLOPs 与通信，<a href="tpus-zh.html">点击这里</a>。</h3>
+<div class="footnote">
+<hr />
+<ol>
+<li id="fn:1">
+<p>bf16 是 <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format">bfloat16</a> 的缩写，一种机器学习中常用的 16 位浮点格式。&#160;<a class="footnote-backref" href="#fnref:1" title="Jump back to footnote 1 in the text">&#8617;</a></p>
+</li>
+<li id="fn:2">
+<p>H100 和 B200 通常只能达到标称峰值 FLOPs 的 80-85% 左右，而 TPU 在正常使用中能达到接近 95%。&#160;<a class="footnote-backref" href="#fnref:2" title="Jump back to footnote 2 in the text">&#8617;</a></p>
+</li>
+<li id="fn:3">
+<p>注意这些芯片的定价不同，此比较并未按成本归一化。&#160;<a class="footnote-backref" href="#fnref:3" title="Jump back to footnote 3 in the text">&#8617;</a></p>
+</li>
+<li id="fn:4">
+<p>NVIDIA 也把这称为"内存带宽"（memory bandwidth）。&#160;<a class="footnote-backref" href="#fnref:4" title="Jump back to footnote 4 in the text">&#8617;</a></p>
+</li>
+<li id="fn:5">
+<p>在本书中，"通信受限"（communication-bound、comms-bound）、"内存受限"（memory-bound）和"带宽受限"（bandwidth-bound）这些说法会互换使用。&#160;<a class="footnote-backref" href="#fnref:5" title="Jump back to footnote 5 in the text">&#8617;</a></p>
+</li>
+<li id="fn:6">
+<p>MXU 是 TPU 上的矩阵乘法单元。这里特别指明是因为 TPU 还有其他加速器（如负责逐元素操作的 VPU），它们的峰值 FLOPs/s 不同。&#160;<a class="footnote-backref" href="#fnref:6" title="Jump back to footnote 6 in the text">&#8617;</a></p>
+</li>
+<li id="fn:7">
+<p>这只有在算法从 HBM 加载权重并运行在 MXU 上时才成立。正如下一节将讨论的，我们有时可以把参数存放在带宽高得多的 VMEM 中。许多算法也运行在 VPU 上，其性能特性不同。&#160;<a class="footnote-backref" href="#fnref:7" title="Jump back to footnote 7 in the text">&#8617;</a></p>
+</li>
+<li id="fn:8">
+<p>上面的 240 在这里并不是正确的比较对象，因为正如下一节将看到的，点积是在 VPU 而非 MXU 上执行的。TPU v5p 的 VPU 每核心大约能做 7e12 FLOPs/秒，即每芯片 1.4e13，因此其临界强度约为 <code>1.4e13 / 2.8e12 = 5</code>，这意味着我们在这里仍有些偏通信受限。无论如何，我们的强度低且恒定这一事实意味着在大多数硬件上都很难做到计算受限。&#160;<a class="footnote-backref" href="#fnref:8" title="Jump back to footnote 8 in the text">&#8617;</a></p>
+</li>
+<li id="fn:9">
+<p>严格来说我们执行 $BF \times (2D - 1)$ FLOPs，但这已足够接近。它来自 $BDF$ 次乘法和 $BF * (D-1)$ 次加法。第 4 节有更多细节。&#160;<a class="footnote-backref" href="#fnref:9" title="Jump back to footnote 9 in the text">&#8617;</a></p>
+</li>
+<li id="fn:10">
+<p>虽然矩阵乘法的输出严格来说是 float32，但我们通常在复制回 HBM 之前将其向下转换为 bfloat16。&#160;<a class="footnote-backref" href="#fnref:10" title="Jump back to footnote 10 in the text">&#8617;</a></p>
+</li>
+<li id="fn:11">
+<p>我们说"每副本"，是因为如果通过某种模型分片来增加参与矩阵乘法的芯片数量，可用算力和内存带宽会按相同比例扩展。因此临界批大小是针对模型权重的每个独立副本而言的。&#160;<a class="footnote-backref" href="#fnref:11" title="Jump back to footnote 11 in the text">&#8617;</a></p>
+</li>
+<li id="fn:12">
+<p>注意这_不是_通常意义上的批大小（通常指以序列计的批大小）。事实上，大多数 Roofline 只取决于 token 的数量，无论它们属于相同还是不同的序列。例如，在 2048 个 GPU 上，若批大小为 512 条序列、每条 4096 个 token，则总批大小为 <code>512 * 4096 = 2M</code> 个 token，本地批大小为 1k 个 token。&#160;<a class="footnote-backref" href="#fnref:12" title="Jump back to footnote 12 in the text">&#8617;</a></p>
+</li>
+<li id="fn:13">
+<p>做大型矩阵乘法时，我们需要把它拆成能装进 VMEM/SMEM/TMEM（带宽更高的片上内存）的小分块。这会导致某些数据块被多次加载，因此"只加载 $O(N^2)$ 字节"不再严格成立。考虑一个 $(m, k) \cdot (k, n)$ 矩阵乘法，分块大小为 $bm$、$bk$、$bn$。令 $tm = m / bm$，其余类推。则总 FLOPs 为 $2 \cdot tm \cdot tn \cdot tk \cdot bm \cdot bn \cdot bk$，总字节数为 $2 \cdot tm \cdot tn \cdot (tk \cdot (bm \cdot bk + bk \cdot bn) + bm \cdot bn)$。忽略最后一项，强度为 $bm \cdot bn / (bm + bn)$，与上面的结论类似。&#160;<a class="footnote-backref" href="#fnref:13" title="Jump back to footnote 13 in the text">&#8617;</a></p>
+</li>
+<li id="fn:14">
+<p>我们忽略了把两个部分和相加所需的 FLOPs（另外 BF 次加法），但这基本可以忽略不计。&#160;<a class="footnote-backref" href="#fnref:14" title="Jump back to footnote 14 in the text">&#8617;</a></p>
+</li>
+<li id="fn:15">
+<p>这里及全书中，我们用记号 $A \cdot_D B$ 表示乘法在 D 维度上做收缩（contraction）。这是对 einsum 记号的一种滥用。&#160;<a class="footnote-backref" href="#fnref:15" title="Jump back to footnote 15 in the text">&#8617;</a></p>
+</li>
+</ol>
+</div><nav class="pager"><a class="prev" href="index-zh.html"><span class="pager-dir">上一章 · 第 0 部分</span><span class="pager-title">如何扩展你的模型</span></a><a class="next" href="tpus-zh.html"><span class="pager-dir">下一章 · 第 2 部分</span><span class="pager-title">如何理解 TPU</span></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/roofline">《How to Scale Your Model》第 1 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>

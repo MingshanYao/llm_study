@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>如何理解 GPU · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 12 部分 · 如何理解 GPU</span><span class="bar-nav"><a href="conclusion-zh.html">← 上一章</a><a class="disabled">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html" class="current">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#what-is-a-gpu" data-level="2">GPU 是什么？</a><ul><li><a href="#memory" data-level="3">显存</a></li><li><a href="#summary-of-gpu-specs" data-level="3">GPU 规格汇总</a></li><li><a href="#gpus-vs-tpus-at-the-chip-level" data-level="3">芯片层面的 GPU 与 TPU 对比</a></li><li><a href="#quiz-1-gpu-hardware" data-level="3">测验 1：GPU 硬件</a></li></ul></li><li><a href="#networking" data-level="2">网络</a><ul><li><a href="#at-the-node-level" data-level="3">节点层面</a></li><li><a href="#quiz-2-gpu-nodes" data-level="3">测验 2：GPU 节点</a></li><li><a href="#beyond-the-node-level" data-level="3">节点之上</a></li><li><a href="#quiz-3-beyond-the-node-level" data-level="3">测验 3：节点之上</a></li></ul></li><li><a href="#how-do-collectives-work-on-gpus" data-level="2">GPU 上的集合通信如何工作？</a><ul><li><a href="#intra-node-collectives" data-level="3">节点内集合通信</a></li><li><a href="#cross-node-collectives" data-level="3">跨节点集合通信</a></li><li><a href="#quiz-4-collectives" data-level="3">测验 4：集合通信</a></li></ul></li><li><a href="#rooflines-for-llm-scaling-on-gpus" data-level="2">GPU 上 LLM 扩展的 Roofline</a><ul><li><a href="#data-parallelism" data-level="3">数据并行</a></li><li><a href="#tensor-parallelism" data-level="3">张量并行</a></li><li><a href="#expert-parallelism" data-level="3">专家并行</a></li><li><a href="#pipeline-parallelism" data-level="3">流水线并行</a></li><li><a href="#examples" data-level="3">示例</a></li><li><a href="#tldr-of-llm-scaling-on-gpus" data-level="3">GPU 上 LLM 扩展的要点总结（TLDR）</a></li><li><a href="#quiz-5-llm-rooflines" data-level="3">习题 5：LLM Roofline</a></li></ul></li><li><a href="#acknowledgements-and-further-reading" data-level="2">致谢与延伸阅读</a></li><li><a href="#appendix-a-how-does-this-change-with-gb200" data-level="2">附录 A：GB200 会带来哪些变化？</a></li><li><a href="#appendix-b-more-networking-details" data-level="2">附录 B：更多网络细节</a></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 12 部分 · GPU 全解</p><h1>如何理解 GPU</h1><p class="subtitle">番外篇：GPU 如何工作、如何组网，以及它们的 roofline 与 TPU 有何不同。</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><h2 id="what-is-a-gpu">GPU 是什么？</h2>
+<p>一块现代机器学习 GPU（例如 H100、B200）本质上就是一大堆专精于矩阵乘法的计算核心（称为 <strong>Streaming Multiprocessor</strong>，即 <strong>SM</strong>），连接着一根高速显存（称为 <strong>HBM</strong>）。下面是一张示意图：</p>
+<figure class="l-body-outset"><a href="assets/gpu/gpu-diagram.png"><img alt="" src="assets/gpu/gpu-diagram.png" /></a><figcaption>图：H100 或 B200 GPU 的抽象布局示意图。H100 有 132 个 SM，而 B200 有 148 个。我们对 "Warp Scheduler" 一词的使用比较宽泛，指一组 32 个 CUDA SIMD 核心<i>以及</i>向它们分发工作的调度器。注意它看起来和 TPU 有多像！</figcaption></figure>
+<p>每个 SM 就像 TPU 的 Tensor Core 一样，拥有一个专用的矩阵乘法核心（不幸的是它也叫 <strong>Tensor Core</strong><sup id="fnref:1"><a class="footnote-ref" href="#fn:1">1</a></sup>）、一个向量算术单元（称为 <strong>Warp Scheduler</strong><sup id="fnref:2"><a class="footnote-ref" href="#fn:2">2</a></sup>），以及一块高速片上缓存（称为 <strong>SMEM</strong>）。与最多只有 2 个独立 "Tensor Core" 的 TPU 不同，现代 GPU 拥有超过 100 个 SM（H100 上是 132 个）。每个 SM 都远不如一个 TPU Tensor Core 强大，但整个系统更加灵活。每个 SM 几乎都是完全独立的，因此一块 GPU 可以同时执行数百个独立任务。<sup id="fnref:3"><a class="footnote-ref" href="#fn:3">3</a></sup></p>
+<p>让我们更仔细地看看 H100 的一个 SM：</p>
+<figure class="l-body-outset"><a href="assets/gpu/blackwell-sm.png"><img alt="" src="assets/gpu/blackwell-sm.png" /></a><figcaption>图：H100 SM 的结构图（<a href='https://wccftech.com/nvidia-hopper-gh100-gpu-official-5nm-process-worlds-fastest-hpc-chip-80-billion-transistors-hbm3-memory/'>来源</a>），展示了 4 个<i>子分区</i>，每个子分区包含一个 Tensor Core、一个 Warp Scheduler、一个寄存器堆，以及若干组不同精度的 CUDA Core。靠近底部的 "L1 Data Cache" 就是 256kB 的 SMEM 单元。B200 与之类似，但增加了大量 Tensor Memory（TMEM），用于给体积庞大的 Tensor Core 供给数据。</figcaption></figure>
+<p>每个 SM 被划分为 4 个完全相同的象限，NVIDIA 称之为 <strong>SM 子分区（SM subpartition）</strong>，每个子分区包含一个 Tensor Core、16k 个 32 位寄存器，以及一个称为 Warp Scheduler 的 SIMD/SIMT 向量算术单元，其通道（ALU）被 NVIDIA 称为 <strong>CUDA Core</strong>。每个子分区的核心组件可以说是 Tensor Core，它执行矩阵乘法并贡献了绝大部分 FLOPs/s，但它并不是唯一值得关注的组件。</p>
+<ul>
+<li>
+<p><strong>CUDA Core：</strong>每个子分区包含一组称为 CUDA Core 的 ALU，负责 SIMD/SIMT 向量算术。每个 ALU 通常每周期可以执行 1 次算术运算，例如 f32.add。<sup id="fnref:4"><a class="footnote-ref" href="#fn:4">16</a></sup>每个子分区包含 32 个 fp32 核心（以及数量更少的 int32 和 fp64 核心），它们在每个周期都执行同一条指令。与 TPU 的 VPU 类似，CUDA Core 负责 ReLU、逐点向量运算以及归约（求和）。<sup id="fnref:5"><a class="footnote-ref" href="#fn:5">17</a></sup></p>
+</li>
+<li>
+<p><strong>Tensor Core（TC）：</strong>每个子分区都有自己的 Tensor Core，这是一个类似 TPU MXU 的专用矩阵乘法单元。Tensor Core 贡献了 GPU 绝大部分的 FLOPs/s（例如在 H100 上，bf16 TC 算力为 990 TFLOP/s，而 CUDA Core 只有 66 TFLOPs/s）。</p>
+</li>
+<li><a href="https://www.nvidia.com/en-us/data-center/h100/">990 bf16 TFLOPs/s</a>、132 个 SM 运行在 1.76GHz，意味着每个 H100 TC 每周期可以做 <code>7.5e12 / 1.76e9 / 4 ~ 1024</code> 次 bf16 FLOPs，大致相当于一次 8x8x8 的矩阵乘法。<sup id="fnref:6"><a class="footnote-ref" href="#fn:6">13</a></sup></li>
+<li>与 TPU 一样，GPU 可以以更高的吞吐量执行更低精度的矩阵乘法（例如 H100 的 fp8 FLOPs/s 是 fp16 的 2 倍）。低精度训练或部署可以显著更快。</li>
+<li>自 Volta 以来，每一代 GPU 的 TC 尺寸都比上一代更大（<a href="https://semianalysis.com/2025/06/23/nvidia-tensor-core-evolution-from-volta-to-blackwell/">这篇相关文章</a>）。到了 B200，TC 已经大到其输入无法再放进 SMEM，因此 B200 引入了一块称为 TMEM 的新存储空间。<sup id="fnref:7"><a class="footnote-ref" href="#fn:7">14</a></sup></li>
+</ul>
+<p><strong>CUDA Core 比 TPU 的 VPU 更灵活：</strong>GPU 的 CUDA Core（自 V100 起）采用所谓的 SIMT（<em>Single Instruction Multiple Threads</em>，单指令多线程）编程模型，而 TPU 采用 SIMD（<em>Single Instruction Multiple Data</em>，单指令多数据）模型。与 TPU VPU 中的 ALU 一样，同一子分区内的 CUDA Core 在每个周期必须执行相同的操作（例如，若一个核心在做两个浮点数的加法，那么该子分区中所有其他 CUDA Core 也必须如此）。但与 VPU 不同的是，每个 CUDA Core（在 CUDA 编程模型中称为"线程"）拥有自己的指令指针，可以被独立_编程_。当同一个 warp 中的两个线程被要求执行不同操作时，实际上是_两个_操作都会执行，只是把不需要执行分支操作的核心屏蔽掉。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/warp-divergence.png" /><figcaption>图：一组线程内发生 warp 分歧（warp divergence）的示例（<a href='https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf'>来源</a>）。空白表示至少一部分物理 CUDA Core 处于停顿状态。</figcaption></figure>
+<p>这使得线程级别的灵活编程成为可能，但代价是：如果 warp 分歧过于频繁，性能会悄然下降。线程在可访问的内存上也更灵活：VPU 只能对连续的内存块进行操作，而 CUDA Core 可以访问共享寄存器中的单个浮点数，并维护每线程的状态。</p>
+<p><strong>CUDA Core 的调度也更灵活：</strong>SM 的运行方式有点像多线程 CPU：它们可以并发"调度"许多程序（<strong>warp</strong>，每个 SM 最多 64 个），但每个 <em>Warp Scheduler</em> 在每个时钟周期只执行一个程序。<sup id="fnref:8"><a class="footnote-ref" href="#fn:8">4</a></sup>Warp Scheduler 会在活跃的 warp 之间自动切换，以隐藏诸如显存加载之类的 I/O 操作。相比之下，TPU 通常是单线程的。</p>
+<h3 id="memory">显存</h3>
+<p>除了计算单元之外，GPU 还拥有一个多层级的存储体系，最大的是 HBM（GPU 的主显存），然后是一系列更小的缓存（L2、L1/SMEM、TMEM、寄存器存储）。</p>
+<ul>
+<li><strong>寄存器：</strong>每个子分区都有自己的寄存器堆，在 H100/B200 上包含 16,384 个 32 位字（每个 SM 为 <code>4 * 16384 * 4 = 256kiB</code>），可供 CUDA Core 访问。</li>
+<li>
+<p>每个 CUDA Core 一次最多只能访问 256 个寄存器，因此虽然每个 SM 最多可以调度 64 个"驻留 warp"，但如果每个线程使用 256 个寄存器，那么一次只能容纳 8 个（<code>256 * 1024 / (4 * 32 * 256)</code>）。</p>
+</li>
+<li>
+<p><strong>SMEM（L1 缓存）：</strong>每个 SM 都有自己的 256kB 片上缓存，称为 SMEM，它既可以由程序员控制作为"共享内存（shared memory）"使用，也可以由硬件用作片上缓存。SMEM 用于存储激活以及 TC 矩阵乘法的输入。</p>
+</li>
+<li>
+<p><strong>L2 缓存：</strong>所有 SM 共享<sup id="fnref:9"><a class="footnote-ref" href="#fn:9">18</a></sup>一块相对较大的约 50MB 的 L2 缓存，用于减少主显存访问。</p>
+</li>
+<li>它的容量与 TPU 的 VMEM 相近，但速度<strong>慢得多</strong>，而且不由程序员控制。这带来了一种"幽灵般的超距作用"：程序员需要修改访存模式，才能确保 L2 缓存被充分利用。<sup id="fnref:10"><a class="footnote-ref" href="#fn:10">15</a></sup></li>
+<li>
+<p>NVIDIA 不公布其芯片的 L2 带宽，但已有<a href="https://chipsandcheese.com/p/nvidias-h100-funny-l2-and-tons-of-bandwidth">实测</a>表明约为 5.5TB/s。这大约是 HBM 带宽的 1.6 倍，但它是全双工的，因此有效双向带宽接近 3 倍。相比之下，TPU 的 VMEM 容量大 2 倍，<em>而且</em>带宽高得多（约 40TB/s）。</p>
+</li>
+<li>
+<p><strong>HBM：</strong>GPU 的主显存，用于存储模型权重、梯度、激活等。</p>
+</li>
+<li>HBM 容量从 Volta 的 32GB 大幅增长到 Blackwell（B200）的 192GB。</li>
+<li>从 HBM 到 CUDA/Tensor Core 的带宽称为 HBM 带宽或显存带宽，H100 上约为 3.35TB/s，B200 上为 8TB/s。</li>
+</ul>
+<h3 id="summary-of-gpu-specs">GPU 规格汇总</h3>
+<p>下面是近期各型号 GPU 的规格汇总。同一款 GPU 的不同变体在 SM 数量、时钟频率和 FLOPs 上略有差异。先看显存容量数据：</p>
+<div class="table-wrap"><table><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%">
+<thead>
+<tr>
+<th style="text-align: center;">GPU</th>
+<th style="text-align: center;">代际</th>
+<th style="text-align: center;">时钟频率</th>
+<th style="text-align: center;">每芯片 SM 数</th>
+<th style="text-align: center;">每 SM SMEM 容量</th>
+<th style="text-align: center;">每芯片 L2 容量</th>
+<th style="text-align: center;">每芯片 HBM 容量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">V100</td>
+<td style="text-align: center;">Volta</td>
+<td style="text-align: center;">1.25GHz/1.38GHz</td>
+<td style="text-align: center;">80</td>
+<td style="text-align: center;">128kB</td>
+<td style="text-align: center;">6MB</td>
+<td style="text-align: center;">32GB</td>
+</tr>
+<tr>
+<td style="text-align: center;">A100</td>
+<td style="text-align: center;">Ampere</td>
+<td style="text-align: center;">1.10GHz/1.41GHz</td>
+<td style="text-align: center;">108</td>
+<td style="text-align: center;">192kB</td>
+<td style="text-align: center;">40MB</td>
+<td style="text-align: center;">80GB</td>
+</tr>
+<tr>
+<td style="text-align: center;">H100</td>
+<td style="text-align: center;">Hopper</td>
+<td style="text-align: center;">1.59GHz/1.98GHz</td>
+<td style="text-align: center;">132</td>
+<td style="text-align: center;">256kB</td>
+<td style="text-align: center;">50MB</td>
+<td style="text-align: center;">80GB</td>
+</tr>
+<tr>
+<td style="text-align: center;">H200</td>
+<td style="text-align: center;">Hopper</td>
+<td style="text-align: center;">1.59GHz/1.98GHz</td>
+<td style="text-align: center;">132</td>
+<td style="text-align: center;">256kB</td>
+<td style="text-align: center;">50MB</td>
+<td style="text-align: center;">141GB</td>
+</tr>
+<tr>
+<td style="text-align: center;">B200</td>
+<td style="text-align: center;">Blackwell</td>
+<td style="text-align: center;">?</td>
+<td style="text-align: center;">148</td>
+<td style="text-align: center;">256kB</td>
+<td style="text-align: center;">126MB</td>
+<td style="text-align: center;">192GB</td>
+</tr>
+</tbody>
+</table></div>
+<p>所有代际的每个 SM 都有 256kB 的寄存器存储。Blackwell 还为每个 SM 增加了 256kB 的 TMEM。下面是各芯片的 FLOPs 与带宽数据：</p>
+<div class="table-wrap"><table><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%">
+<thead>
+<tr>
+<th style="text-align: center;">GPU</th>
+<th style="text-align: center;">代际</th>
+<th style="text-align: center;">每芯片 HBM 带宽</th>
+<th style="text-align: center;">每芯片 FLOPs/s（bf16/fp16）</th>
+<th style="text-align: center;">每芯片 FLOPs/s（fp8/int8）</th>
+<th style="text-align: center;">每芯片 FLOPs/s（fp4）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">V100</td>
+<td style="text-align: center;">Volta</td>
+<td style="text-align: center;">9.0e11</td>
+<td style="text-align: center;">1.1e14</td>
+<td style="text-align: center;">—</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr>
+<td style="text-align: center;">A100</td>
+<td style="text-align: center;">Ampere</td>
+<td style="text-align: center;">2.0e12</td>
+<td style="text-align: center;">3.1e14</td>
+<td style="text-align: center;">6.2e14</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr>
+<td style="text-align: center;">H100</td>
+<td style="text-align: center;">Hopper</td>
+<td style="text-align: center;">3.4e12</td>
+<td style="text-align: center;">9.9e14</td>
+<td style="text-align: center;">2.0e15</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr>
+<td style="text-align: center;">H200</td>
+<td style="text-align: center;">Hopper</td>
+<td style="text-align: center;">4.8e12</td>
+<td style="text-align: center;">9.9e14</td>
+<td style="text-align: center;">2.0e15</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr>
+<td style="text-align: center;">B200</td>
+<td style="text-align: center;">Blackwell</td>
+<td style="text-align: center;">8.0e12</td>
+<td style="text-align: center;">2.3e15</td>
+<td style="text-align: center;">4.5e15</td>
+<td style="text-align: center;">9.0e15</td>
+</tr>
+</tbody>
+</table></div>
+<p>我们排除了 B100，因为它没有量产。<sup id="fnref:11"><a class="footnote-ref" href="#fn:11">5</a></sup>某些规格会因 GPU 的具体版本而略有不同，因为 NVIDIA GPU 不像 TPU 那样标准化。</p>
+<p>下面这张对照表有助于比较 GPU 与 TPU 的组件：</p>
+<div class="table-wrap"><table><col style="width:33.33%"><col style="width:33.33%"><col style="width:33.33%">
+<thead>
+<tr>
+<th style="text-align: center;">GPU</th>
+<th style="text-align: center;">TPU</th>
+<th style="text-align: center;">这是什么？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">Streaming Multiprocessor (SM)</td>
+<td style="text-align: center;">Tensor Core</td>
+<td style="text-align: center;">包含其他单元的核心"细胞"</td>
+</tr>
+<tr>
+<td style="text-align: center;">Warp Scheduler</td>
+<td style="text-align: center;">VPU</td>
+<td style="text-align: center;">SIMD 向量算术单元</td>
+</tr>
+<tr>
+<td style="text-align: center;">CUDA Core</td>
+<td style="text-align: center;">VPU ALU</td>
+<td style="text-align: center;">SIMD ALU</td>
+</tr>
+<tr>
+<td style="text-align: center;">SMEM (L1 Cache)</td>
+<td style="text-align: center;">VMEM</td>
+<td style="text-align: center;">高速片上缓存</td>
+</tr>
+<tr>
+<td style="text-align: center;">Tensor Core</td>
+<td style="text-align: center;">MXU</td>
+<td style="text-align: center;">矩阵乘法单元</td>
+</tr>
+<tr>
+<td style="text-align: center;">HBM (aka GMEM)</td>
+<td style="text-align: center;">HBM</td>
+<td style="text-align: center;">高带宽、大容量显存</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="gpus-vs-tpus-at-the-chip-level">芯片层面的 GPU 与 TPU 对比</h3>
+<p>GPU 最初是为渲染电子游戏而生的，但自 2010 年代深度学习兴起以来，它们变得越来越像专用的矩阵乘法机器——换句话说，越来越像 TPU。<sup id="fnref:12"><a class="footnote-ref" href="#fn:12">6</a></sup>在一定程度上，这段历史解释了现代 GPU 为何长成今天这个样子。它们并非纯粹为 LLM 或机器学习模型设计，而是作为通用加速器设计的，其硬件追求一种"通用性"，这既是福也是祸。GPU 在应用于新任务时更常能"直接跑起来"，对优秀编译器的依赖远低于 TPU。但这也使它们更难推理分析、更难榨出 Roofline 性能，因为太多编译器特性都可能造成瓶颈。</p>
+<p><strong>GPU 更加模块化。</strong>TPU 有 1-2 个大的 Tensor Core，而 GPU 有数百个小的 SM。同样，每个 TC 有一个由 4 个可独立编程的 8x128 单元组成的大 VPU（共 4096 个 ALU）；相比之下，H100 有 132 * 4 = 528 个独立的 SIMD 单元，每个宽 32（共 16k 个 ALU）。下面是 GPU 与 TPU 的 1:1 对照，突出体现了这一点：</p>
+<div class="table-wrap"><table><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%">
+<thead>
+<tr>
+<th style="text-align: center;">GPU</th>
+<th style="text-align: center;">TPU</th>
+<th style="text-align: center;">H100 数量</th>
+<th style="text-align: center;">TPU v5p 数量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">SM (streaming multiprocessor)</td>
+<td style="text-align: center;">Tensor Core</td>
+<td style="text-align: center;">132</td>
+<td style="text-align: center;">2</td>
+</tr>
+<tr>
+<td style="text-align: center;">Warp Scheduler</td>
+<td style="text-align: center;">VPU slots</td>
+<td style="text-align: center;">528</td>
+<td style="text-align: center;">8</td>
+</tr>
+<tr>
+<td style="text-align: center;">SMEM (L1 cache)</td>
+<td style="text-align: center;">VMEM</td>
+<td style="text-align: center;">32MB</td>
+<td style="text-align: center;">128MB</td>
+</tr>
+<tr>
+<td style="text-align: center;">Registers</td>
+<td style="text-align: center;">Vector Registers (VRegs)</td>
+<td style="text-align: center;">32MB</td>
+<td style="text-align: center;">256kB</td>
+</tr>
+<tr>
+<td style="text-align: center;">Tensor Core</td>
+<td style="text-align: center;">MXU</td>
+<td style="text-align: center;">528</td>
+<td style="text-align: center;">8</td>
+</tr>
+</tbody>
+</table></div>
+<p>这种模块化上的差异一方面让 TPU 制造成本低得多、也更易于理解，但另一方面也把"做正确的事"的更多负担压在了编译器身上。由于 TPU 只有单一控制线程，且只支持面向整个 VPU 的向量化指令，编译器需要手动流水线化所有显存加载与 MXU/VPU 工作以避免停顿。GPU 程序员则可以直接启动几十个不同的 kernel，各自运行在完全独立的 SM 上。但另一方面，这些 kernel 可能因为反复冲刷 L2 缓存或未能合并访存加载而性能糟糕；由于硬件掌控了运行时的太多环节，幕后发生的事情变得难以推理。结果是，TPU 往往能以更少的工作更接近 Roofline 峰值性能。</p>
+<p><strong>从历史上看，单块 GPU 比同级别的 TPU 更强大（也更昂贵）：</strong>一块 H200 的 FLOPs/s 接近 TPU v5p 的 2 倍，HBM 是其 1.5 倍。与此同时，Google Cloud 上的标价约为 H200 每小时 10 美元，而 TPU v5p 为每小时 4 美元。TPU 通常比 GPU 更依赖将多块芯片通过网络互连。</p>
+<p><strong>TPU 拥有多得多的快速缓存。</strong>TPU 的 VMEM 也比 GPU 的 SMEM（+TMEM）大得多，而且这块存储可以用来存放权重和激活，使其能够被极快地加载和使用。如果你能持续地把模型权重存入或预取到 VMEM 中，这可以让 TPU 在 LLM 推理上更快。</p>
+<h3 id="quiz-1-gpu-hardware">测验 1：GPU 硬件</h3>
+<p>下面是一些习题，用于检验上文的部分内容。答案已给出，但最好还是拿起纸笔，先尝试自己作答再看答案。</p>
+<p><strong>问题 1 [CUDA Core 数量]：</strong>一块 H100 有多少个 fp32 CUDA Core（ALU）？B200 呢？与 TPU v5p 中独立 ALU 的数量相比如何？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>H100 有 132 个 SM，每个 SM 有 4 个子分区，每个子分区包含 32 个 fp32 CUDA Core，因此共有 <code>132 * 4 * 32 = 16896</code> 个 CUDA Core。B200 有 <code>148</code> 个 SM，因此共 <code>18944</code> 个。TPU v5p 有 2 个 TensorCore（通常通过 Megacore 连接），每个都有一个含 (8, 128) 条通道、每通道 4 个独立 ALU 的 VPU，因此共 <code>2 * 4 * 8 * 128 = 8192</code> 个 ALU。这大约是 H100 向量通道数的一半，而运行频率大致相同。</p>
+</details>
+<p><strong>问题 2 [向量 FLOPs 计算]</strong>：一块 H100 有 132 个 SM，时钟频率为 1.59GHz（可加速至 1.98GHz）。假设每个 ALU 每周期能执行一次向量运算。每秒能完成多少向量 fp32 FLOPs？加速频率下呢？与矩阵乘法 FLOPs 相比如何？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong><code>132 * 4 * 32 * 1.59e9 = 26.9TFLOPs/s</code>。加速频率下为 33.5 TFLOPs/s。这是<a href="https://www.nvidia.com/en-us/data-center/h100/">官方规格表</a>所报数值的一半，因为严格来说我们可以在一个周期内完成一次 FMA（融合乘加），算作两次 FLOPs，但这在多数情况下用不上。我们可以做 990 bfloat16 矩阵乘法 TFLOPs/s，因此忽略 FMA 的话，Tensor Core 的 FLOPs/s 大约是 30 倍。</p>
+</details>
+<p><strong>问题 3 [GPU 矩阵乘法强度]：</strong>H100 的峰值 fp16 矩阵乘法强度是多少？B200 呢？fp8 呢？<em>这里的强度指矩阵乘法 FLOPs/s 与显存带宽之比。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>对于 H100，峰值 fp16 算力为 990e12 FLOPs，带宽为 3.35e12 字节/秒。因此临界强度为 <code>990e12 / 3.35e12 = 295</code>，与 TPU 的 240 相当接近。B200 为 <code>2250e12 / 8e12 = 281</code>，非常接近。这意味着与 TPU 类似，我们需要约 280 的批大小才能在矩阵乘法中达到计算受限。</p>
+<p>H100 和 B200 的 fp8 FLOPs 都恰好是 2 倍，因此峰值强度也分别翻倍到 590 和 562；不过从某种意义上说，如果考虑到权重很可能也会以 fp8 加载，这个强度其实保持不变。</p>
+</details>
+<p><strong>问题 4 [矩阵乘法运行时间]：</strong>利用问题 3 的答案，你预计 <code>fp16[64, 4096] * fp16[4096, 8192]</code> 的矩阵乘法在单块 B200 上需要多久？<code>fp16[512, 4096] * fp16[4096, 8192]</code> 呢？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p>由上可知，批大小低于 281 个 token 时我们将处于通信受限。因此第一个乘法纯粹是带宽受限。我们需要读写 $2BD + 2DF + 2BF$ 字节（<code>2*64*4096 + 2*4096*8192 + 2*64*8192=69e6</code>），带宽为 <code>8e12</code> 字节/秒，因此大约需要 <code>69e6 / 8e12 = 8.6us</code>。实际中我们很可能只能获得总带宽的一部分，因此可能接近 10-12us。当批大小增大后，我们完全处于计算受限，因此预期 <code>T=2*512*4096*8192/2.3e15=15us</code>。同样，我们预计只能达到总 FLOPs 的一部分，因此实际可能接近 20us。</p>
+</details>
+<p><strong>问题 5 [L1 缓存容量]：</strong>H100 的 L1/SMEM 总容量是多少？寄存器存储呢？与 TPU VMEM 容量相比如何？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>每个 SM 有 256kB SMEM 和 256kB 寄存器存储，因此各约 33MB（<code>132 * 256kB</code>）。两者合计约 66MB。这大约是现代 TPU VMEM 120MB 的一半，不过 TPU 的寄存器存储总共只有 256kB！TPU VMEM 的延迟低于 SMEM 的延迟，这也是 TPU 上寄存器存储不那么关键的原因之一（向 VMEM 的溢出与回填都很便宜）。</p>
+</details>
+<p><strong>问题 6 [推算 B200 时钟频率]：</strong>NVIDIA 在<a href="https://resources.nvidia.com/en-us-blackwell-architecture">此处</a>报告 B200 可以执行 80TFLOPs/s 的向量 fp32 计算。已知每个 CUDA Core 在一次 FMA（融合乘加）运算中每周期可执行 2 次 FLOPs，请估算峰值时钟频率。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>我们知道共有 148 * 4 * 32 = 18944 个 CUDA Core，因此每周期可做 <code>18944 * 2 = 37888 FLOPs / cycle</code>。于是 <code>80e12 / 37888 = 2.1GHz</code>，这是一个偏高但合理的峰值时钟频率。B200 通常采用液冷，因此更高的时钟频率也更合理。</p>
+</details>
+<p><strong>问题 7 [估算 H100 加法运行时间]：</strong>利用上文的数据，计算在单块 H100 上将两个 <code>fp32[N]</code> 向量相加应当耗时多久。分别计算 $T_\text{math}$ 和 $T_\text{comms}$。这个操作的算术强度是多少？如果你有条件，也试试在 PyTorch 或 JAX 中运行 <code>N = 65,536</code> 和 <code>N = 1024 * 1024 * 1024</code> 的这个操作。结果相比如何？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>首先，将两个 <code>fp32[N]</code> 向量相加执行 N 次 FLOPs，需要加载 <code>4 * N * 2</code> 字节并写回 4 * N 字节，总共 <code>3 * 4 * N = 12N</code> 字节。计算二者之比，得到 <code>total FLOPs / total bytes = N / 12N = 1 / 12</code>，相当糟糕。</p>
+<p>如上文所算，忽略 FMA 时我们大约能做 33.5 TFLOPs/s（加速频率）。这只有在全部 CUDA Core 都被使用时才成立。对于像 <code>N = 1024</code> 这样非常小的数组，我们<em>至多</em>只能用到 1024 个 CUDA Core，即 8 个 SM，这会花更长时间（假设计算受限，大约慢 16 倍）。我们的显存带宽为 3.35e12 字节/秒，因此硬件峰值强度为 <code>33.5e12 / 3.35e12 = 10</code>。所以我们将严重通信受限。于是运行时间就是</p>
+<p>$$T = \max(T_\text{comms}, T_\text{math}) = \frac{12 \cdot N}{\text{3.35e12}} = \frac{N}{\text{2.8e11}}$$</p>
+<p>对于 <code>N = 65,536</code>，这约为 0.23us。实际在 JAX 中我们看到的运行时间约为 1.5us，这没问题，因为我们预计这里会严重延迟受限。对于 <code>N = 1024 * 1024 * 1024</code>，Roofline 给出的时间约为 3.84ms，而实测为 4.1ms，相当不错！</p>
+</details>
+<h2 id="networking">网络</h2>
+<p>网络是 GPU 与 TPU 差异最大的领域之一。如我们所见，TPU 以 2D 或 3D 环面（torus）互连，每块 TPU 只与其邻居相连。这意味着在两块 TPU 之间发送消息必须途经中间的每一块 TPU，也迫使我们只能在网格上使用均匀的通信模式。虽然在某些方面不太方便，但这也意味着每块 TPU 的链路数量是恒定的，我们可以扩展到任意大的 TPU "pod" 而不损失带宽。</p>
+<p>而 GPU 使用的是更传统的分层树状交换网络。由 8 块 GPU 组成的集合称为<strong>节点</strong>（GB200 可达 72 块<sup id="fnref:13"><a class="footnote-ref" href="#fn:13">7</a></sup>），节点内部通过称为 NVLink 的高带宽互连实现彼此 1 跳可达；这些节点再通过挂在每块 GPU 上的 NIC，经由带宽较低的 InfiniBand（IB）或以太网网络连接成更大的单元（称为 <strong>SU</strong>，即 Scalable Unit，可扩展单元）。这些单元又可以通过更高层级的交换机连接成任意大的系统。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/superpod-diagram.png" /><figcaption>图：典型 H100 网络的示意图。一组 8 块 GPU 通过 NVSwitch（也称 NVLink 交换机）连接成一个节点（即 NVLink 域），这些节点之间再通过交换式 InfiniBand 网络互连。H100 在 NVLink 域内每块约有 450GB/s 的出向带宽，每个节点向 IB 网络有 400GB/s 的出向带宽。</figcaption></figure>
+<h3 id="at-the-node-level">节点层面</h3>
+<p>一个 GPU 节点是一个小单元，通常包含 8 块 GPU（GB200 可达 72 块），通过全互连、全带宽、低延迟的 NVLink 互连。<sup id="fnref:14"><a class="footnote-ref" href="#fn:14">8</a></sup>每个节点包含若干高带宽 NVSwitch，在所有本地 GPU 之间交换数据包。实际的节点级拓扑随时间变化了不少，包括每节点的交换机数量，但对于 H100，每个节点有 4 个 NVSwitch，GPU 以 <code>5 + 4 + 4 + 5</code> 的链路模式连接到它们，如下所示：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/nvlink-nodes.png" /><figcaption>图：自 Pascal（P100）以来各代节点（即 NVLink 域）的示意图。自 Volta（V100）起，节点内通过一组交换机实现了全互连。H100 节点有 4 个 NVSwitch，以 25GB/s 的链路连接全部 8 块 GPU。</figcaption></figure>
+<p>对于 Hopper 代（NVLink 4.0），每条 NVLink 链路有 25GB/s 的全双工<sup id="fnref:15"><a class="footnote-ref" href="#fn:15">9</a></sup>带宽（B200 为 50GB/s），因此每块 GPU 向网络提供 <code>18 * 25=450GB/s</code> 的全双工带宽。庞大的 NVSwitch 拥有多达 64 个 NVLink 端口，意味着一个带 4 个交换机的 8xH100 节点可以处理高达 <code>64 * 25e9 * 4=6.4TB/s</code> 的带宽。下面概览了这些数字随 GPU 代际的变化：</p>
+<div class="table-wrap"><table class="cols-8"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%">
+<thead>
+<tr>
+<th style="text-align: center;">NVLink 代际</th>
+<th style="text-align: center;">NVSwitch 代际</th>
+<th style="text-align: center;">GPU 代际</th>
+<th style="text-align: center;">NVLink 带宽（GB/s，全双工）</th>
+<th style="text-align: center;">每 GPU NVLink 端口数</th>
+<th style="text-align: center;">节点内 GPU 间带宽（GB/s，全双工）</th>
+<th style="text-align: center;">节点规模（NVLink 域）</th>
+<th style="text-align: center;">每节点 NVSwitch 数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;"><strong>3.0</strong></td>
+<td style="text-align: center;"><strong>2.0</strong></td>
+<td style="text-align: center;">Ampere</td>
+<td style="text-align: center;">25</td>
+<td style="text-align: center;">12</td>
+<td style="text-align: center;">300</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">6</td>
+</tr>
+<tr>
+<td style="text-align: center;"><strong>4.0</strong></td>
+<td style="text-align: center;"><strong>3.0</strong></td>
+<td style="text-align: center;">Hopper</td>
+<td style="text-align: center;">25</td>
+<td style="text-align: center;">18</td>
+<td style="text-align: center;">450</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">4</td>
+</tr>
+<tr>
+<td style="text-align: center;"><strong>5.0</strong></td>
+<td style="text-align: center;"><strong>4.0</strong></td>
+<td style="text-align: center;">Blackwell</td>
+<td style="text-align: center;">50</td>
+<td style="text-align: center;">18</td>
+<td style="text-align: center;">900</td>
+<td style="text-align: center;">8/72</td>
+<td style="text-align: center;">2/18</td>
+</tr>
+</tbody>
+</table></div>
+<p>Blackwell（B200）的节点为 8 块 GPU。GB200NVL72 支持 72 块 GPU 的更大 NVLink 域。我们同时给出 8 卡和 72 卡系统的细节。</p>
+<h3 id="quiz-2-gpu-nodes">测验 2：GPU 节点</h3>
+<p>下面是更多关于网络的问答题。我觉得这些题特别值得动手算一算，因为它们会让你真正推演实际的通信模式。</p>
+<p><strong>问题 1 [H100 节点的总带宽]：</strong>一个带 4 个交换机的 8xH100 节点，每节点的总带宽是多少？<em>提示：</em>同时考虑 NVLink 与 NVSwitch 的带宽。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>我们有 4 个第 4 代 NVSwitch，每个的单向带宽为 <code>64 * 25e9=1.6TB/s</code>。这在交换机层面给出 <code>4 * 1.6e12=6.4e12</code> 的带宽。但注意每块 GPU 只能处理 450GB/s 的单向带宽，因此我们最多只有 <code>450e9 * 8 = 3.6TB/s</code> 的带宽。由于后者更小，峰值带宽为 3.6TB/s。</p>
+</details>
+<p><strong>问题 2 [对分带宽]</strong>：对分带宽（bisection bandwidth）定义为网络的任意均等二分之间可用的最小带宽。换句话说，如果把网络分成相等的两半，两半之间能通过多少带宽？你能计算一个 8xH100 节点的对分带宽吗？<em>提示：</em>对分带宽通常计入两个方向的流量。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>任意均等二分的每一半都有 4 块 GPU，每块可向另一半出向 <code>4 * 450GB/s</code>。计入双向流量，共有 <code>8 * 450GB/s</code> 的字节跨越分割面，即 3.6TB/s 的对分带宽。这正是 NVIDIA 报告的数字，例如<a href="https://hc34.hotchips.org/assets/program/conference/day2/Network%20and%20Switches/NVSwitch%20HotChips%202022%20r5.pdf">此处</a>。</p>
+</details>
+<p><strong>问题 3 [AllGather 开销]</strong>：给定一个 B 字节的数组，在 8xH100 节点上做一次（吞吐量受限的）AllGather 需要多久？对 bf16[D<sub>X</sub>, F]（其中 <code>D=4096</code>、<code>F=65,536</code>）算一算。<em>作答前值得先读一读 TPU 集合通信<a href="https://jax-ml.github.io/scaling-book/sharding/">一节</a>。在这里先自行思考，接下来我们会更详细地讨论集合通信。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>每块 GPU 可出向 450GB/s，每块 GPU 持有 $B / N$ 字节（其中 <code>N=8</code>，即节点规模）。我们可以想象每个节点把自己的字节依次发给其余 $N - 1$ 个节点，共 (N - 1) 轮，每轮 $T_\text{comms} = (B / (N * W_\text{unidirectional}))$，即 $T_\text{comms} = (N - 1) * B / (N * W_\text{unidirectional})$。这近似为 $B / W_\text{uni}$，即 $B / \text{450e9}$。</p>
+<p>对于给定的数组，<code>B = 4096 * 65536 * 2 = 536e6</code> 字节，因此总时间为 <code>536e6 * (8 - 1) / (8 * 450e9) = 1.04ms</code>（用近似式则为 <code>536e6 / 450e9 = 1.19ms</code>）。这可能是延迟受限的，所以实际耗时可能更长（实际约 1.5ms）。</p>
+</details>
+<h3 id="beyond-the-node-level">节点之上</h3>
+<p>超出节点层面之后，GPU 网络的拓扑就不那么标准化了。NVIDIA 发布了一份<a href="https://docs.nvidia.com/dgx-superpod/reference-architecture-scalable-infrastructure-h100/latest/network-fabrics.html">参考 DGX SuperPod 架构</a>，用 InfiniBand 连接比单个节点更多的 GPU，但客户和数据中心供应商完全可以按需定制。<sup id="fnref:16"><a class="footnote-ref" href="#fn:16">10</a></sup></p>
+<p>下面是一个参考的 1024 GPU H100 系统示意图，底行的每个方框是一个 8xH100 节点，包含 8 块 GPU、8 个 400Gbps CX7 NIC（每 GPU 一个）和 4 个 NVSwitch。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/h100-superpod.png" /><figcaption>图：参考的 1024 H100 DGX SuperPod 示意图，共 128 个节点（有时是 127 个），每个节点 8 块 H100 GPU，连接到一个 InfiniBand 横向扩展网络。每 32 个节点（256 块 GPU）称为一个 "Scalable Unit"（SU）。叶（leaf）与脊（spine）IB 交换机提供了足以保证节点间满对分带宽的带宽。</figcaption></figure>
+<p><strong>可扩展单元（Scalable Unit）：</strong>每 32 个节点称为一个 "Scalable Unit"（即 SU），置于一组 8 个叶级 InfiniBand 交换机之下。这个 SU 有 256 块 GPU，每节点 4 个 NVSwitch，外加 8 个 InfiniBand 叶交换机。图中所有线缆都是 InfiniBand NDR（50GB/s 全双工），使用 64 端口的 NDR IB 交换机（每端口同样 50GB/s）。<em>注意 IB 交换机的带宽是 NVSwitch 的 2 倍（64 个端口，每端口 400 Gbps 链路）。</em></p>
+<p><strong>SuperPod：</strong>整个 SuperPod 再用 16 个顶层"脊"IB 交换机连接 4 个这样的 SU，得到 1024 块 GPU，配有 512 个节点级 NVSwitch、32 个叶 IB 交换机和 16 个脊 IB 交换机，共 512 + 32 + 16 = 560 个交换机。叶交换机以 32 个节点为一组连接节点，因此每组 256 块 GPU 有 8 个叶交换机。所有叶交换机与所有脊交换机全互连。</p>
+<p><strong>我们有多少带宽？</strong>InfiniBand 网络（称为"横向扩展网络"，scale out network）的整体拓扑是一棵<strong>胖树（fat tree）</strong>，线缆与交换机保证了节点层面之上的满对分带宽（这里为 400GB/s）。这意味着如果把节点分成两半，每个节点都能同时以 400GB/s 向另一半中的某个节点出向数据。更重要的是，这意味着横向扩展网络中的 AllReduce 带宽应当大致恒定！虽然实现未必如此，但你可以想象在横向扩展网络中对任意多的节点做环形归约，因为你总能构造一个包含所有节点的环。</p>
+<div class="table-wrap"><table><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%"><col style="width:14.29%">
+<thead>
+<tr>
+<th style="text-align: center;">层级</th>
+<th style="text-align: center;">GPU 数</th>
+<th style="text-align: center;">每单元交换机数</th>
+<th style="text-align: center;">交换机类型</th>
+<th style="text-align: center;">每单元带宽（TB/s，全双工）</th>
+<th style="text-align: center;">GPU 间带宽（GB/s，全双工）</th>
+<th style="text-align: center;">胖树带宽（GB/s，全双工）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">节点</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">NVL</td>
+<td style="text-align: center;">3.6</td>
+<td style="text-align: center;">450</td>
+<td style="text-align: center;">450</td>
+</tr>
+<tr>
+<td style="text-align: center;">叶</td>
+<td style="text-align: center;">256</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">IB</td>
+<td style="text-align: center;">12.8</td>
+<td style="text-align: center;">50</td>
+<td style="text-align: center;">400</td>
+</tr>
+<tr>
+<td style="text-align: center;">脊</td>
+<td style="text-align: center;">1024</td>
+<td style="text-align: center;">16</td>
+<td style="text-align: center;">IB</td>
+<td style="text-align: center;">51.2</td>
+<td style="text-align: center;">50</td>
+<td style="text-align: center;">400</td>
+</tr>
+</tbody>
+</table></div>
+<p>相比之下，TPU v5p 每条链路约有 90GB/s 的出向带宽，沿 3D 环面所有轴合计 540GB/s 出向。这不是点到点的，因此只能用于受限的、均匀的通信模式，但它仍然提供了高得多的 TPU 间带宽，并且可以扩展到任意大的拓扑（至少可达 8960 块 TPU）。</p>
+<p>理论上，GPU 交换网络可以通过增加交换机或增加间接层级扩展到任意规模，代价是额外的延迟和昂贵的网络交换机。</p>
+<p class="takeaway"><strong>要点</strong>：在 H100 节点内部，每块 GPU 享有 450GB/s 的满胖树带宽；而超出节点后，节点到节点降为 400GB/s。这一点对通信原语至关重要。</p>
+<p><strong>GB200 NVL72：</strong>NVIDIA 最近开始生产新的 GB200 NVL72 GPU 集群，把 72 块 GPU 组合在单个 NVLink 域中，GPU 间带宽足有 900GB/s。这些域随后可连接成更大的 SuperPod，其 IB 胖树带宽也按比例提高（9 倍）。下面是该拓扑的示意图：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/gb200-superpod.png" /><figcaption>图：576 块 GPU 的 GB200 DGX SuperPod 示意图。底层每个机架包含 72 块 GB200 GPU。</figcaption></figure>
+<p>统计单个节点的出向带宽（上图中的橙色线），我们得到 <code>4 * 18 * 400 / 8 = 3.6TB/s</code> 的到叶层带宽，是 H100 的 9 倍（正如节点内 GPU 数量是 9 倍）。这意味着关键的节点出向带宽高出_很多很多_，我们的跨节点集合通信带宽实际上可能比节点内_更高_。
+更多讨论见<a href="#appendix-a-how-does-this-change-with-gb200">附录 A</a>。</p>
+<div class="table-wrap"><table><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%">
+<thead>
+<tr>
+<th style="text-align: center;">节点类型</th>
+<th style="text-align: center;">每节点 GPU 数</th>
+<th style="text-align: center;">GPU 出向带宽</th>
+<th style="text-align: center;">节点出向带宽</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">H100</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">450e9</td>
+<td style="text-align: center;">400e9</td>
+</tr>
+<tr>
+<td style="text-align: center;">B200</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">900e9</td>
+<td style="text-align: center;">400e9</td>
+</tr>
+<tr>
+<td style="text-align: center;">GB200 NVL72</td>
+<td style="text-align: center;">72</td>
+<td style="text-align: center;">900e9</td>
+<td style="text-align: center;">3600e9</td>
+</tr>
+</tbody>
+</table></div>
+<p class="takeaway"><strong>要点</strong>：GB200 NVL72 SuperPod 大幅增加了节点规模与单节点的出向带宽，这会显著改变我们的 Roofline。</p>
+<h3 id="quiz-3-beyond-the-node-level">测验 3：节点之上</h3>
+<p><strong>问题 1 [胖树拓扑]：</strong>利用上面的 DGX H100 示意图，计算整个 1024 GPU pod 在节点层面的对分带宽。证明每条链路的带宽选择都保证了满对分带宽。<em>提示：务必同时计算链路带宽和交换机带宽。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>我们逐个组件来算：</p>
+<ul>
+<li>首先，每个节点有 8x400Gbps 的 NDR IB 线缆连接到叶交换机，给每个节点 <code>8 * 400 / 8 = 400 GB/s</code> 的到叶层带宽。我们有 8 个叶交换机，每个 3.2TB/s（64 条 400 Gbps 链路），但 64 个端口中只能用 32 个从 SU 入向，因此 32 个节点共 <code>8 * 32 * 400 / 8 = 12.8TB/s</code>，同样恰好是每节点 400GB/s。</li>
+<li>然后在脊层，我们有 <code>8 * 16 * 2</code> 条 400Gbps NDR IB 线缆把每个 SU 连到脊，给每个 SU <code>8 * 16 * 2 * 400 / 8 = 12.8 TB/s</code> 的到脊层带宽。这同样是每节点 400GB/s。我们有 16 个脊交换机，每个 3.2TB/s，共 <code>16 * 3.2 = 51.2 TB/s</code>，摊到 128 个节点上仍是 400GB/s。</li>
+</ul>
+<p>因此无论我们如何对节点做二分，节点之间都有每节点 400GB/s。每个组件都恰好具备保证胖树所需的带宽。</p>
+</details>
+<p><strong>问题 2 [扩展到更大的 DGX pod]：</strong>假设我们想在 2048 块而不是 1024 块 GPU 上训练。修改上述 DGX 拓扑最简单/最好的方式是什么？4096 块呢？<em>提示：没有唯一正确答案，但尽量控制成本。留意链路容量。<a href="https://docs.nvidia.com/dgx-superpod-reference-architecture-dgx-h100.pdf">这份</a>文档可能有帮助。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>一种选择是保持 SU 结构不变（32 个节点接 8 个交换机），只是增加更多 SU 和更多顶层交换机。我们需要 2 倍的脊交换机，于是 8 个 SU 配 32 个脊交换机即可提供足够带宽。</p>
+<p>一个问题在于每个叶交换机只有 64 个端口，而上图中已经全部用完了。不过，把每个脊方向的 2 条 400 Gbps NDR 线缆改成 1 条也很容易，总带宽相同，还能省下一些端口。</p>
+<p>对于 4096 块 GPU，端口就真的不够用了，因此需要再加一层间接，也就是在层级结构中再加一级。NVIDIA 称之为"核心交换机（core switch）"，并用 128 个脊交换机和 64 个核心交换机构建 4096 GPU 集群。你可以算一算，验证这样带宽是足够的。</p>
+</details>
+<h2 id="how-do-collectives-work-on-gpus">GPU 上的集合通信如何工作？</h2>
+<p>GPU 可以执行与 TPU 完全相同的所有集合通信：ReduceScatter、AllGather、AllReduce 和 AllToAll。与 TPU 不同的是，这些操作的实现方式取决于它们是在节点层面（走 NVLink）还是在更高层级（走 InfiniBand）执行。这些集合通信由 NVIDIA 在 <a href="https://developer.nvidia.com/nvshmem">NVSHMEM</a> 和 <a href="https://developer.nvidia.com/nccl">NCCL</a>（读作 "nickel"）库中实现。NCCL 已在<a href="https://github.com/NVIDIA/nccl">此处</a>开源。虽然 NCCL 会根据延迟需求/拓扑采用多种实现（<a href="https://github.com/NVIDIA/nccl/issues/1415#issuecomment-2310650081">细节</a>），但从这里开始，我们将讨论一个基于交换式树状网络的理论最优模型。</p>
+<h3 id="intra-node-collectives">节点内集合通信</h3>
+<p><strong>AllGather 或 ReduceScatter：</strong>对于节点层面的 AllGather 或 ReduceScatter，你可以像 TPU 一样沿一个环执行，每一跳都用满 GPU 间带宽。把 GPU 任意排序，用满 GPU 间带宽把数组的一部分沿环发送。<sup id="fnref:17"><a class="footnote-ref" href="#fn:17">11</a></sup>每一跳的开销为 $T_\text{hop} = \text{bytes} / (N * \text{GPU egress bandwidth})$，因此总开销为</p>
+<p>$$T_\text{AG or RS comms} = \frac{\text{bytes} \cdot (N - 1)}{N \cdot \text{GPU egress bandwidth}} \rightarrow \frac{\text{bytes}}{\text{GPU egress bandwidth}}$$</p>
+<p>你会注意到这与 TPU 上完全相同。对于 AllReduce，可以照常组合一次 RS + AG，开销翻倍。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/all-gather.gif" /><figcaption>图：带宽最优的 1D 环形 AllGather 算法。对于 B 字节，它把 B / X 字节经顶层交换机发送 X - 1 次。</figcaption></figure>
+<p>如果你在意延迟（例如数组非常小），可以做树状归约：先在 2 个一组内 AllReduce，再到 4 个、8 个，总共 $\log(N)$ 跳而不是 $N - 1$ 跳，尽管总开销仍然相同。</p>
+<p class="takeaway"><strong>要点：</strong>在单个节点内对 B 字节的数组做 AllGather 或 ReduceScatter 的开销约为 $T_\text{comms} = B * (8 - 1) / (8 * W_\text{GPU egress}) \approx B / W_\text{GPU egress}$。理论上在 H100 上约为 $B  / \text{450e9}$，在 B200 上为 $B / \text{900e9}$。除非启用网内归约，AllReduce 的开销是它的 2 倍。</p>
+<p><b markdown="1" style="color: #57cf57;">随堂小测 1 [AllGather 耗时]：</b>使用一个全双工带宽 450 GB/s 的 8xH100 节点，AllGather(bf16[B<sub>X</sub>, F]) 需要多久？设 $B=1024$、$F=16,384$。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>总共 $2 \cdot B \cdot F$ 字节，单向带宽 450e9。这大约需要 $T_\text{comms} = (2 \cdot B \cdot F) / \text{450e9}$，更精确地是 $(2 \cdot B \cdot F \cdot (8 - 1)) / (8 \cdot \text{450e9})$。代入给定数值，粗略为 $(2 \cdot 1024 \cdot 16384) / \text{450e9} = \text{75us}$，更精确则为 $\text{65us}$。</p>
+</details>
+<p><strong>AllToAll：</strong>节点内的 GPU 是全互连的，这让 AllToAll 变得——嗯，相当简单。每块 GPU 直接发送到目标节点即可。在节点内，对于 B 字节，每块 GPU 持有 $B / N$ 字节，并向 $N - 1$ 个目标节点各发送 $(B / N^2)$ 字节，总开销为</p>
+<p>$$T_\text{AllToAll comms} = \frac{B \cdot (N - 1)}{W \cdot N^2} \approx \frac{B}{W \cdot N}$$</p>
+<p>与 TPU 对比，后者的开销为 $B / (4W)$。因此在单个节点内，我们在运行时间上获得 2 倍的理论加速（$B / 4W$ 对 $B / 8W$）。</p>
+<p>对于混合专家（MoE）模型，我们经常想做<em>稀疏或不规则（ragged）AllToAll</em>：保证输出维度上 $N$ 个分片中至多 $k$ 个非零，也就是说 $T_\text{AllToAll} \rightarrow K[B, N]$，其中每个轴上 $N$ 个条目中至多 $k$ 个非零。其开销降低为原来的 $k/N$，总计约 $\min(k/N, 1) \cdot B / (W \cdot N)$。对于 MoE，我们通常独立随机地选取非零值，因此有一定概率非零项少于 $k$ 个，于是近似为
+$(N-1)/N \cdot \min(k/N, 1) \cdot B / (W \cdot N)$。<sup id="fnref:18"><a class="footnote-ref" href="#fn:18">12</a></sup></p>
+<p><b markdown="1" style="color: #c55404ff;">随堂小测 2 [AllToAll 耗时]：</b>使用一个单向带宽 450 GB/s 的 8xH100 节点，AllToAll<sub>X-&gt;N</sub>(bf16[B<sub>X</sub>, N]) 需要多久？如果已知 8 个条目中只有 4 个非零呢？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>注意这里 $B$ 是数组的批维度，因此数组总大小为 $V = 2 \cdot B \cdot N$ 字节。由上文可知，稠密情形的开销为 $V \cdot (N-1) / (W \cdot N^2)$，粗略为 $V / (W \cdot N)$。如果已知只有 $\frac{1}{2}$ 的条目是非填充的，我们只需发送 $V \cdot k/N / (W \cdot N) = V / (2 \cdot W \cdot N)$，大约是总开销的一半。</p>
+</details>
+<p class="takeaway"><strong>要点：</strong>在单个节点内，GPU 上对 $B$ 字节数组做 AllToAll 的开销约为 $T_\text{comms} = (B \cdot (8 - 1)) / (8^2 \cdot W_\text{GPU egress}) \approx B / (8 \cdot W_\text{GPU egress})$。对于不规则（top-$k$）AllToAll，进一步降为 $(B \cdot k) / (64 \cdot W_\text{GPU egress})$。</p>
+<p><strong>实测数据：</strong>下面是在 8xH100 节点上对 AllReduce 带宽的实测。Algo BW 是实测带宽（字节数 / 运行时间），Bus BW 按 $2 \cdot W \cdot (8 - 1) / 8$ 计算，理论上度量的是实际链路带宽。你会注意到我们确实达到了接近 370GB/s，低于 450GB/s 但相当接近——不过这只在每设备约 10GB 时才达到。这意味着尽管理论估计是正确的，却需要很大的消息才能兑现。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/gpu-all-reduce-bw.png" /><figcaption>图：禁用 SHARP 时 8xH100 节点的 AllReduce 吞吐量。蓝色曲线是实测链路带宽，由实测数据按 $2 * \text{bytes} * (N - 1) / (N * \text{runtime})$ 计算。注意即便是高达 10GB 的数组，我们也未能特别接近宣称的 450GB/s 带宽。</figcaption></figure>
+<p>这是一个真实的问题，因为它使我们能做出的任何理论论断都明显复杂化：例如，即便对相当规模的数组做 AllReduce——比如 LLaMA-3 70B 的 MLP（大小为 <code>bf16[8192, 28672]</code>，或在 8 路模型分片下为 <code>bf16[8192, 3584] = 58MB</code>）——也只能达到约 150GB/s，而峰值是 450GB/s。相比之下，TPU 在小得多的消息尺寸下就能达到峰值带宽（见附录 B）。</p>
+<p class="takeaway"><strong>要点：</strong>尽管 NVIDIA 宣称 H100 NVLink 的带宽约为 450GB/s，实践中很难超过 370 GB/s，请据此调整上面的估计。</p>
+<p><strong>网内归约：</strong>自 Hopper 代起，NVIDIA 的交换机支持 <a href="https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing/">"SHARP"（Scalable Hierarchical Aggregation and Reduction Protocol，可扩展分层聚合与归约协议）</a>，允许"网内归约"。这意味着<em>网络交换机本身</em>可以执行归约操作，并把结果多路复用或"多播（MultiCast）"给多个目标 GPU：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/sharp-algorithm.png" /><figcaption>图：不使用 SHARP 的 AllReduce 理论开销是 2 倍，因为数据必须经过每块 GPU 两次。实践中加速只有约 30%（来自 NCCL 2.27.5）。</figcaption></figure>
+<p>理论上，这几乎把 AllReduce 的开销减半，因为每块 GPU 可以把数据发给顶层交换机，由交换机自己执行归约并把结果广播给每块 GPU，而无需每块 GPU 出向两次，同时还降低了网络延迟。</p>
+<p>$$T_\text{SHARP AR comms} = \frac{\text{bytes}}{\text{GPU egress bandwidth}}$$</p>
+<p>注意这是精确值，不差 $1/N$ 的因子：每块 GPU 先出向 $B \cdot (N - 1) / N$，然后接收其本地分片的部分归约结果（入向 $B/N$），完成归约后再次出向 $B/N$，最后接收完全归约的结果（入向 $B \cdot (N - 1) / N$），入向总量恰好为 $B$ 字节。</p>
+<p>然而实践中，启用 SHARP 后我们看到的带宽提升约为 30%，而非预测的 75%。这仅把有效集合通信带宽提升到约 480GB/s，远不到 2 倍。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/sharp-all-reduce-cost.png" /><figcaption>图：节点内启用与不启用 NVIDIA SHARP 时 AllReduce 算法带宽的实测对比。峰值处的收益约为 30% 的吞吐量提升，尽管从算法上看本应能接近 75% 的收益。</figcaption></figure>
+<p class="takeaway"><strong>要点：</strong>理论上，NVIDIA SHARP（大多数 NVIDIA 交换机都支持）应把对 $B$ 字节做 AllReduce 的开销从约 $2 * B / W$ 降到 $B / W$。但实践中我们只看到约 30% 的带宽提升。由于纯 AllReduce 在 LLM 中相当少见，这并没有特别大的用处。</p>
+<h3 id="cross-node-collectives">跨节点集合通信</h3>
+<p>超出节点层面后，开销就更微妙一些。在树上做归约时，可以想象自底向上归约：先在节点内，然后在叶层，再在脊层，每一层都用常规算法。尤其对 AllReduce 而言，可以看出这让我们总共传输更少的数据：在节点层面 AllReduce 之后，我们只需向叶层出向 $B$ 字节，而不是 $B * N$。</p>
+<p><strong>这有多贵？</strong>作为一阶近似，由于我们有满对分带宽，AllGather 或 ReduceScatter 的开销大致就是缓冲区字节数除以节点出向带宽（H100 上为 400GB/s），<em>与树状归约的任何细节无关</em>。</p>
+<p>$$T_\text{AG or RS comms} = \frac{\text{bytes}}{W_\text{node egress}} \underset{H100}{=} \frac{\text{bytes}}{\text{400e9}}$$</p>
+<p>其中节点出向带宽 $W_\text{node}$ 对上述 H100 网络通常是 400GB/s（每节点 8x400Gbps IB 链路出向）。最直观的想象方式是：对<em>集群中的每一个节点</em>做一次环形归约。得益于胖树拓扑，我们总能构造一个任意两节点间带宽为 $W_\text{node}$ 出向的环，并执行常规归约。节点层面的归约（几乎）永远不会成为瓶颈，因为它的总带宽更高、延迟更好；不过一般而言开销为</p>
+<p>$$T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network}) = \max\left[\frac{\text{bytes}}{W_\text{GPU egress}}, \frac{\text{bytes}}{W_\text{node egress}}\right]$$</p>
+<details class="answer-box">
+<summary>更精确的推导见此处。</summary>
+<p>更精确地说，我们实际上是在网络的每一层做环形归约，而这些层大多可以相互重叠，因此有：</p>
+<p>$$T_\text{AG or RS comms} = \text{bytes} \cdot max_\text{depth i}\left[\frac{D_i - 1}{D_i \cdot W_\text{link i}}\right]$$</p>
+<p>其中 $D_i$ 是深度 $i$ 处的度（深度 $i$ 处的子节点数），$W_\text{link i}$ 是把每个子节点连到节点 $i$ 的链路带宽。</p>
+<p>据此，对给定拓扑，可用的 AllGather/AllReduce 带宽可计算为 $min_\text{depth i}(D_i * W_\text{link i} / (D_i - 1))$。在上面的例子中：</p>
+<ul>
+<li><strong>节点：</strong>$D_\text{node}$ = 8，因为一个节点有 8 块 GPU，Wlink i = 450GB/s。因此 AG 带宽为 <code>450e9 * 8 / (8 - 1) = 514GB/s</code>。</li>
+<li><strong>叶：</strong>$D_\text{leaf}$ = 32，因为一个 SU 有 32 个节点，Wlink i = 400GB/s（8x400Gbps IB 链路）。因此带宽为 <code>400e9 * 32 / (32 - 1) = 413GB/s</code>。</li>
+<li><strong>脊：</strong>$D_\text{spine}$ = 4，因为我们有 4 个 SU，$W_\text{link i}$ = 12.8TB/s（来自上面的 <code>8 * 16 * 2 * 400Gbps</code> 条链路）。带宽为 <code>12.8e12 * 4 / (4 - 1) = 17.1TB/s</code>。</li>
+</ul>
+<p>因此我们整体的 AG 或 RS 带宽为 <code>min(514GB/s, 413GB/s, 17.1TB/s) = 413GB/s</code>，受限于叶层，所以实际上 $T_\text{AG or RS comms} = B / \text{413GB/s}$，即即便在最高层级我们也有约 413GB/s 的 AllReduce 带宽。对于启用 SHARP 的 AllReduce，会略低于此（约 400GB/s），因为没有 $(N - 1) / N$ 因子。不过，450GB/s 和 400GB/s 已足够接近，可用作近似。</p>
+</details>
+<p><strong>其他集合通信：</strong>除非启用 SHARP，AllReduce 的开销仍是上述的 2 倍。NVIDIA 也销售支持 SHARP 的 IB 交换机，但并非所有供应商都有。AllToAll 在跨节点时变化相当大，因为它不像 AllReduce 那样具有"层级性"。如果我们要把数据从每块 GPU 发给每块其他 GPU，就无法利用节点层面的满对分带宽。这意味着，如果一个 N 路 AllToAll 横跨 $M = N / 8$ 个节点，开销为</p>
+<p>$$T_\text{AllToAll comms} = \frac{B \cdot (M - 1)}{M^2 \cdot W_\text{node egress}} \approx \frac{B}{M \cdot W_\text{node egress}}$$</p>
+<p>其有效带宽实际上是 50GB/s 而非 400GB/s。我们从单个 H100 节点内的 $B / (8 * \text{450e9})$ 变成横跨 2 个节点时的 $B / (2 \cdot \text{400e9})$，退化超过 4 倍。</p>
+<p>下面是 1024 GPU DGX H100 SuperPod 架构的汇总：</p>
+<div class="table-wrap"><table><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%"><col style="width:16.67%">
+<thead>
+<tr>
+<th style="text-align: center;">层级</th>
+<th style="text-align: center;">GPU 数量</th>
+<th style="text-align: center;">度（子节点数）</th>
+<th style="text-align: center;">交换机带宽（全双工，TB/s）</th>
+<th style="text-align: center;">线缆带宽（全双工，TB/s）</th>
+<th style="text-align: center;">集合通信带宽（GB/s）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">节点</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">6.4</td>
+<td style="text-align: center;">3.6</td>
+<td style="text-align: center;">450</td>
+</tr>
+<tr>
+<td style="text-align: center;">叶（SU）</td>
+<td style="text-align: center;">256</td>
+<td style="text-align: center;">32</td>
+<td style="text-align: center;">25.6</td>
+<td style="text-align: center;">12.8</td>
+<td style="text-align: center;">400</td>
+</tr>
+<tr>
+<td style="text-align: center;">脊</td>
+<td style="text-align: center;">1024</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">51.2</td>
+<td style="text-align: center;">51.2</td>
+<td style="text-align: center;">400</td>
+</tr>
+</tbody>
+</table></div>
+<p>我们用"集合通信带宽"一词描述 GPU 或节点能够有效出向的带宽。它也等于 $\text{bisection bandwidth} / N$，其中 $N$ 是 GPU 或节点的数量，且对分带宽计入两个方向。</p>
+<p class="takeaway"><strong>要点：</strong>超出节点层面后，对 B 字节做 AllGather 或 ReduceScatter 的开销约为 $B / W_\text{node egress}$，在 H100 DGX SuperPod 上即 $B / \text{400e9}$；除非启用 SHARP，AllReduce 的开销是两倍。整体拓扑是一棵胖树，旨在让任意两对节点之间保持恒定带宽。</p>
+<p><strong>数组沿另一个轴分片时的归约：</strong>考虑如下归约的开销</p>
+<p>$$\text{AllReduce}_X(A[I_Y, J]\ \{ U_X \})$$</p>
+<p>即对一个本身沿另一个轴 $Y$ 分片的数组做 AllReduce。在 TPU 上，与未分片版本相比，此操作的总开销降低为 $1 / Y$，因为每个轴上发送的数据只有 $1 / Y$。在 GPU 上，开销取决于哪个轴是"内层"轴（节点内还是跨节点），以及每个分片是否横跨多个节点。假设 $Y$ 是内层轴，数组总字节数为 $\text{bytes}$，则总开销实际上会缩减 $Y$ 倍，但前提是 $Y$ 横跨多个节点：</p>
+<p>$$T_\text{comms at node} = \frac{\text{bytes}}{W_\text{GPU egress}} \cdot \frac{1}{\min(Y, D_\text{node})}$$</p>
+<p>$$T_\text{comms in scale-out network} = \frac{\text{bytes}}{W_\text{node egress}} \cdot \frac{D_\text{node}}{\max(D_\text{node}, Y)}$$</p>
+<p>$$T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network})$$</p>
+<p>其中 N 是 GPU 数量，$D_\text{node}$ 同样是节点内的 GPU 数（节点的度）。可以看到：若 $Y < D_\text{node}$，我们在节点层面得到收益，但总体运行时间通常不会降低；而若 $Y > D_\text{node}$，我们获得与所横跨节点数成正比的加速。</p>
+<p>如果要精确刻画环形归约，对树状 ReduceScatter<sub>X</sub>(A<sub>Y</sub> { U<sub>X</sub> })（假设 Y 是内层轴）的一般规则是</p>
+<p>$$T_\text{AG or RS comms} = \text{bytes} \cdot \max_{\text{depth } i}\left[\frac{S_{i-1} \cdot (D_i - 1)}{D_i \cdot \max(Y, S_{i-1}) \cdot W_{\text{link } i}}\right]$$</p>
+<p>其中 $S_i$ 是 M * N * …，即树中第 i 层以下子节点的规模。这大致是说：我们横跨的 GPU 或节点越多，可用带宽越大，但仅限于该节点范围之内。</p>
+<p><strong>随堂小测 3 [沿 2 个轴分片]：</strong>假设我们想在单个 SU（256 块芯片）上执行 $\text{AllGather}_X(\text{bf16}[D_X, F_Y])$，其中 $Y$ 是内层轴。耗时作为 $D$、$F$、$Y$ 的函数是多少？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>可以分成两种情况：Y &lt;= 8 和 Y &gt; 8。当 $Y <= 8$ 时，我们仍受限于叶交换机，因此答案照常为 $T_\text{comms} = 2 * D * F * (32 - 1) / (32 * 400e9)$。当 Y &gt; 8 时，由上文可得，大致为</p>
+<p>$$T_\text{comms} = \frac{2 \cdot D \cdot F \cdot 256}{Y \cdot \text{12.8e12}} = \frac{2DF}{Y \cdot \text{50GB/s}}$$</p>
+<p>对于 <code>D = 8192</code>、<code>F = 32,768</code>，我们有：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/sharded-all-gather-cost.png" /><figcaption>图：随着内层轴横跨更多节点，分片 AllGather 的理论开销。</figcaption></figure>
+<p>注意：如果我们恰好做 8 路模型并行，确实把节点层面归约的开销降到了 1/8，但总开销保持不变——所以它是"免费"的，却无助于提升整体带宽。</p>
+</details>
+<p class="takeaway"><strong>要点：</strong>当存在多个分片轴时，外层归约的开销会降低，降低倍数等于内层轴所横跨的节点数。</p>
+<h3 id="quiz-4-collectives">测验 4：集合通信</h3>
+<p><strong>问题 1 [SU AllGather]：</strong>只考虑一个含 M 个节点、每节点 N 块 GPU 的 SU。在一次 AllGather 期间，节点级交换机精确地入向和出向多少字节？顶层交换机呢？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>我们一步步来，逐个环节推演归约过程：</p>
+<ol>
+<li>每块 GPU 向交换机发送 $B / MN$ 字节，总入向为 $NB / MN = B / M$ 字节。</li>
+<li>我们把完整的 $B / M$ 字节出向到脊交换机。</li>
+<li>我们从脊交换机入向 $B * (M - 1) / M$ 字节。</li>
+<li>我们把 $B - B / MN$ 字节出向 $N$ 次，总计 $N * (B - B / MN) = NB - B / M$。</li>
+</ol>
+<p>总计入向 $B$、出向 $BN$，因此瓶颈应在出向，总时间为 $T_\text{AllGather} = BN / W_\text{node} = B / \text{450e9}$。</p>
+<p>对脊交换机，计算其实更简单。必然有 $B / M$ 字节入向 M 次（总计 $B$ 字节），然后 $B (M - 1) / M$ 字节出向 $M$ 次，总计出向 $B * (M - 1)$。由于后者显著更大，开销为 $T_\text{AllGather} = B \cdot (M - 1) / (M \cdot W_\text{node}) = B \cdot (M - 1) / (M \cdot \text{400e9})$。</p>
+</details>
+<p><strong>问题 2 [单节点 SHARP AR]：</strong>考虑一个含 N 块 GPU 的单节点。在使用 SHARP（网内归约）的 AllReduce 期间，交换机精确地入向和出向多少字节？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>和前面一样，我们一步步来。</p>
+<ol>
+<li>每块 GPU 发送 $B * (N - 1) / N$ 字节，因此入向共 $N * B * (N - 1) / N = B * (N - 1)$。</li>
+<li>我们累加部分和，并向每块 GPU 回传 $B / N$ 字节，因此出向 $N * B / N = B$ 字节。</li>
+<li>各 GPU 在本地对余量做部分求和，然后把结果发回交换机。这共入向 $N * B / N = B$ 字节。</li>
+<li>我们收集所有分片并多播，向 $N$ 个目标各发送 $B * (N - 1) / N$，总计出向 $B * (N - 1) / N * N = B * (N - 1)$。</li>
+</ol>
+<p>因此入向与出向总计均为 $B * (N - 1) + B = BN$ 字节。这印证了整体吞吐量恰为 $B / W_\text{egress}$。</p>
+</details>
+<p><strong>问题 3 [跨节点 SHARP AR]：</strong>考虑数组 bf16[D<sub>X</sub>, F<sub>Y</sub>]，分片在含 N 块 GPU 的单个节点上。AllReduce(bf16[D, F<sub>Y</sub>] { U<sub>X</sub> }) 需要多久？可以假设使用网内归约。如果不止一个节点，情况有何不同？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>我们可以尝试修改上一题的答案。基本上，我们先从每块 GPU 出向 $B * (X - 1) / XY$ 字节，然后向每块 GPU 回传 $B / XY$，再把同样数量发回交换机，最后向每块 GPU 回传 $B * (X - 1) / XY$。入向与出向总计均为 $NB / Y$，因此总时间为 $T_\text{comms} = NB / (Y * N * W_\text{link}) = N * 2DF / (Y * N * W_\text{link}) = 2 * D * F / (Y * W_\text{link})$，总时间确实随 $Y$ 下降。</p>
+<p>如果超出单个节点，我们可以做大致相同的归约，但在从节点级交换机出向时，需要发送全部 B 字节，而不只是 $B / Y$。这是因为我们需要保持各分片相互独立。</p>
+</details>
+<p><strong>问题 4 [脊层 AR 开销]：</strong>考虑与上面相同的设定，但 $Y = 256$（即 AR 发生在脊层）。AllReduce 需要多久？同样，可以假设网内归约。</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>这让我们得以利用脊层大得离谱的带宽。脊层在 4 个 SU 之上有 51.2TB/s 带宽，即每 SU 12.8TB/s。使用 SHARP，耗时可低至 <code>2 * D * F / 12.8e12</code> 秒。</p>
+</details>
+<p><strong>问题 5 [2 路 AllGather 开销]：</strong>计算恰好跨 2 个节点、对 $B$ 字节做 AllGather 的精确开销。<em>务必计算精确开销而非近似，并同时考虑节点内与跨节点的开销。</em></p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong>在节点层面，$T_\text{comms} = B * 7 / (8 * \text{450e9}) = B / \text{514e9}$；而在节点之外，实际是 $T_\text{comms} = B * (2 - 1) / (2 * \text{400e9}) = B / \text{800e9}$。因此，真正限制我们的反而是节点层面的归约，而不是叶层！这也解释了例如 DeepSeek v3 采用 2 路数据并行的做法。</p>
+</details>
+<h2 id="rooflines-for-llm-scaling-on-gpus">GPU 上 LLM 扩展的 Roofline</h2>
+<p>现在让我们来看看前面所有铺垫所指向的目标：理解 GPU 上 LLM 扩展的 Roofline。本节与 TPU 训练章节（见<a href="training-zh.html">这里</a>）互为补充。与那里一样，这里的目标是考察不同并行策略下的总 $T_\text{math}$ 与 $T_\text{comms}$，并理解在什么情况下 $T_\text{comms} > T_\text{math}$。和之前一样，我们只考虑包含如下运算的 MLP 块：</p>
+<p>$$\text{MLP}(x) \equiv x[B, D] *_D W_\text{in}[D, F] \cdot_F W_\text{out}[F, D]$$</p>
+<p>其中 $B$ 是<strong>以 token 计</strong>的全局批大小（即 $B = \text{batch size} \cdot \text{sequence length}$）。</p>
+<p>这里我们重现上面的表格，展示 GPU 级和节点级的有效带宽：</p>
+<div class="table-wrap"><table><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%">
+<thead>
+<tr>
+<th style="text-align: center;">节点类型</th>
+<th style="text-align: center;">每节点 GPU 数</th>
+<th style="text-align: center;">GPU 出口带宽</th>
+<th style="text-align: center;">节点出口带宽</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">H100</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">450e9</td>
+<td style="text-align: center;">400e9</td>
+</tr>
+<tr>
+<td style="text-align: center;">B200</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">900e9</td>
+<td style="text-align: center;">400e9</td>
+</tr>
+<tr>
+<td style="text-align: center;">GB200 NVL72</td>
+<td style="text-align: center;">72</td>
+<td style="text-align: center;">900e9</td>
+<td style="text-align: center;">3600e9</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>注意：</strong> GPU 与节点的出口带宽共同决定了我们 LLM 的 Roofline。我们将用 $W_\text{collective}$ 一词来指代 GPU 带宽或节点带宽，具体取决于我们是在节点内部还是节点之上进行操作。</p>
+<p>让我们像对 TPU 那样，考察<strong>数据并行、张量并行、流水线并行、专家并行</strong>及其组合的计算-通信 Roofline。本节余下部分我们将聚焦 H100 的 Roofline 来做具体计算。GB200-NVL72 的总体 Roofline 相同，但由于节点出口带宽更大，有时瓶颈会出现在节点层面而非其他层面。</p>
+<h3 id="data-parallelism">数据并行</h3>
+<p>如前所述，DP 和 ZeRO 分片在反向传播中要么涉及一次权重 AllReduce，要么涉及 ReduceScatter + AllGather。由于两者成本相同，要使<em>不带网内归约</em>的纯数据并行或 FSDP 处于计算受限状态，在反向传播中，对于大小为 X 的并行轴，每层有：</p>
+<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{X \cdot C}$$</p>
+<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF}{W_\text{collective}}$$</p>
+<p>因此，要使 $T_\text{math} > T_\text{comms}$，我们需要 $B / (XC) > 1 / W_\text{collective}$，即</p>
+<p>$$\frac{B}{X} > \frac{C}{W_\text{collective}}$$</p>
+<p>其中 $W_\text{collective}$ 是 GPU 级或节点级的出口带宽，取决于我们是在节点内还是跨节点分片。于是：</p>
+<ul>
+<li><strong>节点内</strong>，只需每 GPU 的 <strong>token</strong> 批大小 &gt; $\text{990e12} / \text{450e9} = 2200$。</li>
+<li><strong>在 SU 内或 spine 层</strong>，BS &gt; $\text{990e12} / \text{400e9} = 2475$。</li>
+</ul>
+<p>这比 TPU 上的要求高不少——TPU 上三个轴全开时这个数字是 850。例如，在 16000 块 H100 上训练的 LLaMA-3 需要至少 4000 万 token 的批大小（作为参考，他们实际用的是 1600 万）。</p>
+<p>启用网内归约并使用纯数据并行时，理论上 AllReduce 带宽翻倍，可以把上述两个数字都减半。但实践中收益更接近 30%，这基本上只是弥补了我们通常难以达到标称数字这一事实。此外，由于纯数据并行很少有用武之地，这一点在实践中基本无关紧要。</p>
+<p><strong>MoE 模型：</strong> 对于混合专家（MoE）模型，若有 E 个专家、每个 token 激活 k 个专家，上式变为</p>
+<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot k \cdot BDF}{X \cdot C}$$</p>
+<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot EDF}{W_\text{collective}}$$</p>
+<p>这会把每 GPU 的 token 批大小放大 $E/k$ 倍，即</p>
+<p>$$\frac{B}{X} > \frac{E}{k} \frac{C}{W_\text{collective}}$$</p>
+<p>例如，新的 OpenAI OSS 模型取 $k=4$、$E=128$，跨节点时这个数字升到 <code>32 * 2475  = 79,200</code>，高得有些离谱。</p>
+<p><strong>X 很小时会怎样？</strong> 当我们只做例如 2 节点的数据并行时，可以享受 $(X - 1) / X$ 的缩放收益，于是有</p>
+<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{N * C}$$</p>
+<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF \cdot (X-1)}{X \cdot W_\text{collective}}$$</p>
+<p>其中 X 是节点数，$N = 8 \cdot X$。那么对于稠密模型我们有 $B / N > \alpha \cdot (X - 1) / X$，例如 $B / N > \text{1237}$，是上面数值的一半。正因如此，你会相当频繁地看到 2 路数据并行。</p>
+<p class="takeaway"><strong>要点：</strong> 在假设完美重叠和 FLOPs 利用率的前提下，数据并行和 ZeRO 分片要在 H100 上做到计算受限，需要每 GPU 约 2500 token 的批大小（B200 跨节点约需 5600 token）。对于 MoE 模型，这个数字还要乘以 $E / k$，即总参数量与激活参数量之比。当做少量数据并行时，临界批大小会下降。</p>
+<h3 id="tensor-parallelism">张量并行</h3>
+<p>张量并行需要对激活做一次 AllGather 和 ReduceScatter，我们需要将它们与 MLP 的 FLOPs 重叠。换言之，在前向传播中，我们有</p>
+<p>$$T_\text{math} = \frac{2\cdot 2 \cdot BDF}{Y \cdot C}$$</p>
+<p>$$T_\text{comms} = \frac{2\cdot 2 \cdot BD}{W_\text{collective}}$$</p>
+<p>要处于计算受限状态，就得到如下规则</p>
+<p>$$Y < \frac{F \cdot W_\text{collective}}{C}$$</p>
+<p>在节点内，这给出约 $F / 2200$；跨出节点则约为 $F / 2475$。对于 LLaMA-3 那样 $F=\text{28000}$ 的模型，这大约是 11 路 TP（向下取整约 8 路，正好是一个节点的大小）。与上面一样，当恰好跨 2 个节点时我们能获得额外 2 倍带宽，因此通常可以做 16 路张量并行（$F > 2475 \cdot (Y - 8)$），理论上最多可达 19 路模型并行。</p>
+<p class="takeaway"><strong>要点：</strong> 沿大小为 Y 的轴做张量并行、前馈维度为 F 时，一旦 $Y > F / 2475$ 就会变成通信受限，这通常把我们限制在节点内 TP，至多 2 节点 TP。</p>
+<h3 id="expert-parallelism">专家并行</h3>
+<p>如上文所述，混合专家（MoE）模型的模型权重多了 E 倍，而 FLOPs 只多了 k 倍，这让数据并行变得困难得多。我们可以通过沿专家维度分片权重来部分缓解，即 W<sub>in</sub>[E<sub>Z</sub>, D, F]。要执行 MLP 块，我们需要引入 2 次 AllToAll，把激活发送到对应的专家。</p>
+<p>如上所述，若这次 AllToAll<sub>Z-&gt;k</sub>([B, D, k]) 跨多个节点，其成本约为 $T_\text{AllToAll} = 2 \cdot B \cdot D \cdot (Z-8)/Z \min(8 * k / Z, 1)$，因此纯专家并行需要</p>
+<p>$$T_\text{math} = \frac{4 \cdot B \cdot k \cdot D \cdot F}{Z \cdot C}$$</p>
+<p>$$T_\text{comms} = \frac{4 \cdot B \cdot D \cdot (Z-8)}{W \cdot Z} \cdot \min\left(\frac{8 \cdot k}{Z}, 1\right)$$</p>
+<p>我们要么需要 $K > Z/8$ 且 $F > \alpha \cdot (Z - 8)/k$，要么需要 $Z \gg K$ 且 $F > 8 \cdot \alpha$，其中 $\alpha = C/W$。这给出了专家并行可行的两个区间：一个是少量专家并行（约 2 节点）配较小的 $F$；另一个是较大的 $F$ 配任意大的 $Z$（最高可达 E 路专家并行）。</p>
+<p>实践中两种情况都能见到：要么是少量专家并行（如 DeepSeek v3，其 F 非常小，跨节点专家并行规模较小且受限），要么是 F 很大的模型，这时可以在 TP 之外做相当规模的跨节点 EP。</p>
+<p class="takeaway"><strong>要点：</strong> 若 $F < 8 * C / W_\text{node}$，专家并行可以跨 1-2 个节点，成本与 TP 相近（略低）；若 $F > 8 * C / W_\text{node}$，则可以以相对较低的成本做大量专家并行（最高 $E$ 路）。</p>
+<h3 id="pipeline-parallelism">流水线并行</h3>
+<p>流水线并行把层拆分到不同节点上，通信成本极低，因为我们只是每隔几层发送一小批微批（microbatch）激活。历史上流水线一直受"流水线气泡"之苦，但随着新的零气泡（zero-bubble）流水线方法出现，通常可以消除气泡。</p>
+<p>流水线的总体通信成本微乎其微：设有 $N_\text{MB}$ 个微批和 $N_\text{stages}$ 个阶段，则 $T_\text{comms per hop} = 2 \cdot B \cdot D / (W \cdot N_\text{MB})$，共 $N_\text{MB} + N_\text{stages} - 2$ 跳，因此大约</p>
+<p>$$T_\text{total PP comms} = \frac{2BD}{W \cdot N_\text{MB}} \cdot (N_\text{MB} + N_\text{stages} - 2)$$</p>
+<p>$$T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}$$</p>
+<p>由于除以了 $N_\text{layers}$，这远小于其他任何成本。换句话说，从通信角度看，流水线基本是免费的。那我们为什么不干脆全用流水线呢？有几个原因：</p>
+<p>(1) <strong>代码复杂度：</strong> 流水线不像其他方法那样能优雅地融入自动并行框架（如 XLA 的 GSPMD）。因为它引入微批来隐藏流水线气泡，改变了程序的结构；而定制的零气泡流水线调度要求前向与反向传播复杂地交错，进一步加剧了这个问题。</p>
+<p>(2) <strong>流水线让数据并行和 FSDP 变得困难：</strong> 不做流水线的最大原因可能是它与 FSDP 和数据并行配合糟糕。ZeRO-3 分片尤其糟糕，因为它要求我们在每个微批上都 AllGather 权重，而每个微批只有 $B / N_\text{microbatches}$ 个 token 来摊销 AllGather 成本，根本行不通。此外，在反向传播中，<em>在最后一个微批通过某个阶段之前，我们无法对梯度做 AllReduce 或 ReduceScatter，这意味着存在大量无法重叠的通信时间。</em></p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/pipeline-bubble.png" /><figcaption>图：一个 2 阶段、2 微批的流水线示例。F 表示某阶段的前向传播，B 表示该阶段的反向传播（成本为 2 倍）。G 表示数据并行的 AllReduce，其耗时可能显著长于单个微批的时间。</figcaption></figure>
+<p>(3) <strong>流水线气泡与步间不均衡：</strong> 正如上面这个（糟糕的）流水线调度所示，朴素的流水线调度很容易出现大量气泡（即浪费的计算）。上图中，第二阶段在第 0 步空闲，第一阶段在第 2 到 3 步空闲，第二阶段在最后一步又空闲。虽然精心调度可以在一定程度上避免这些气泡，但我们通常仍会有一些气泡。此外，我们还必须在关键路径上把激活从一个阶段传到下一个阶段，这会带来额外开销：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/pipeline-transfer.png" /><figcaption>图：一个流水线示例，红色表示传输成本。它使各阶段相对错位，并增大了流水线气泡开销。</figcaption></figure>
+<p>这些问题各有变通办法，但往往实现复杂、维护困难；流水线仍是一种相对其他方法通信成本较低的技术。</p>
+<p><strong>关于延迟的提醒：</strong> 如前所述，即使消息相当大，GPU 也难以达到完整的 AllReduce 带宽。这意味着即使理论上可以把专家并行的 AllToAll 扩展到多个节点，我们可能连总带宽的 50% 都达不到。因此我们确实会尽量把 TP 或 EP 限制在较少的节点内，以最小化延迟开销。</p>
+<h3 id="examples">示例</h3>
+<p><strong>DeepSeek 是怎么做的？</strong> 作为参考，<a href="https://arxiv.org/abs/2412.19437">DeepSeek V3</a> 在 2048 块 H800 GPU 上训练，采用：</p>
+<ul>
+<li>64 路专家并行（EP），跨 8 个节点</li>
+<li>16 路流水线并行（PP）</li>
+<li>2 路 ZeRO-1 数据并行（DP）</li>
+</ul>
+<p>他们的稳态批大小为 <code>4096 * 15360 = 62,914,560</code> 个 token，即每 GPU 3 万 token。可以看到这已经相当大，但他们的模型也非常稀疏（k=8，E=256），所以需要相当大的批大小。还可以看到，64 路 EP 加 16 路 PP 总共构成 1024 路模型并行，这意味着 AllReduce 在 spine 层完成；而由于它只有 2 路，实践中我们反而获得 $2 / (2 - 1) = 2$ 倍的带宽。这也有助于降低最后的数据并行 AllReduce 与末尾流水线阶段重叠的成本。</p>
+<p><strong>LLaMA-3 是怎么做的？</strong> LLaMA-3 在 16k 块 GPU 上以 1600 万 token 的批大小训练，即每 GPU 约 1k token。他们采用：</p>
+<ul>
+<li>节点内 8 路张量并行（TP）</li>
+<li>16 路流水线并行（PP）</li>
+<li>128 路 ZeRO-1 数据并行</li>
+</ul>
+<p>这也是一个稠密模型，所以总体来说这些都相当简单。16 路 PP 把数据并行 AllReduce 的成本降低了 16 倍，帮助我们降低临界批大小。</p>
+<h3 id="tldr-of-llm-scaling-on-gpus">GPU 上 LLM 扩展的要点总结（TLDR）</h3>
+<p>让我们退后一步，总结到目前为止学到的内容：</p>
+<ul>
+<li><strong>数据并行或 FSDP（ZeRO-1/3）需要每 GPU 约 2500 token 的本地批大小</strong>，尽管理论上网内归约 + 纯 DP 能在一定程度上降低这个数字。</li>
+<li><strong>张量并行在约 8 路以内是计算受限的</strong>，但超过这个规模后带宽不足以支撑，很快就会变成通信受限。这基本把我们限制在单个 NVLink 域内（即单节点，或者使用最多 72 块 GPU 的 GB200NVL72）。</li>
+<li><strong>任何跨多节点的模型并行都能进一步降低 FSDP 的成本</strong>，所以我们常常希望混合 PP + EP + TP 来跨越多个节点、降低 FSDP 成本。</li>
+<li><strong>如果你能驾驭零气泡流水线的代码复杂度，并保持足够大的批大小以避免数据并行瓶颈，流水线并行效果很好。</strong> 流水线通常让 ZeRO-3 变得不可行（因为你需要在每个流水线阶段都 AllGather），但可以改用 ZeRO-1。</li>
+</ul>
+<p><strong>从高层看，这给了我们在 GPU 上分片大模型的一套配方：</strong></p>
+<ul>
+<li>对于相对较小的稠密模型，只要批大小足够，激进的 FSDP 效果很好，必要时可加少量流水线或张量并行。</li>
+<li>对于更大的稠密模型，1-2 节点 TP + 多节点 PP + 纯 DP 的某种组合效果很好。</li>
+<li>对于 MoE，上述规则同样适用，但我们还可以做专家并行，而且通常优先于 TP。若 $F > 8 * C / W_\text{node}$，我们可以做大量跨节点专家并行；否则大致只能做 2 节点 EP。</li>
+</ul>
+<h3 id="quiz-5-llm-rooflines">习题 5：LLM Roofline</h3>
+<p><strong>问题 1 [B200 Roofline]：</strong> B200 DGX SuperPod（<strong>不是 GB200 NVL72</strong>）节点内带宽翻倍（900GB/s 出口带宽），但横向扩展网络带宽不变（400GB/s）（<a href="https://docs.nvidia.com/dgx-superpod/reference-architecture-scalable-infrastructure-b200/latest/network-fabrics.html">来源</a>）。总 FLOPs 见上文。这会如何改变模型并行与数据并行的 Roofline？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong> 我们的 bfloat16 FLOPs/s 从 990 提升到 2250 TFLOPs，提升 2.25 倍。带宽翻倍后，节点内的 Roofline 基本不变。以 TP 为例，临界强度升到 <code>2250e12 / 900e9 = 2500</code>，因此上限变为 $Y < F / 2500$，只略高一点（而且除非节点规模增大，否则这对我们没什么帮助）。</p>
+<p>然而跨出节点后，带宽没有增加反而让我们更难做到计算受限！例如对数据并行，临界批大小升到 <code>2250e12 / 400e9 = 5625</code>，因为我们的 GPU 在相同带宽下能做多得多的 FLOPs。</p>
+<p>采用 72 GPU 节点的 GB200 SuperPod 通过增加出口带宽改变了这一点（<a href="https://docs.nvidia.com/dgx-superpod/reference-architecture-scalable-infrastructure-gb200/latest/network-fabrics.html#compute-fabric-576">来源</a>）。</p>
+</details>
+<p><strong>问题 2 [如何分片 LLaMA-3 70B]：</strong> 考虑 LLaMA-3 70B，以 bfloat16 训练，使用 Adam、优化器状态为 fp32。</p>
+<ol>
+<li>仅为存储权重和优化器状态，我们至少需要多少块 H100？</li>
+<li>假设我们想在 4096 块 H100 GPU 上训练 15T token，并达到了 45% 的 MFU（Model FLOPs Utilization，模型 FLOPs 利用率）。训练需要多长时间？</li>
+<li>LLaMA-3 70B 的 <code>F = 28,672</code>，训练批大小约 400 万 token。在不陷入通信受限的前提下，我们最多能做多少路模型并行？在此基础上加纯 DP，能否在 4k 块芯片上保持计算受限地训练 LLaMA-3？ZeRO-3 呢？加上 8 路流水线呢？<em>注意：同时考虑通信成本与 GPU 显存占用。</em></li>
+</ol>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<ol>
+<li>权重需要 2 字节，优化器状态需要 8 字节，所以至少 700GB。每块 GPU 有 80GB HBM，因此最少需要 9 块 GPU，即（向上取整）至少 2 个 8xH100 节点。这样训练会遥遥无期，而且也存不下梯度检查点，但这给出了一个下界。</li>
+<li>总共需要 <code>6 * 70e9 * 15e12 = 6.3e24 bf16 FLOPs</code>。每块 GPU 可提供 <code>990e12</code> FLOPs，因此在 45% MFU 下我们能达到 1.8e18 FLOPs/s。于是整个训练需要 3.5e6 秒，即 40 天。</li>
+<li>节点内带宽为 450GB/s，所以上限约为 <code>F / 2200 = 28672 / 2200 = 13.0</code>。由于这不跨 2 个节点，实际上意味着我们最多做到 8 路模型并行。</li>
+<li>这就需要 512 路 DP。首先看显存够不够。由于模型只做了 8 路分片，这意味着 <code>700GB / 8 = 87.5GB / GPU</code>，放不下，所以不行！</li>
+<li>采用 ZeRO-3 加 8 路 TP，就是 512 路 ZeRO-3。由于我们对一切都做了激进分片，显存不会有问题。每 GPU 批大小为 <code>4e6 / 4096 = 976</code>。这相当低，远低于 DP 或 ZeRO-3 所需的约 2,475 token。所以不行。</li>
+<li>加上 8 路流水线后，每个模型并行分片现在跨 8 个节点。如前所见，这把叶层 AllGather 的成本降低了 8 倍，因此那里的总体 AllReduce/AllGather 带宽从 400GB/s 变为 <code>8 * 400GB/s = 3200GB/s</code>。此时 Roofline 为 <code>990e12 / 3200e9 = 309</code>，应该没问题了！我们只需高效地实现流水线。</li>
+</ol>
+</details>
+<p><strong>问题 3 [Megatron-LM 超参数]：</strong> 考虑 <a href="https://github.com/NVIDIA/Megatron-LM">Megatron-LM 仓库</a>中这张展示其高 MFU 数字的图。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/megatron-hparams.png" /></figure>
+<p>注意他们的序列长度处处都是 4096。对于 16B、70B 和 314B 模型，每 GPU 的 token 批大小是多少？假设数据并行是最外层的轴、并假设 bfloat16 归约，判断每个配置在理论上是计算受限还是通信受限，以及是否存在更优的配置？</p>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>答案：</strong> 先算每 GPU 的批大小。</p>
+<ul>
+<li><strong>16B</strong>：每 GPU <code>192 * 4096 / 192 = 4096</code> token</li>
+<li><strong>70B</strong>：每 GPU <code>384 * 4096 / 768 = 2048</code> token</li>
+<li><strong>314B</strong>：每 GPU <code>1536 * 4096 / 3072 = 2048</code> token</li>
+</ul>
+<p>这意味着除第一个外，其余都在每批 2k token 左右徘徊，恰好接近我们为 FSDP 算出的临界阈值。我们此前基于 spine 层归约算出的界限是每 GPU 2,475 token，这里大致适用。不过对 70B 和 314B，由于分别有 16 路和 64 路模型（PP + TP）分片，spine 层的吞吐量分别提高 2 倍和 8 倍，这意味着它们分别在约 1k 和 300 token/步时就应处于计算受限。</p>
+</details>
+<h2 id="acknowledgements-and-further-reading">致谢与延伸阅读</h2>
+<p>本章大量得益于许多资深 GPU 专家的帮助，包括：</p>
+<ul>
+<li>Adam Paszke，帮助解释了 GPU 上 kernel 编程的实际情况。</li>
+<li>Swapnil Patil，最先向我讲解 GPU 网络的工作方式。</li>
+<li>Stas Bekman，指出 GPU 的实测表现往往与宣称的规格不同。</li>
+<li>Reiner Pope，帮助厘清了 GPU 与 TPU 在硬件层面的对比。</li>
+<li>Frédéric Bastien，对芯片层面的内容给出了详细反馈。</li>
+<li>Nouamane Tazi，其在 GPU 上训练 LLM 的经验帮助改进了 Roofline 一节。</li>
+<li>Sanford Miller，帮助我理解 GPU 如何组网，以及 NVIDIA 的规格与现场实际部署之间的差异。</li>
+</ul>
+<p>关于 GPU 有很多优秀的阅读材料，我最喜欢的一些包括：</p>
+<ul>
+<li><a href="https://semianalysis.com/2025/06/23/nvidia-tensor-core-evolution-from-volta-to-blackwell/">SemiAnalysis：NVIDIA Tensor Core 演进史</a>：一篇精彩的文章，讲述 GPU 如何从视频游戏引擎演变为 ML 加速器。</li>
+<li><a href="https://semianalysis.com/2024/04/10/nvidia-blackwell-perf-tco-analysis/">SemiAnalysis 对 Blackwell 性能的分析</a>：想了解下一代 NVIDIA GPU 值得一读。</li>
+<li><a href="https://docs.nvidia.com/dgx-superpod-reference-architecture-dgx-h100.pdf">H100 DGX SuperPod 参考架构</a>：关于大型 GPU 集群如何组网的枯燥但有用的读物。<a href="https://docs.nvidia.com/dgx-superpod/reference-architecture-scalable-infrastructure-gb200/latest/network-fabrics.html#compute-fabric-576">这里</a>是一份关于 GB200 系统的类似文档。</li>
+<li><a href="https://hc34.hotchips.org/assets/program/conference/day2/Network%20and%20Switches/NVSwitch%20HotChips%202022%20r5.pdf">Hot Chips 上关于 NVLink Switch 的演讲</a>：关于 NVLink 与 NCCL 集合通信的有趣读物，尤其包括网内归约。</li>
+<li><a href="https://arxiv.org/pdf/2412.19437">DeepSeek-V3 技术报告</a>：一份大型半开放 LLM 训练报告的优秀范例，描述了他们如何选择分片方案。</li>
+<li><a href="https://siboehm.com/articles/22/CUDA-MMM">如何优化 CUDA 矩阵乘法</a>：一篇很棒的博客，讲述如何用 CUDA Core 实现高效矩阵乘法，并着眼于 GPU 上的缓存一致性。</li>
+<li><a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">HuggingFace Ultra-Scale Playbook</a>：GPU 上 LLM 并行的指南，本章部分灵感来源于此。</li>
+<li><a href="https://horace.io/brrr_intro.html">从第一性原理让深度学习 Go Brrrr（Making Deep Learning Go Brrrr From First Principles）</a>：更侧重 GPU 与 PyTorch 的 LLM Roofline 与性能工程教程。</li>
+<li><a href="https://cvw.cac.cornell.edu/gpu-architecture">Cornell《理解 GPU 架构》网站</a>：与本书类似的指南，更具体地对比 GPU 与 CPU 的内部结构。</li>
+</ul>
+<h2 id="appendix-a-how-does-this-change-with-gb200">附录 A：GB200 会带来哪些变化？</h2>
+<p>Blackwell 引入了一系列重大网络变化，包括 NVLink 5，其总 NVLink 带宽翻倍（900GB/s）。B200 仍像 H100 一样采用 8 GPU 节点，但 GB200 系统（将 B200 GPU 与 Grace CPU 组合）引入了大得多的 NVLink 域（NVL72 中为 72 块 GPU，理论上最多 576 块）。更大的 NVLink 域也有效提高了节点出口带宽，从而降低了节点层面之上的集合通信成本。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/b200-node.png" /><figcaption>图：展示 GB200 NVL72 单元如何构成的示意图，包含 18 台交换机和 72 块 GPU。</figcaption></figure>
+<p>节点内，带宽从 450GB/s 提升到 900GB/s 并没有带来太大差别，因为每块 GPU 的总 FLOPs/s 也翻倍了。我们的 Roofline 基本不变，不过由于 NVLink 带宽好得多，专家并行变得更容易。</p>
+<p>跨出节点后，变化更大。下面是来自<a href="https://docs.nvidia.com/dgx-superpod/reference-architecture-scalable-infrastructure-gb200/latest/network-fabrics.html#compute-fabric-576">这里</a>的 SuperPod 示意图。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/gb200-superpod.png" /><figcaption>图：一个包含 576 块 GPU 的 GB200 DGX SuperPod 示意图。</figcaption></figure>
+<p>可以看到，每节点出口带宽升至 <code>4 * 18 * 400 / 8 = 3.6TB/s</code>，高于 H100 的 400GB/s。由于每芯片 FLOPs 也翻倍，这把有效的跨节点 Roofline 改善了约 4 倍。现在我们可能开始要担心瓶颈是否出现在节点层面，而非横向扩展层面。</p>
+<p><strong>Grace Hopper：</strong> NVIDIA 还销售 GH200 和 GB200 系统，将若干 GPU 与一颗 Grace CPU 配对。例如，GH200 含 1 块 H200 和 1 颗 Grace CPU，而 GB200 系统含 2 块 B200 和 1 颗 Grace CPU。这种系统的一个优势是 CPU 通过全带宽 NVLink 连接（称为 NVLink C2C）与 GPU 相连，因此 CPU 到 GPU 的带宽非常高，便于把参数卸载到主机 RAM。换句话说，在 GH200 上，访问主机内存的带宽与访问另一块 GPU 的 HBM 相同（在 GB200 上至多为其一半）。</p>
+<h2 id="appendix-b-more-networking-details">附录 B：更多网络细节</h2>
+<p>下面是一台 NVLink 4 交换机的示意图。共有 64 个 NVLink4 端口（每个使用 2 条物理通道），以及一个处理通道间交换的大型交叉开关（crossbar）。相比之下，TPU 使用带反射镜的光交换机，可以动态重配置。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/nvlink4.png" /><figcaption>图：单个 NVLink4 交换机的底层视图。</figcaption></figure>
+<p>在每一层，我们都可能受限于可用链路带宽或交换机总带宽。</p>
+<ul>
+<li><strong>节点层：</strong> 节点层面有 4 * 1.6TB/s = 6.4TB/s 的 NVSwitch 带宽，但 8 块 GPU 每块只能向交换机输出 450GB/s，意味着节点内实际峰值带宽为 450e9 * 8 = 3.6TB/s（全双工）。</li>
+<li><strong>SU/leaf 层：</strong> SU 层面有 8 台交换机以全互连方式连接 32 个节点，每节点 1x400 Gbps Infiniband。这给出 8 * 32 * 400 / 8 = 12.8TB/s 的节点出口带宽，而交换机层面有 8 * 1.6TB/s = 12.8TB/s，两者恰好一致。</li>
+<li><strong>Spine 层：</strong> spine 层面有 16 台交换机以 2x400 Gbps 链路连接 32 台 leaf 交换机，因此出口带宽为 32 * 16 * 400 * 2 / 8 = 51.2TB/s。与 leaf 交换机不同，spine 交换机的全部 64 个端口都朝下，因此每台交换机可承载 64 * 400 / 8 = 3.2TB/s 的流量，交换机层面共 16 * 3.2TB/s = 51.2TB/s，再次精确吻合。</li>
+</ul>
+<p>折算到每块 GPU，节点层有 450GB/s 的 GPU 到 GPU 带宽，SU 层和 spine 层则各有 50GB/s。</p>
+<p><strong>GPU 实测 AR 带宽：</strong></p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/gpu-all-reduce-bw.png" /><figcaption>图：8xH100 集群上的 AllReduce 带宽（节点内，SHARP 关闭）。</figcaption></figure>
+<p>TPU v5p 带宽（1 个轴）：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/tpu-all-reduce-bw.png" /><figcaption>图：TPU v5p 4x4x4 集群上的 AllReduce 带宽（沿一个轴）。</figcaption></figure>
+<p>AllGather 带宽如下：</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/gpu-all-gather-bw.png" /><figcaption>图：8xH100 集群上的 AllGather 带宽（节点内）。</figcaption></figure>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/tpu-all-gather-bw.png" /><figcaption>图：TPU v5e 8x16 集群上的 AllGather 带宽（沿一个轴）。</figcaption></figure>
+<p><strong>关于 AllToAll 成本的更多讨论：</strong></p>
+<p>这里我们可以把近似式 $\min(K / Z, 1) * (Z - 1) / Z$ 与真实值 $(1 - ((Z - 1) / Z) ** K) * (Z - 1) / Z$ 作比较。除了在 $Z$ 较小时，两者都很接近。</p>
+<figure class="l-body-outset"><img alt="" src="assets/gpu/all-to-all-approx.png" /><figcaption>图：随着分片数增加，不规则（ragged）AllToAll 的近似成本与真实成本的对比。</figcaption></figure>
+<div class="footnote">
+<hr />
+<ol>
+<li id="fn:1">
+<p>GPU 的 Tensor Core 是 SM 中的矩阵乘法子单元，而 TPU 的 TensorCore 是包含 MXU、VPU 及其他组件的总括单元。&#160;<a class="footnote-backref" href="#fnref:1" title="Jump back to footnote 1 in the text">&#8617;</a></p>
+</li>
+<li id="fn:2">
+<p>NVIDIA 对此没有一个好名字，所以我们只是在几个糟糕选项中选了最好的一个。Warp Scheduler 主要是向一组 CUDA core 派发工作的单元，但我们在这里用它指代控制单元及其控制的那组核心。&#160;<a class="footnote-backref" href="#fnref:2" title="Jump back to footnote 2 in the text">&#8617;</a></p>
+</li>
+<li id="fn:3">
+<p>尽管 SM 相互独立，但由于它们共享容量有限的 L2 缓存，为了峰值性能往往被迫协同工作。&#160;<a class="footnote-backref" href="#fnref:3" title="Jump back to footnote 3 in the text">&#8617;</a></p>
+</li>
+<li id="fn:8">
+<p>被调度到给定 SM 上的 warp 称为"驻留"（resident）。&#160;<a class="footnote-backref" href="#fnref:8" title="Jump back to footnote 4 in the text">&#8617;</a></p>
+</li>
+<li id="fn:11">
+<p>虽然 NVIDIA 推出过 B100 这一代产品，但它们只短暂销售和生产过，据称是因为设计缺陷使其无法接近宣称的规格运行。由于发热和功耗问题，它们在不降频的情况下难以达到峰值 FLOPs。&#160;<a class="footnote-backref" href="#fnref:11" title="Jump back to footnote 5 in the text">&#8617;</a></p>
+</li>
+<li id="fn:12">
+<p>在深度学习热潮之前，GPU（"Graphics Processing Units"，图形处理器）做的确实是图形——主要服务于视频游戏。视频游戏用数百万个小三角形表示物体，游戏把这些三角形渲染（或称"光栅化"）成 2D 图像，每秒 30-60 次地显示在屏幕上（这个频率称为帧率）。光栅化需要把这些三角形投影到相机的坐标系中，并计算哪些三角形覆盖哪些像素，每秒数十亿次。可以想象，这非常昂贵，而这还只是开始。接下来还要为每个像素着色，把与光线相交的若干个半透明三角形的颜色混合起来。GPU 被设计为极快地执行这些操作，同时兼顾通用性：你需要同时运行许多不同的 GPU 工作负载（称为"shader"，着色器），没有任何单一操作占主导。因此，面向消费级图形的 GPU 也能做矩阵乘法，但那不是它们的主要功能。&#160;<a class="footnote-backref" href="#fnref:12" title="Jump back to footnote 6 in the text">&#8617;</a></p>
+</li>
+<li id="fn:13">
+<p>node（节点）一词含义过载，可以指两件事：NVLink 域，即通过 NVLink 互连全连接的一组 GPU；或连接到同一 CPU 主机的一组 GPU。在 B200 之前两者通常一致，但在 GB200 NVL72 中，NVLink 域有 72 块 GPU，而每台主机只连接 4 块 GPU。本书中 node 指 NVLink 域，但这一用法存在争议。&#160;<a class="footnote-backref" href="#fnref:13" title="Jump back to footnote 7 in the text">&#8617;</a></p>
+</li>
+<li id="fn:14">
+<p>有人向我这样描述 NVLink：它像是一条强化版 PCIe 连接，延迟和协议开销都很低，但并非为可扩展性/容错而设计；而 InfiniBand 更像以太网，为更大的有损网络而设计。&#160;<a class="footnote-backref" href="#fnref:14" title="Jump back to footnote 8 in the text">&#8617;</a></p>
+</li>
+<li id="fn:15">
+<p>这里的全双工指每个方向 25GB/s，两个方向相互独立。链路上总共可传 50GB/s，但每个方向至多 25GB/s。&#160;<a class="footnote-backref" href="#fnref:15" title="Jump back to footnote 9 in the text">&#8617;</a></p>
+</li>
+<li id="fn:16">
+<p>例如，Meta 训练 LLaMA-3 所用的数据中心网络就与这里的描述大不相同：它使用以太网、三层交换结构，且顶层交换机超额订阅。&#160;<a class="footnote-backref" href="#fnref:16" title="Jump back to footnote 10 in the text">&#8617;</a></p>
+</li>
+<li id="fn:17">
+<p>也可以这样想：每块 GPU 把自己大小为 $\text{bytes} / N$ 的分块发给其余 $N - 1$ 块 GPU，总通信量为 $(N - 1) * N * bytes / N$ 字节，得到相同的答案。&#160;<a class="footnote-backref" href="#fnref:17" title="Jump back to footnote 11 in the text">&#8617;</a></p>
+</li>
+<li id="fn:18">
+<p>真实成本其实是</p>
+<p>$$(1 - \left(\frac{Z - 1}{Z}\right)^K) \cdot \frac{Z - 1}{Z}$$</p>
+<p>即 $K$ 次掷骰子中不同结果的期望数量，但它与所给近似非常接近。详见附录。&#160;<a class="footnote-backref" href="#fnref:18" title="Jump back to footnote 12 in the text">&#8617;</a></p>
+</li>
+<li id="fn:6">
+<p>NVIDIA 不公开太多 TC 硬件细节，所以这更多是猜测而非确凿事实——当然，它也没有说明 TC 是如何实现的。我们知道 V100 每 TC 每周期可执行 256 FLOPs，A100 为 512，H100 为 1024；B200 的细节虽未公布，但似乎很可能约为 2048 FLOPs/TC/周期，因为 <code>2250e12 / (148 * 4 * 1.86e9)</code> 约为 2048。更多细节可在<a href='https://forums.developer.nvidia.com/t/how-to-calculate-the-tensor-core-fp16-performance-of-h100/244727'>这里</a>确认。&#160;<a class="footnote-backref" href="#fnref:6" title="Jump back to footnote 13 in the text">&#8617;</a></p>
+</li>
+<li id="fn:7">
+<p>在 Ampere 中，Tensor Core 可以由单个 warp 喂数据；在 Hopper 中需要整个 SM（warpgroup）；在 Blackwell 中则由 2 个 SM 喂数据。Blackwell 中的矩阵乘法也变得如此之大，以至于参数（特别是累加器）已放不进寄存器内存/SMEM，因此 Blackwell 增加了 TMEM 来解决这个问题。&#160;<a class="footnote-backref" href="#fnref:7" title="Jump back to footnote 14 in the text">&#8617;</a></p>
+</li>
+<li id="fn:10">
+<p>L2 缓存由所有 SM 共享这一事实，实际上迫使程序员以相当协调的方式运行各个 SM，尽管它们在原理上是独立单元。&#160;<a class="footnote-backref" href="#fnref:10" title="Jump back to footnote 15 in the text">&#8617;</a></p>
+</li>
+<li id="fn:4">
+<p>较新的 GPU 支持 FMA（Fused-Multiply Add，融合乘加）指令，严格来说每周期执行两个 FLOP，NVIDIA 毫不客气地利用这一点把标称规格翻倍。&#160;<a class="footnote-backref" href="#fnref:4" title="Jump back to footnote 16 in the text">&#8617;</a></p>
+</li>
+<li id="fn:5">
+<p>历史上，在 Tensor Core 出现之前，CUDA core 是 GPU 的主要组件，用于渲染，包括光线-三角形求交和着色。在今天的游戏 GPU 上，它们仍承担大部分渲染工作，而 TensorCore 用于升采样（DLSS），让 GPU 以较低分辨率渲染（像素更少 = 工作量更小），再用 ML 进行上采样。&#160;<a class="footnote-backref" href="#fnref:5" title="Jump back to footnote 17 in the text">&#8617;</a></p>
+</li>
+<li id="fn:9">
+<p>严格来说，L2 缓存一分为二，因此在 H100 上一半的 SM 各自可访问 25MB。两半之间有一条链路相连，但带宽较低。&#160;<a class="footnote-backref" href="#fnref:9" title="Jump back to footnote 18 in the text">&#8617;</a></p>
+</li>
+</ol>
+</div><nav class="pager"><a class="prev" href="conclusion-zh.html"><span class="pager-dir">上一章 · 第 11 部分</span><span class="pager-title">结语与延伸阅读</span></a><a class="next disabled"></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/gpus">《How to Scale Your Model》第 12 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>

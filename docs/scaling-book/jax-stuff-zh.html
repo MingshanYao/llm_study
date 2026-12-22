@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>用 JAX 为 TPU 编程 · 如何扩展你的模型</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']],
+         tags: 'none', processEscapes: true },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+  chtml: { scale: 0.95 }
+};
+</script>
+<!-- Pinned CDN versions + SRI: do not bump or drop integrity attrs. -->
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous" async></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<style>
+/* Distill-style grid: text / middle / page tiers. CJK font stack appended. */
+:root {
+  --ink: rgba(0,0,0,.8); --ink-strong: rgba(0,0,0,.9); --ink-soft: rgba(0,0,0,.6);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.05); --link: #004276;
+  --gray-light: rgb(185,185,185); --gray-lightest: rgb(245,245,245);
+  --takeaway: #d2e7fd; --announce: #fdf8d2;
+  --body-w: 100%; --outset-w: 100%; --page-w: 100%;
+  --bar-h: 48px;
+}
+@media (min-width: 768px)  { :root { --body-w: 472px; --outset-w: 594px; --page-w: 716px; } }
+@media (min-width: 1000px) { :root { --body-w: 512px; --outset-w: 644px; --page-w: 776px; } }
+@media (min-width: 1180px) { :root { --body-w: 704px; --outset-w: 888px; --page-w: 1072px; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 20px); scrollbar-color: #c9c9c9 var(--gray-lightest); scrollbar-width: thin; }
+body { margin: 0; background: #fff; color: var(--ink); font-size: 16px; line-height: 1.7; padding-top: var(--bar-h);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--gray-lightest); }
+::-webkit-scrollbar-thumb { background: #c9c9c9; border-radius: 6px; border: 2px solid var(--gray-lightest); }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+/* book top bar */
+.book-bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 70;
+  background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: .88rem; }
+.book-bar .book-title { font-weight: 700; color: var(--ink-strong); text-decoration: none; white-space: nowrap; }
+.book-bar .book-title:hover { color: var(--link); }
+.book-bar .bar-part { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.book-bar .bar-nav { display: flex; gap: 6px; margin-left: auto; }
+.book-bar .bar-nav a { color: var(--link); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; white-space: nowrap; background: #fff; }
+.book-bar .bar-nav a:hover { background: var(--gray-lightest); }
+.book-bar .bar-nav a.disabled { color: var(--gray-light); pointer-events: none; }
+@media (max-width: 767px) { .book-bar .bar-part { display: none; } .book-bar { padding: 0 10px; gap: 8px; } .book-bar .book-title { font-size: .82rem; } }
+/* title block */
+.title-block { padding: 2rem 0 1.5rem; }
+@media (min-width: 768px) { .title-block { padding: 3.5rem 0 1.5rem; } }
+.title-inner { max-width: var(--page-w); margin: 0 auto; padding: 0 16px; }
+.part-label { text-align: center; font-size: .95rem; letter-spacing: .12em; color: var(--link); font-weight: 600; margin: 0 0 .6rem; text-transform: uppercase; }
+.title-inner h1 { font-size: 32px; font-weight: 700; line-height: 1.2em; margin: 0 0 .8rem; text-align: center; color: var(--ink-strong); }
+@media (min-width: 768px) { .title-inner h1 { font-size: 44px; line-height: 1.15em; } }
+.title-inner .subtitle { font-weight: 300; font-size: 1.05rem; line-height: 1.6em; text-align: center; margin: 0; color: rgba(0,0,0,.72); }
+.byline { max-width: var(--page-w); margin: 1.6rem auto 0; padding: 0 16px; font-size: .88rem; color: var(--ink-soft); }
+.byline-grid { display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; justify-content: center; text-align: center; }
+.byline h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 .3rem; color: var(--ink-soft); }
+.byline p { margin: 0; line-height: 1.6; }
+.byline a { color: var(--link); text-decoration: none; }
+.article-rule { border-bottom: 1px solid var(--line); max-width: var(--page-w); margin: 1.6rem auto 0; }
+/* article */
+main.l-body { max-width: var(--body-w); margin: 0 auto; padding: 2rem 16px 60px; font-size: 16px; }
+@media (min-width: 1024px) { main.l-body { font-size: 1.06rem; line-height: 1.7em; } }
+figure { position: relative; margin: 1.5em 0 2.5em; }
+figure.l-body-outset, .widget-frame { width: min(var(--outset-w), calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+figure.l-body-outset { margin: 1.5em auto 2.5em; }
+figure img { width: 100%; height: auto; display: block; }
+figure img.img-small { max-width: 480px; margin: 0 auto; }
+figcaption { color: var(--ink-soft); font-size: 12px; line-height: 1.5em; margin-top: .6em; }
+@media (min-width: 1024px) { figcaption { font-size: 13px; } }
+.widget-frame { margin: 1.5em auto 2.5em; }
+.widget-frame iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+img { max-width: 100%; height: auto; }
+main h2 { font-size: 24px; font-weight: 600; line-height: 1.25em; color: var(--ink-strong); margin: 2rem 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+@media (min-width: 1024px) { main h2 { font-size: 34px; } }
+main h3 { font-size: 18px; font-weight: 700; line-height: 1.4em; color: var(--ink-strong); margin: 2em 0 1em; }
+@media (min-width: 1024px) { main h3 { font-size: 20px; } }
+main h4 { font-size: 15px; font-weight: 600; letter-spacing: .03em; color: var(--ink-strong); margin: 1.5em 0 .75em; }
+main p { margin: 0 0 1em; }
+main a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.4); }
+main a:hover { border-bottom-color: rgba(0,0,0,.8); }
+main ul, main ol { padding-left: 24px; margin: 0 0 1em; }
+main li { margin-bottom: .25em; }
+blockquote { border-left: 2px solid rgba(0,0,0,.2); padding-left: 2em; margin: 0 0 1em; font-style: italic; color: var(--ink-soft); }
+code { font-family: "SF Mono", SFMono-Regular, Consolas, Menlo, monospace; font-size: .85em; background: #f6f8fa; padding: .15em .4em; border-radius: 4px; color: #24292f; }
+pre { background: #f6f8fa; border: 1px solid rgba(0,0,0,.06); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 20px; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 12px; }
+/* tables */
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 15px; border-bottom: 1px solid rgba(0,0,0,.2); }
+th, td { padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; text-wrap: pretty; }
+td strong { white-space: nowrap; }
+@media (max-width: 767px) { .table-wrap table { min-width: 560px; } .table-wrap table.cols-8 { min-width: 760px; } }
+.table-wrap:has(table.cols-8) { position: relative; width: min(var(--outset-w), calc(100vw - 32px)); left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .table-wrap:has(table.cols-8) { width: calc(100vw - 24px); } }
+thead { border-bottom: 1px solid rgba(0,0,0,.05); }
+th { border-bottom: 1px solid rgba(0,0,0,.2); font-weight: 600; padding-bottom: .5em; }
+td { border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: none; }
+hr { border: none; border-bottom: 1px solid var(--line); margin: 60px 0; }
+mjx-container { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+mjx-container[display="true"] { margin: 1.2em 0 !important; }
+/* takeaway / announce / answer boxes (mirrors original al-folio distill styles) */
+.takeaway { background-color: var(--takeaway); padding: 12px 14px; border-radius: 5px; }
+.announce { background-color: var(--announce); padding: 12px 14px; border-radius: 5px; font-weight: 400; }
+details.answer-box { border: 1px solid var(--line); border-radius: 6px; margin: 1em 0; background: #fafbfc; }
+details.answer-box summary { padding: 10px 14px; cursor: pointer; user-select: none; font-weight: 600; font-size: .95em; color: var(--link); }
+details.answer-box[open] summary { border-bottom: 1px solid var(--line); }
+details.answer-box > *:not(summary) { margin-left: 14px; margin-right: 14px; }
+details.answer-box > p:first-of-type { margin-top: 12px; }
+h3.next-section, .next-section { padding: 15px; border-radius: 5px; border: 1px dashed rgba(0,0,0,.35); font-size: 1.05em; }
+/* footnotes + citations + references */
+sup.cite-ref { font-size: .72em; line-height: 0; }
+sup.cite-ref a { border-bottom: none; color: var(--link); }
+.footnote { font-size: .88em; color: rgba(0,0,0,.72); border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; }
+.footnote hr { display: none; }
+.footnote ol { padding-left: 20px; }
+.footnote li { margin-bottom: .6em; }
+.footnote .reversefootnote { border-bottom: none; margin-left: .3em; }
+ol.references { font-size: .9em; padding-left: 22px; }
+ol.references li { margin-bottom: .5em; }
+ol.references a { word-break: break-all; }
+/* note boxes + sidenotes */
+.note-box { background: #f6f8fa; border-left: 4px solid #444; padding: 1rem; margin: 1rem 0; border-radius: 6px; display: inline-block; max-width: 100%; }
+.note-box-title { margin: 0; color: #444; font-weight: 600; font-size: 1em; }
+.note-box-content { margin-top: .5rem; color: #24292f; font-size: .9em; line-height: 1.5em; }
+.sidenote { font-size: 12px; color: var(--ink-soft); line-height: 1.5em; }
+@media (min-width: 1024px) { .sidenote { font-size: 13px; } }
+/* pager */
+.pager { display: flex; gap: 12px; margin: 3rem 0 0; }
+.pager a { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; text-decoration: none; color: var(--ink); background: #fafbfc; }
+.pager a:hover { background: var(--gray-lightest); border-color: rgba(0,0,0,.25); }
+.pager .pager-dir { display: block; font-size: .78rem; color: var(--ink-soft); margin-bottom: 4px; }
+.pager .pager-title { font-weight: 600; color: var(--link); font-size: .95rem; line-height: 1.4; }
+.pager a.next { text-align: right; }
+.pager a.disabled { visibility: hidden; }
+@media (max-width: 767px) { .pager { flex-direction: column; } .pager a.next { text-align: left; } }
+/* attribution + footer */
+.attribution { width: min(var(--body-w), calc(100vw - 32px)); margin: 24px auto 0; padding: 1rem 1.2rem; background: #f6f8fa; border-left: 4px solid #444; border-radius: 6px; font-size: .88rem; line-height: 1.7; color: rgba(0,0,0,.72); }
+.attribution a { color: var(--link); }
+footer { border-top: 1px solid var(--line); background: #fafafa; padding: 32px 24px 48px; font-size: .85rem; color: rgb(107,114,128); }
+footer .foot-inner { max-width: var(--body-w); margin: 0 auto; line-height: 1.8; }
+footer a { color: var(--link); text-decoration: none; border-bottom: 1px solid rgba(0,0,0,.25); }
+/* collapsible toc */
+#toc { position: fixed; top: var(--bar-h); left: 0; width: 300px; height: calc(100vh - var(--bar-h)); overflow-y: auto; background: #fff; padding: 24px 22px 40px; font-size: 13px; z-index: 50; transition: transform .25s ease; scrollbar-width: none; border-right: 1px solid var(--line-soft); }
+#toc::-webkit-scrollbar { display: none; }
+#toc .toc-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 15px; }
+#toc .toc-title { font-weight: bold; font-size: 1.2em; color: #333; }
+#toc-collapse { display: none; border: none; background: none; color: rgba(0,0,0,.45); border-radius: 6px; width: 26px; height: 26px; font-size: 1rem; cursor: pointer; }
+#toc-collapse:hover { background: #f3f4f6; color: rgba(0,0,0,.8); }
+#toc ul { list-style: none; margin: 0 0 6px; padding-left: 0; }
+#toc ul ul { padding-left: 1em; }
+#toc li { margin-bottom: .25em; }
+#toc a { display: block; padding: 2px 0; color: rgba(0,0,0,.8); border-bottom: none; text-decoration: none; line-height: 1.5; }
+#toc a[data-level="2"] { font-size: 13px; font-weight: 600; }
+#toc a[data-level="3"] { font-size: 12.5px; color: rgba(0,0,0,.7); }
+#toc a[data-level="4"] { font-size: 12px; color: rgba(0,0,0,.55); }
+#toc a:hover { text-decoration: underline solid rgba(0,0,0,.6); text-underline-offset: 3px; }
+#toc a.active { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; color: rgba(0,0,0,.9); }
+#toc .book-toc-title { font-weight: bold; font-size: .95em; color: #333; margin: 0 0 8px; }
+#toc ol.book-toc { list-style: none; margin: 0 0 18px; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+#toc ol.book-toc li { margin-bottom: .3em; }
+#toc ol.book-toc a { font-size: 12.5px; color: rgba(0,0,0,.72); }
+#toc ol.book-toc a.current { font-weight: 700; color: var(--link); }
+#toc-toggle { display: none; position: fixed; top: calc(var(--bar-h) + 12px); left: 12px; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.1); color: var(--ink); }
+@media (min-width: 1360px) {
+  body { padding-left: 300px; transition: padding-left .25s ease; }
+  #toc-collapse { display: block; }
+  body.toc-collapsed { padding-left: 0; }
+  body.toc-collapsed #toc { transform: translateX(-100%); box-shadow: none; }
+  body.toc-collapsed #toc-toggle { display: block; }
+}
+@media (max-width: 1359px) {
+  #toc { transform: translateX(-100%); box-shadow: 4px 0 16px rgba(0,0,0,.08); border-right: 1px solid var(--line); }
+  #toc.open { transform: translateX(0); }
+  #toc-toggle { display: block; }
+}
+@media (max-width: 767px) {
+  body { font-size: 15px; }
+  main.l-body { padding: 1.5rem 12px 60px; font-size: 15px; }
+  figure.l-body-outset, .widget-frame { width: calc(100vw - 24px); }
+  .title-inner h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<header class="book-bar"><a class="book-title" href="index-zh.html">如何扩展你的模型</a><span class="bar-part">第 10 部分 · 用 JAX 为 TPU 编程</span><span class="bar-nav"><a href="profiling-zh.html">← 上一章</a><a href="conclusion-zh.html">下一章 →</a></span></header>
+<button id="toc-toggle" aria-label="打开目录">☰ 目录</button>
+<nav id="toc" aria-label="目录">
+  <div class="toc-head">
+    <div class="toc-title">目录</div>
+    <button id="toc-collapse" aria-label="收起目录" title="收起目录">«</button>
+  </div>
+  <div class="book-toc-title">全书章节</div>
+  <ol class="book-toc"><li><a href="index-zh.html">第 0 部分 · 引言</a></li><li><a href="roofline-zh.html">第 1 部分 · Roofline 简介</a></li><li><a href="tpus-zh.html">第 2 部分 · TPU 全解</a></li><li><a href="sharding-zh.html">第 3 部分 · 分片矩阵乘法</a></li><li><a href="transformers-zh.html">第 4 部分 · Transformer 数学</a></li><li><a href="training-zh.html">第 5 部分 · 训练并行化</a></li><li><a href="applied-training-zh.html">第 6 部分 · 训练 LLaMA 3</a></li><li><a href="inference-zh.html">第 7 部分 · 推理全解</a></li><li><a href="applied-inference-zh.html">第 8 部分 · 服务 LLaMA 3</a></li><li><a href="profiling-zh.html">第 9 部分 · 性能剖析</a></li><li><a href="jax-stuff-zh.html" class="current">第 10 部分 · JAX 编程</a></li><li><a href="conclusion-zh.html">第 11 部分 · 结语</a></li><li><a href="gpus-zh.html">第 12 部分 · GPU 全解</a></li></ol>
+  <div class="book-toc-title">本章目录</div>
+  <ul><li><a href="#how-does-parallelism-work-in-jax" data-level="2">JAX 中的并行是如何工作的？</a></li><li><a href="#worked-problems" data-level="2">实战题</a><ul><li><a href="#thats-all-for-part-10-thats-basically-it-for-final-conclusions-and-further-reading-click-here" data-level="3">第 10 部分到此结束。基本就是这些了！要看最终结论与延伸阅读，请点击这里。</a></li></ul></li></ul>
+</nav>
+
+<header class="title-block"><div class="title-inner"><p class="part-label">第 10 部分 · JAX 编程</p><h1>用 JAX 为 TPU 编程</h1><p class="subtitle">JAX 提供了一组神奇的并行 API，但你得知道怎么用。有趣的例子与习题。</p></div><div class="byline"><div class="byline-grid"><div><h3>作者</h3><p><a href="https://www.jacobaustin.org/">Jacob Austin</a>、<a href="https://x.com/_sholtodouglas">Sholto Douglas</a>、<a href="https://cs.stanford.edu/~rfrostig/">Roy Frostig</a>、<a href="https://anselmlevskaya.com/">Anselm Levskaya</a>、<a href="https://x.com/charliexychen">Charlie Chen</a>、<a href="https://sharadvikram.com/">Sharad Vikram</a>、<a href="https://fedelebron.com/">Federico Lebron</a>、<a href="https://x.com/pchoy95">Peter Choy</a>、<a href="https://x.com/vinayramasesh">Vinay Ramasesh</a>、<a href="https://representation.ai/">Albert Webson</a>、<a href="https://x.com/reinerpope">Reiner Pope</a></p></div><div><h3>发布时间</h3><p>2025 年 2 月 4 日</p></div><div><h3>原文许可</h3><p><a href="https://opensource.org/license/mit">MIT</a>（Google LLC）</p></div></div></div><div class="article-rule"></div></header><main class="l-body"><h2 id="how-does-parallelism-work-in-jax">JAX 中的并行是如何工作的？</h2>
+<p>JAX 支持多设备编程的三种思路：</p>
+<ol>
+<li><strong>编译器，你来掌舵！</strong> 让 XLA 编译器自动切分数组，并决定为支撑给定程序需要添加哪些通信。这让你可以把一个在单设备上运行的程序，不加任何修改地自动运行在数千台设备上。</li>
+<li><strong>JAX，你来掌舵！</strong> 自动并行很棒，但有时编译器会做出一些疯狂的举动。显式分片让你可以像平常一样编写单设备代码，但由 JAX（而不是编译器）来处理分片传播。这意味着当你的意图不明确时，JAX 可以反过来向你求证。</li>
+<li><strong>就让我直接写出我的本意，该死！</strong> 编译器固然不错，但它们有时会做错事，加入你并不想要的通信。有时我们希望明确指定自己究竟打算执行哪些通信。</li>
+</ol>
+<div class="table-wrap"><table><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%"><col style="width:25.0%">
+<thead>
+<tr>
+<th style="text-align: center;">模式</th>
+<th style="text-align: center;">视图？</th>
+<th style="text-align: center;">显式分片？</th>
+<th style="text-align: center;">显式集合通信？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">Auto（自动）</td>
+<td style="text-align: center;">全局</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td style="text-align: center;">Explicit（显式）</td>
+<td style="text-align: center;">全局</td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td style="text-align: center;">Manual（手动）</td>
+<td style="text-align: center;">每设备</td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">✅</td>
+</tr>
+</tbody>
+</table></div>
+<p>相应地，JAX 为每种模式都提供了 API：</p>
+<ol>
+<li><code>jax.jit</code>（搭配 <code>Auto</code> 网格轴）让你可以拿任意现有的 JAX 函数，用分片后的输入来调用它。随后 JAX 会使用 XLA 的 <a href="https://openxla.org/shardy">Shardy</a> 编译器自动并行化该程序。XLA 会在需要时为你添加通信（AllGather、ReduceScatter、AllReduce 等），以支撑已有的运算。虽然它并不完美，但通常能相当不错地把你的程序自动扩展到任意数量的芯片，而无需改动代码。</li>
+<li>使用 <code>Explicit</code> 网格轴的 <code>jax.jit</code> 看起来与 (1) 类似，但分片传播交由 JAX 而不是 XLA 来处理。这意味着数组的分片实际上是 JAX 类型系统的一部分，JAX 可以在检测到有歧义的通信时报错，并让用户来消除歧义。</li>
+<li><code>jax.shard_map</code> 是更手动的对应方案。你得到的是程序的设备本地视图，想要的任何通信都必须自己显式写出来。有一个分片数组，想在每个设备上拿到完整数据？加一个 <code>jax.lax.all_gather</code>。想把一个数组跨设备求和？加一个 <code>jax.lax.psum</code>（即 AllReduce）。编程更难，但做出你不想要的事情的可能性也小得多。</li>
+</ol>
+<h3 id="auto-sharding-mode">自动分片模式</h3>
+
+<p><code>jax.jit</code> 在 JAX 内部扮演两个角色。顾名思义，它把函数从 Python“即时”（just-in-time）编译为字节码（经由 XLA/HLO/LLO），让它跑得更快。但如果输入是分片的，或者用户指定了 <code>in_shardings</code> 或 <code>out_shardings</code>，它还会让 XLA 把计算分布到多个设备上，并按需添加通信。例如，下面是如何用 <code>jax.jit</code> 编写一个分片矩阵乘法：</p>
+<pre><code class="language-py">import jax
+import jax.numpy as jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+# This creates a fake set of 8 CPU devices so you can run this on a CPU without TPUs.
+jax.config.update(&quot;jax_num_cpu_devices&quot;, 8)
+
+# This creates a 2D 4x2 mesh with axis names X and Y that JAX uses by default.
+# We explicitly tell JAX to let the XLA compiler infer sharding along these axes.
+mesh = jax.make_mesh(axis_sizes=(4, 2), axis_names=('X', 'Y'), axis_types=(Auto, Auto))
+jax.set_mesh(mesh)
+
+# We create a matrix W and input activations In sharded across our devices.
+In = jnp.zeros((8, 2048), dtype=jnp.bfloat16, device=jax.NamedSharding(mesh, jax.P('X', 'Y')))
+W = jnp.zeros((2048, 8192), dtype=jnp.bfloat16, device=jax.NamedSharding(mesh, jax.P('Y', None)))
+
+def matmul_square(In, W):
+  return jnp.einsum('bd,df-&gt;bf', jnp.square(In), W)
+
+# We can explicitly compile the sharded matmul function here. This adds all the
+# necessary comms (e.g. an AllReduce after the matmul).
+jit_matmul = jax.jit(matmul_square, out_shardings=jax.P('X', None)).lower(In, W).compile()
+
+out = jit_matmul(In, W)
+</code></pre>
+<p>这会以任意分片自动运行，并把计算切分到我们的各个设备上。<strong>但在硬件层面究竟发生了什么？</strong></p>
+<ol>
+<li>首先我们创建了跨设备分片的 In 和 W<sup id="fnref:1"><a class="footnote-ref" href="#fn:1">3</a></sup>。W 沿收缩维度（contracting dimension）做了 2 路分片，而 In 做了 8 路分片：沿输入维度 4 路、沿收缩维度 2 路。这对应于分片 W[D<sub>Y</sub>, F] 和 In[B<sub>X</sub>, D<sub>Y</sub>]，也就是一种模型并行与数据并行的组合。</li>
+<li>如果我们在本地运行（即在单个设备上），<code>matmul_square</code> 只会把输入平方，然后做一次简单的矩阵乘法。但由于我们把 <code>out_shardings</code> 指定为 <code>P('X', None)</code>，输出将沿批维度分片、而在模型维度上复制，因此需要一次 AllReduce 才能算出来。</li>
+</ol>
+<p>沿用前面章节的记号，这大概会做这样的事情：</p>
+<ol>
+<li>Out[B<sub>X</sub>, F] { U<sub>Y</sub> } = In[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W[D<sub>Y</sub>, F]</li>
+<li>Out[B<sub>X</sub>, F] = <strong>AllReduce</strong><sub>Y</sub>(Out[B<sub>X</sub>, F] { U<sub>Y</sub> })</li>
+</ol>
+<p><code>jax.jit</code> 会自动为我们加上这些！我们其实可以用 <code>jit_matmul.as_text()</code> 打印 HLO，看到如下 HLO（已大幅精简）：</p>
+<pre><code class="language-py"># This fusion is the actual matmul of the sharded inputs and matrix
+%fusion = bf16[2,8192]{1,0:T(4,128)(2,1)S(1)} fusion(bf16[2,1024]{1,0:T(4,128)(2,1)} %param, bf16[8192,1024]{1,0:T(8,128)(2,1)S(1)} %copy-done)
+
+# We reduce the partially summed results across devices
+ROOT %AllReduce = bf16[2,8192]{1,0:T(4,128)(2,1)} AllReduce(bf16[2,8192]{1,0:T(4,128)(2,1)S(1)} %fusion)
+</code></pre>
+<p>上面可以看到矩阵乘法（那个 fusion）和 AllReduce。请特别注意形状。<code>bf16[2, 1024]</code> 是激活的本地视图，因为我们的 <code>batch_size=8</code> 被拆到了 4 个设备上，而 <code>d_model=2048</code> 同样被拆成了 2 份。</p>
+<p><strong>这相当神奇！</strong> 无论我们的程序有多复杂，<a href="https://openxla.org/shardy">Shardy</a> 和 jit 都会尝试为所有中间激活找出分片方式，并按需添加通信。话虽如此，Shardy 也有缺陷。它会犯错。有时你看一份性能剖析（profile），会发现有些东西不对劲：一个巨大的 AllGather 占掉了剖析的 80%，而它本无必要。遇到这种情况，我们可以用 <code>jax.lax.with_sharding_constraint</code> 显式标注中间张量，试着纠正编译器。例如，对于两次矩阵乘法，我可以强制中间激活沿 <code>y</code> 维度分片（倒不是说这是个好主意），写法如下：</p>
+<pre><code class="language-py">import jax
+import jax.numpy as jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((4, 2), ('X', 'Y'), (Auto, Auto))
+jax.set_mesh(mesh)
+
+def matmul(x, W_in, W_out):
+  hidden = jnp.einsum('bd,df-&gt;bf', x, W_in)
+  hidden = jax.lax.with_sharding_constraint(hidden, jax.P('X', 'Y'))
+  return jnp.einsum('bf,df-&gt;bd', hidden, W_out)
+</code></pre>
+<p>在自动切分的世界里，你通过 <code>jax.lax.with_sharding_constraint</code> 控制中间分片，这大约构成了 JAX 并行编程的 60%。但“调教编译器”（compiler tickling）是出了名不好玩的编程模型。你可以给每个中间变量都加上标注，却仍然不知道能否得到想要的结果。那么，如果让 JAX 自己来处理并控制分片传播，会怎样呢？</p>
+<h3 id="explicit-sharding-mode">显式分片模式</h3>
+
+<p>显式分片（或者说“类型中的分片”）看起来与自动分片很像，但分片传播发生在 JAX 这一层！每个 JAX 运算都有一条分片规则，它接收该运算各参数的分片，并产出该运算结果的分片。你可以用 <code>jax.typeof</code> 查看结果的分片：</p>
+<pre><code class="language-py">import jax
+import jax.numpy as jnp
+import numpy as np
+
+Explicit = jax.sharding.AxisType.Explicit
+
+# Running on a TPU v5e 2x2. This assigns names to the two physical axes of the hardware.
+mesh = jax.make_mesh(axis_sizes=(2, 2), axis_names=('X', 'Y'), axis_types=(Explicit, Explicit))
+
+# This tells JAX to use this mesh for all operations, so you can just specify the PartitionSpec P.
+jax.set_mesh(mesh)
+
+x = jax.device_put(np.arange(16, dtype=np.float32).reshape(8, 2), jax.P('X', 'Y'))
+
+@jax.jit
+def f(x):
+  print(jax.typeof(x))  # float32[8@X,2@Y]
+  out = x * 2
+  print(jax.typeof(out))  # float32[8@X,2@Y]
+  return out
+
+f(x)
+</code></pre>
+<p>可以看到，JAX 把分片从输入（<code>x</code>）传播到了输出（<code>out</code>），而且它们在追踪期（trace-time）就能通过 <code>jax.typeof</code> 查看。对大多数运算来说，这些规则简单而显然，因为只有一种合理的选择（例如逐元素运算保持相同的分片）。但对某些运算，结果该如何分片是有歧义的，这时 JAX 会在追踪期抛出错误，要求程序员显式提供 <code>out_sharding</code> 参数（例如 jnp.einsum、jnp.reshape 等）。我们再看一个存在冲突的例子：</p>
+<pre><code class="language-py"># We create a matrix W and input activations In sharded across our devices.
+In = jnp.zeros((8, 2048), dtype=jnp.bfloat16, out_sharding=jax.P('X', 'Y'))
+W = jnp.zeros((2048, 8192), dtype=jnp.bfloat16, out_sharding=jax.P('Y', None))
+
+@jax.jit
+def matmul_square(In, W):
+  print(jax.typeof(In))  # bfloat16[8@X, 2048@Y]
+  print(jax.typeof(W))  # bfloat16[2048@Y, 8192]
+  return jnp.einsum('bd,df-&gt;bf', jnp.square(In), W)
+
+matmul_square(In, W)  # This will error
+</code></pre>
+<p>这段代码会报错：</p>
+<pre><code>Contracting dimensions are sharded and it is ambiguous how the output should be sharded.
+Please specify the output sharding via the `out_sharding` parameter.
+Got lhs_contracting_spec=('Y',) and rhs_contracting_spec=('Y',)
+</code></pre>
+<p>这非常棒，因为 einsum 的输出该如何分片确实是有歧义的。输出分片可以是：
+* P('X', 'Y')，这会引发一次 ReduceScatter；或者
+* P('X', None)，这会引发一次 AllReduce</p>
+<p>与自动模式不同，显式模式在检测到有歧义的通信时会直接报错，要求用户来解决。所以这里你可以这样写：</p>
+<pre><code class="language-py">@jax.jit
+def matmul_square(In, W):
+  return jnp.einsum('bd,df-&gt;bf', jnp.square(In), W, out_sharding=jax.P('X', 'Y'))
+
+out = matmul_square(In, W)
+print(jax.typeof(out))  # bfloat16[8@X,8192@Y]
+</code></pre>
+<p>自动模式与显式模式可以通过 <code>jax.sharding.auto_axes</code> 和 <code>jax.sharding.explicit_axes</code> API 组合使用。想了解更多信息，<a href="https://docs.jax.dev/en/latest/notebooks/explicit-sharding.html">这篇文档很值得一读</a>。</p>
+<h3 id="manual-sharding-mode-via-shard-map">通过 shard_map 实现手动分片模式</h3>
+
+<p>Shardy 是“编译器掌舵”模式，而 jax <a href="https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html">shard_map</a> 则把一切都交到你手上。你像在 jax.jit 中那样指定输入的分片，但随后所有通信都要自己显式写出来。<code>jax.jit</code> 留给你的是程序的全局跨设备视图，而 <code>shard_map</code> 给你的是每设备的本地视图。</p>
+<p>来看一个例子。试着推理一下这个函数做了什么：<sup id="fnref:2"><a class="footnote-ref" href="#fn:2">1</a></sup></p>
+<pre><code class="language-py">import jax
+import jax.numpy as jnp
+
+Explicit = jax.sharding.AxisType.Explicit
+
+mesh = jax.make_mesh((2, 4), ('x', 'y'), (Explicit, Explicit))
+jax.set_mesh(mesh)
+
+x = jnp.arange(0, 512, dtype=jnp.int32, out_sharding=jax.P(('x', 'y')))
+
+# This function will operate on 1/8th of the array.
+@jax.shard_map(in_specs=jax.P(('x', 'y')), out_specs=jax.P())
+def slice_and_average(x):
+  assert x.shape == (512 // 8,)
+  return jax.lax.pmean(x[:4], axis_name=('x', 'y'))
+
+out = slice_and_average(x)
+assert out.shape == (4,)
+</code></pre>
+<p><strong>这做了什么？</strong> <code>slice_and_average</code> 在每块 TPU 上以数组的 1/8 运行，我们从中切出前 4 个元素，并在整个网格上求平均。这意味着我们实际上在做 <code>mean(x[:4], x[64:68], x[128:132], …)</code>。这挺酷的，因为用 JAX 的其他方式并不容易表达这个操作。</p>
+<p><strong>为什么用它而不是 jax.jit？</strong> 如果我们用的是 <code>jax.jit</code>，<code>slice_and_average</code> 看到的会是数组的全局视图（完整的 <code>[512,]</code> 数组）。我们就得先切出这个非均匀的切片，再求平均，而 XLA 必须正确地理解这一切。XLA 可能会加入错误的通信，或者干脆搞混。而在这里我们看到的是本地视图，只写我们需要的通信。</p>
+<p><strong>示例 [集合矩阵乘法]：</strong> 举一个更贴近实际的例子，假设我们想实现模型并行，其中激活一开始就按模型维度分片，即 A[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W[D, F<sub>Y</sub>] -&gt; Out[B<sub>X</sub>, F<sub>Y</sub>]。朴素的做法是先对 A 做 AllGather，然后做一次本地矩阵乘法：</p>
+<ol>
+<li>A[B<sub>X</sub>, D] = <strong>AllGather</strong><sub>Y</sub>(A[B<sub>X</sub>, D<sub>Y</sub>])</li>
+<li>Out[B<sub>X</sub>, F<sub>Y</sub>] = A[B<sub>X</sub>, D] *<sub>D</sub> W[D, F<sub>Y</sub>]</li>
+</ol>
+<p>遗憾的是，这样做不好，因为它无法让通信与计算重叠。要让两者重叠，可以用“集合矩阵乘法”（collective matmul），如 <a href="https://dl.acm.org/doi/pdf/10.1145/3567955.3567959">Wang et al. 2023</a> 所述。算法基本如下：</p>
+<ul>
+<li>对每个 Y 分片，用 A 的本地块与 W 的本地块做矩阵乘法，得到形状为 <code>[B / X, F / Y]</code> 的结果。与此同时，对 A 做置换（permute），让你在本地拿到下一块，做矩阵乘法，并把结果累加。</li>
+</ul>
+<p>用 <code>jax.shard_map</code> 可以相当容易地实现它：</p>
+<pre><code class="language-py">import functools
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+Explicit = jax.sharding.AxisType.Explicit
+
+# This is intended to run on a TPU v5e-8 runtime. If you can't get this,
+# try setting jax.config.update('jax_num_cpu_devices', 8).
+#
+mesh = jax.make_mesh(axis_sizes=(2, 4), axis_names=('X', 'Y'), axis_types=(Explicit, Explicit))
+jax.set_mesh(mesh)
+
+B, D, F = 1024, 2048, 8192
+A = jnp.arange(np.prod((B, D))).reshape((B, D))
+W = jnp.arange(np.prod((D, F))).reshape((D, F))
+
+A = jax.device_put(A, jax.P('X', 'Y'))
+W = jax.device_put(W, jax.P(None, 'Y'))
+
+@functools.partial(jax.jit, out_shardings=jax.P('X', 'Y'))
+def matmul(lhs, rhs):
+  return lhs @ rhs
+
+def collective_matmul_allgather_lhs_contracting(lhs, rhs):
+  # lhs is the looped operand; rhs is the local operand
+  axis_size = jax.lax.axis_size('Y')  # axis_size = 4 for this example
+  idx = jax.lax.axis_index('Y')
+
+  chunk_size = lhs.shape[1]
+  assert rhs.shape[0] % chunk_size == 0
+
+  def f(i, carrys):
+    accum, lhs = carrys
+    rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, (idx + i) % axis_size * chunk_size, chunk_size)
+    # Matmul for a chunk
+    update = lhs @ rhs_chunk
+    # Circular shift to the left
+    lhs = jax.lax.ppermute(
+        lhs,
+        axis_name='Y',
+        perm=[(j, (j - 1) % axis_size) for j in range(axis_size)]
+    )
+    return accum + update, lhs
+
+  accum = jnp.zeros((lhs.shape[0], rhs.shape[1]), dtype=lhs.dtype)
+  accum = jax.lax.pcast(accum, ('X', 'Y'), to='varying')
+  accum, lhs = jax.lax.fori_loop(0, axis_size - 1, f, (accum, lhs), unroll=True)
+
+  # Compute the last chunk after the final permute to leave lhs in the state we found it
+  i = axis_size - 1
+  rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, (idx + i) % axis_size * chunk_size, chunk_size)
+  update = lhs @ rhs_chunk
+  return accum + update
+
+jit_sharded_f = jax.jit(jax.shard_map(
+  collective_matmul_allgather_lhs_contracting,
+  in_specs=(jax.P('X', 'Y'), jax.P(None, 'Y')), out_specs=jax.P('X', 'Y')))
+
+shmapped_out = jit_sharded_f(A, W)
+expected_out = matmul(A, W)
+
+np.testing.assert_array_equal(shmapped_out, expected_out)
+</code></pre>
+<p>这相当漂亮！我们可以对它做基准测试，发现它也快得多！<a href="https://imgur.com/a/e9I6SrM">这里</a>是默认 jit 矩阵乘法的性能剖析，耗时 311us，开头有一个很大的阻塞式 AllGather：</p>
+<figure class="l-body-outset"><img alt="" src="assets/img/not-overlapped.png" /></figure>
+<p>而<a href="https://imgur.com/a/21iy0Sv">这里</a>是上面那个版本，耗时 244us。可以看到剖析里没有 AllGather，全是有用的计算！我们的 FLOPs 利用率也高得多。</p>
+<figure class="l-body-outset"><img alt="" src="assets/img/overlapped.png" /></figure>
+<p>同样值得注意的是，收缩维度上不做分片时矩阵乘法耗时为 <a href="https://imgur.com/a/i3gNKfq">224us</a>，所以我们这里已经非常接近未分片的基线了。这是一个很好的例子，展示了为提升 TPU 利用率你可能最终要做的那类性能工程。想看更多 <code>shard_map</code> 示例，<a href="https://jax.readthedocs.io/en/latest/notebooks/shard_map.html#example-1-all-gather-on-one-side">这篇笔记很棒</a>。</p>
+<p>下面是几道有用的实战题，试着用 <code>jax.jit</code> 或 <code>shard_map</code> 来实现它们！</p>
+<h2 id="worked-problems">实战题</h2>
+<p>这里是一些随机的 JAX 相关题目。我之后还会再补充一些。所有这些题目都需要若干块 TPU。Colab 不再发放 TPU v2-8 切片了，所以请使用 <a href="https://www.kaggle.com/">Kaggle</a>（它仍然免费提供）或者一个 8 核的 GCP 切片。<sup id="fnref:3"><a class="footnote-ref" href="#fn:3">2</a></sup> 从现在起，我们假设你有 N 个设备可用。</p>
+<p><strong>题目 1：</strong> 设 <strong>A</strong> 是一个激活数组，形状为 float32[S<sub>X</sub>, D<sub>Y</sub>]，且 <code>X * Y = N</code>。请完成以下任务：</p>
+<ol>
+<li>
+<p>用 JAX 写一个函数，计算每个 <code>(X, Y)</code> 分片内部的平均值，即返回一个大小为 [X, Y] 的数组，其中 <code>arr[i, j]</code> 是分片 <code>(i, j)</code> 上的平均值。分别用 <code>jax.jit</code> 和 <code>shard_map</code> 实现。对两者做性能剖析，看看各自花了多长时间。有没有加入任何通信？<em>提示：本不该有，但有时 XLA 还是会加。</em></p>
+</li>
+<li>
+<p>用 JAX 写一个函数，对<strong>沿 X 的每个分片内部</strong>的某个位移量返回 <code>roll(x, shift, axis=0) - x</code>。我还没自虐到非要你用 jax.jit 来做这件事，所以只用 <code>shard_map</code> 实现就好。</p>
+</li>
+</ol>
+<details class="answer-box">
+<summary>点击此处查看答案。</summary>
+<p><strong>第 1 部分：</strong> 下面是第 1 部分的一个解法。注意 <code>jax.jit</code> 解法中我们不得不做的那些相当复杂的 reshape。</p>
+<pre><code class="language-py">import numpy as np
+
+import jax
+import jax.numpy as jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((4, 2), ('X','Y'), (Auto, Auto))
+
+average_shmap = jax.shard_map(
+    lambda x: x.mean(keepdims=True),
+    mesh=mesh,
+    in_specs=jax.P('X','Y'), out_specs=jax.P('X','Y')
+)
+
+def average(x):
+  X, Y = mesh.axis_sizes
+  return x.reshape(X, x.shape[0] // X, Y, x.shape[1] // Y).mean(axis=(1, 3))
+
+average_jit = jax.jit(average, out_shardings=jax.NamedSharding(mesh, jax.P('X','Y')))
+
+x = jnp.arange(8 * 64 * 8, dtype=jnp.float32).reshape(8 * 64, 8)
+x = jax.device_put(x, jax.NamedSharding(mesh, jax.P('X','Y')))
+
+y1 = average_shmap(x)
+y2 = average_jit(x)
+
+np.testing.assert_array_equal(y1, y2)
+</code></pre>
+<p><strong>第 2 部分：</strong> 下面是第 2 部分的类似解法。题目要求的是 <code>shard_map</code> 版本，但这里也附上了一个 <code>jax.jit</code> 版本以供对比。</p>
+<pre><code class="language-py">import numpy as np
+
+import jax
+import jax.numpy as jnp
+
+import functools
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((4, 2), ('X','Y'), (Auto, Auto))
+
+def shift_shmap(x, shift: int):
+  shmapped = jax.shard_map(
+      lambda x: jnp.roll(x, shift, axis=0) - x,
+      mesh=mesh,
+      in_specs=jax.P('X','Y'), out_specs=jax.P('X','Y')
+  )
+  return shmapped(x)
+
+@functools.partial(jax.jit, static_argnames=['shift'], out_shardings=jax.NamedSharding(mesh, jax.P('X','Y')))
+def shift_jit(x, shift: int):
+  X, Y = mesh.axis_sizes
+  reshaped = x.reshape(X, x.shape[0] // X, -1)
+  return (jnp.roll(reshaped, shift, axis=1) - reshaped).reshape(x.shape[0], x.shape[1])
+
+x = jnp.arange(8 * 64 * 8, dtype=jnp.float32).reshape(8 * 64, 8)
+x = jax.device_put(x, jax.NamedSharding(mesh, jax.P('X','Y')))
+
+y1 = shift_shmap(x, 5)
+y2 = shift_jit(x, 5)
+
+np.testing.assert_array_equal(y1, y2)
+</code></pre>
+</details>
+<p><strong>题目 2：</strong> 这里我们一起来搭一个基础的“专家混合”（mixture of experts）模型。设 <strong>W</strong>: float32[E<sub>X</sub>, D, F] 是一组 E 个“专家”矩阵。设 <strong>A</strong>: float32[S<sub>X</sub>, D]（我们的激活），并设 <strong>B</strong>: int32[S<sub>X</sub>] 是一组“路由分配”，其中 B[i] 是 <code>[0, E)</code> 范围内的一个整数，告诉我们想用哪个矩阵来处理该激活。我们想用 JAX 写一个函数，返回 <code>Out[i] = A[i] @ W[B[i]]</code>。</p>
+<ol>
+<li>
+<p>先完全忽略分片。把这些张量都做得足够小，让它们能装进单个设备。写出这个函数的本地实现。<em>确保不要物化（materialize）一个形状为 <code>[S, D, F]</code> 的数组！提示：有几种做法。最简单的是遍历专家，把整个 </em><em>A</em><em> 乘以 <code>W[e]</code>，然后把没有路由到专家 <code>e</code> 的 token 掩掉。另一种做法是按专家把 token 排序，放进一个形状为 <code>[E, S, D]</code> 的带填充（padded）缓冲区，做一次批量矩阵乘法，并把填充部分掩掉（为什么第二维的大小必须是 S？）。<code>jax.lax.ragged_dot</code> 能实现排序版本而无需填充。</em></p>
+</li>
+<li>
+<p>如果你只是把上面的方法用 <code>jax.jit</code> 包起来，会发生一些事情。对它做性能剖析，看看它决定做哪些通信。耗时多久？</p>
+</li>
+<li>
+<p>你会注意到上面做法的一个问题：它很可能把完整的激活集合 <strong>A</strong> 收集到本地，即 AllGather<sub>X</sub>([S<sub>X</sub>, D])。这不仅在通信上昂贵，如果我们无法在本地装下完整的激活集合，在内存上也极其昂贵。请用 <code>shard_map</code> 和显式通信来实现上面的功能。</p>
+<ol>
+<li>
+<p>第一遍实现，最简单的可能是用 <code>jax.lax.all_gather</code>，然后像第 1 步那样重排。</p>
+</li>
+<li>
+<p>第二遍实现，试着避免物化任何大小为 <code>[E, S, D]</code> 的数组，即试着在 <code>jax.lax.while_loop</code> 内部用 <code>jax.lax.all_to_all</code>，以不规则（ragged）的方式完成计算。这样你就能避免物化完整激活，也不会在填充上浪费算力。这比你最初的实现快多少？</p>
+</li>
+</ol>
+</li>
+<li>
+<p>大多数 MoE 会路由到多个（k 个）专家，然后对结果求平均。重构上面的代码来实现这一点。此时设 <strong>B</strong>: int32[S<sub>X</sub>, k]，表示要路由到的 k 个专家。</p>
+</li>
+</ol>
+<details class="answer-box">
+<summary>点击此处查看（部分）答案。</summary>
+<p><strong>第 1 部分：</strong> 这里你有很多选择。下面是最简单的一种，它只是带掩码地遍历专家，从不对 token 排序：</p>
+<pre><code class="language-py">def moe_local(W: jnp.ndarray, A: jnp.ndarray, B: jnp.ndarray) -&gt; jnp.ndarray:
+    S, _ = A.shape
+    E, _, F = W.shape
+
+    def expert_forward(carry, e):
+        output = carry  # [S, F]
+        mask = (B == e)[:, None]  # [S, 1]
+        expert_result = A @ W[e]  # [S, F] - this expert's transform of ALL tokens
+        output = output + expert_result * mask  # Only keep results for assigned tokens
+        return output, None
+
+    output = jnp.zeros((S, F))
+    output, _ = jax.lax.scan(expert_forward, output, jnp.arange(E))
+
+    return output
+</code></pre>
+<p>这会浪费算力，因为每个专家都处理每个 token。更高效的选项是按专家对 token 排序，然后使用 <code>jax.lax.ragged_dot</code>：它接收排序后的激活以及每个专家的 token 数量，无需任何填充或掩码就能完成矩阵乘法。</p>
+<p><strong>第 3 部分：</strong> 这里我只勾勒一下伪代码（如果你有干净的解法，欢迎补充）：</p>
+<pre><code class="language-py">chunk_size = 128
+def matmul(W, x, B):
+  i = 0
+  outs = []
+  x = # sort x according to assignments
+  while (chunk := x[i:i+chunk_size]).any():
+     chunk = all_to_all(chunk)
+     outs.append(matmul_local(W, chunk))
+     i += chunk_size
+  return concat(outs)
+</code></pre>
+<p>基本思路是遍历数组的各个块，把它们排序并做一次 all_to_all，然后执行本地的 FLOPs。</p>
+</details>
+<p><strong>题目 3：</strong> 上面的集合矩阵乘法例子对真实的 LLM 其实非常相关。我们来改造这个例子，实现完整的 Transformer 堆叠。</p>
+<ol>
+<li>
+<p>作为练习，先实现一个 AllReduce 集合矩阵乘法，即 A[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W[D<sub>Y</sub>, F] -&gt; Out[B<sub>X</sub>, F]。注意输出只沿 X 分片，也就是说它在 Y 上是复制的。朴素算法上面已经讨论过，基本就是一次本地矩阵乘法后跟一次 AllReduce。试着做出这个操作的通信重叠“集合”版本。<em>提示：沿输出维度做分块（tile），并尽管使用 <code>jax.lax.psum</code>（即 AllReduce）。</em> <em>注意：由于 XLA 处理这类问题的方式，它实际上未必比基线更快。</em></p>
+</li>
+<li>
+<p>与上面 AllReduce 集合矩阵乘法互补的是 ReduceScatter 集合矩阵乘法，即 Tmp[B<sub>X</sub>, F<sub>Y</sub>] *<sub>F</sub> W2[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。这出现在 Transformer 的下投影（down-projection）矩阵中。用 JAX 实现它的一个集合式、重叠版本。注意只传递你所需的最少数据量。<em>提示：试着在累加结果的同时对它做置换。</em></p>
+</li>
+<li>
+<p>把正文中的 AllGather 集合矩阵乘法与 (2) 中的 ReduceScatter 集合矩阵乘法组合起来，构成一个端到端的 Transformer 块，执行 In[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]，并让通信重叠。<sup id="fnref:4"><a class="footnote-ref" href="#fn:4">4</a></sup> 这比 <code>jax.jit</code> 实现快多少？</p>
+</li>
+</ol>
+<p><strong>题目 4：</strong> 上面实现的所有集合矩阵乘法都是单向的：它们只朝一个方向做置换。重写集合 AllReduce 矩阵乘法和集合 ReduceScatter 矩阵乘法，改用双向通信。它们能快多少？</p>
+<h3 id="thats-all-for-part-10-thats-basically-it-for-final-conclusions-and-further-reading-click-here">第 10 部分到此结束。基本就是这些了！要看最终结论与延伸阅读，请点击<a href="conclusion-zh.html">这里</a>。</h3>
+<div class="footnote">
+<hr />
+<ol>
+<li id="fn:2">
+<p>如果你想自己在 colab 里通过模拟一个网格来玩这个例子，可以用下面这个单元格做到：<code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>&#160;<a class="footnote-backref" href="#fnref:2" title="Jump back to footnote 1 in the text">&#8617;</a></p>
+</li>
+<li id="fn:3">
+<p>如果你只是想在假问题上模拟一个网格，也可以在 CPU 上伪造 8 个设备：<code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>（需要 jax &gt;= 0.5.0），不过这不会反映真实性能。&#160;<a class="footnote-backref" href="#fnref:3" title="Jump back to footnote 2 in the text">&#8617;</a></p>
+</li>
+<li id="fn:1">
+<p>注意我们是怎么做的。这是创建具有特定分片的数组的一种方式（即在创建函数中加上 device 参数）。另一种是先用 <code>jnp.array(....)</code> 正常创建数组，然后再做例如 <code>jax.device_put(..., jax.P('X', 'Y'))</code>。还有一种是写一个创建你想要的数组的函数，然后用你想要的 <code>out_shardings</code> 对它做 jit 编译。&#160;<a class="footnote-backref" href="#fnref:1" title="Jump back to footnote 3 in the text">&#8617;</a></p>
+</li>
+<li id="fn:4">
+<p>和前面一样，我们不能先做 $W_{in} \cdot W_{out}$，因为这里省略了一个非线性。&#160;<a class="footnote-backref" href="#fnref:4" title="Jump back to footnote 4 in the text">&#8617;</a></p>
+</li>
+</ol>
+</div><nav class="pager"><a class="prev" href="profiling-zh.html"><span class="pager-dir">上一章 · 第 9 部分</span><span class="pager-title">如何剖析 TPU 代码</span></a><a class="next" href="conclusion-zh.html"><span class="pager-dir">下一章 · 第 11 部分</span><span class="pager-title">结语与延伸阅读</span></a></nav></main>
+
+<div class="attribution">本页为 <a href="https://jax-ml.github.io/scaling-book/jax-stuff">《How to Scale Your Model》第 10 部分</a> 的中文翻译副本，原文作者 Austin et al.（Google DeepMind，2025），原文以 <a href="https://github.com/jax-ml/scaling-book/blob/main/LICENSE">MIT 许可</a>发布。翻译保留原文结构、公式与图片；图内文字保留英文。译文仅供参考，如有歧义以原文为准。</div>
+<footer><div class="foot-inner">《How to Scale Your Model》中文版 · 原文：Austin et al., Google DeepMind, 2025 · <a href="https://jax-ml.github.io/scaling-book/">英文原书</a> · <a href="https://github.com/jax-ml/scaling-book">源码仓库</a> · 引用格式：Austin et al., "How to Scale Your Model", Google DeepMind, online, 2025.</div></footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.hljs) document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+  const toc = document.getElementById('toc'), btn = document.getElementById('toc-toggle');
+  const collapseBtn = document.getElementById('toc-collapse');
+  const wide = window.matchMedia('(min-width: 1360px)');
+  const store = { get() { try { return localStorage.getItem('toc-collapsed'); } catch (e) { return null; } },
+                  set(v) { try { localStorage.setItem('toc-collapsed', v); } catch (e) {} } };
+  if (wide.matches && store.get() === '1') document.body.classList.add('toc-collapsed');
+  function syncTocBtn() {
+    const shown = wide.matches ? !document.body.classList.contains('toc-collapsed') : toc.classList.contains('open');
+    btn.textContent = shown ? '✕ 关闭' : '☰ 目录';
+    btn.setAttribute('aria-expanded', String(shown));
+  }
+  function afterTocMove() { setTimeout(() => window.dispatchEvent(new Event('resize')), 280); }
+  btn.addEventListener('click', () => {
+    if (wide.matches) { store.set(document.body.classList.toggle('toc-collapsed') ? '1' : '0'); }
+    else { toc.classList.toggle('open'); }
+    syncTocBtn(); afterTocMove();
+  });
+  collapseBtn.addEventListener('click', () => { document.body.classList.add('toc-collapsed'); store.set('1'); syncTocBtn(); afterTocMove(); });
+  wide.addEventListener('change', syncTocBtn);
+  toc.addEventListener('click', e => { if (e.target.tagName === 'A' && !wide.matches) { toc.classList.remove('open'); syncTocBtn(); } });
+  syncTocBtn();
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]')); const map = new Map();
+  links.forEach(a => { const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map.set(el, a); });
+  let current = null;
+  const obs = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { if (current) current.classList.remove('active'); current = map.get(en.target); if (current) current.classList.add('active'); }
+  }), { rootMargin: '-10% 0px -80% 0px' });
+  map.forEach((a, el) => obs.observe(el));
+});
+</script>
+</body>
+</html>
